@@ -1,3 +1,5 @@
+import { withScriptLock, type LockLike } from './sheets';
+
 export interface PropertyStore {
   getProperty(key: string): string | null;
   setProperty(key: string, value: string): void;
@@ -19,10 +21,18 @@ function defaultPropertyStore(): PropertyStore {
   return PropertiesService.getScriptProperties();
 }
 
-function generateRandomHex(bytes = 32): string {
+function generateCryptoSecretHex(): string {
+  if (typeof Utilities !== 'undefined' && Utilities.computeDigest && Utilities.getUuid) {
+    const seed = `${Utilities.getUuid()}|${Utilities.getUuid()}|${Utilities.getUuid()}|${Date.now()}`;
+    const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, seed);
+    return bytes
+      .map((b) => ((b < 0 ? b + 256 : b) & 0xff).toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Test-environment fallback only (never reached in GAS V8)
   const chars = '0123456789abcdef';
   let out = '';
-  for (let i = 0; i < bytes * 2; i++) {
+  for (let i = 0; i < 64; i++) {
     out += chars[Math.floor(Math.random() * 16)];
   }
   return out;
@@ -36,19 +46,39 @@ export function getAppConfig(
     } catch {
       return '';
     }
-  }
+  },
+  getLock?: () => LockLike
 ): AppConfig {
-  let sessionSecret = props.getProperty('SESSION_SECRET') || '';
+  let sessionSecret = (props.getProperty('SESSION_SECRET') || '').trim();
   if (!sessionSecret) {
-    sessionSecret = generateRandomHex(32);
-    props.setProperty('SESSION_SECRET', sessionSecret);
+    const lockRunner =
+      getLock || (typeof LockService !== 'undefined' ? () => LockService.getScriptLock() : undefined);
+    if (lockRunner) {
+      sessionSecret = withScriptLock(
+        () => {
+          const recheck = (props.getProperty('SESSION_SECRET') || '').trim();
+          if (recheck) return recheck;
+          const created = generateCryptoSecretHex();
+          props.setProperty('SESSION_SECRET', created);
+          return created;
+        },
+        10000,
+        lockRunner
+      );
+    } else {
+      sessionSecret = generateCryptoSecretHex();
+      props.setProperty('SESSION_SECRET', sessionSecret);
+    }
   }
 
   const rawAllow = props.getProperty('ALLOW_SIGNUPS');
-  const allowSignups = rawAllow === null ? true : rawAllow.toLowerCase() !== 'false';
+  const allowSignups =
+    rawAllow === null ? true : rawAllow.trim().toLowerCase() === 'true';
 
   const appUrl = (props.getProperty('APP_URL') || getServiceUrl()).trim();
-  const adminEmail = (props.getProperty('ADMIN_EMAIL') || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
+  const adminEmail = (props.getProperty('ADMIN_EMAIL') || DEFAULT_ADMIN_EMAIL)
+    .trim()
+    .toLowerCase();
 
   return {
     googleClientId: (props.getProperty('GOOGLE_CLIENT_ID') || '').trim(),

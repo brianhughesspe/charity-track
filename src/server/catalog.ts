@@ -11,7 +11,7 @@ export interface CacheLike {
 const CACHE_META_KEY = 'catalog_v1_meta';
 const CACHE_CHUNK_PREFIX = 'catalog_v1_chunk_';
 const CACHE_TTL_SEC = 6 * 60 * 60; // 6 hours
-const MAX_CHUNK_CHARS = 75_000; // Well under Apps Script 100 KB per-key limit
+const MAX_CHUNK_CHARS = 45_000; // Safe margin under Apps Script 100 KB UTF-8 byte cap
 
 function defaultCache(): CacheLike {
   return CacheService.getScriptCache();
@@ -237,7 +237,7 @@ export function setCatalogItemActive(
 ): void {
   const sheet = ss.getSheetByName(TAB_NAMES.VALUATION_GUIDE);
   if (!sheet) throw new Error('NOT_FOUND: Valuation Guide tab not found.');
-  if (rowIndex < 2 || rowIndex > sheet.getLastRow()) {
+  if (!Number.isInteger(rowIndex) || rowIndex < 2 || rowIndex > sheet.getLastRow()) {
     throw new Error('NOT_FOUND: Invalid catalog row index.');
   }
   // Ensure header exists for col L

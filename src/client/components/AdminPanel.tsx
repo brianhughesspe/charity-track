@@ -39,24 +39,37 @@ export function AdminPanel({
         setSuggestions(list);
         onSuggestionsCountChanged(list.length);
       })
+      .catch((err) => {
+        setStatusMsg(err instanceof Error ? err.message : 'Failed to load suggestions.');
+      })
       .finally(() => setLoadingSugs(false));
   }, [token]);
 
   const handleToggleSignups = async (next: boolean) => {
+    const prev = signups;
     setSignups(next);
-    const res = await api.adminSetSignupsEnabled(token, next);
-    onAllowSignupsChanged(res.allowSignups);
-    setStatusMsg(`New user sign-ups ${res.allowSignups ? 'enabled' : 'paused'}.`);
+    try {
+      const res = await api.adminSetSignupsEnabled(token, next);
+      onAllowSignupsChanged(res.allowSignups);
+      setStatusMsg(`New user sign-ups ${res.allowSignups ? 'enabled' : 'paused'}.`);
+    } catch (err) {
+      setSignups(prev);
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to update sign-up setting.');
+    }
   };
 
   const handleResolve = async (s: CatalogSuggestion, action: 'promote' | 'dismiss') => {
-    await api.adminResolveSuggestion(token, s.suggestionId, action);
-    const next = suggestions.filter((x) => x.suggestionId !== s.suggestionId);
-    setSuggestions(next);
-    onSuggestionsCountChanged(next.length);
-    if (action === 'promote') {
-      onCatalogMutated();
-      setStatusMsg(`Promoted "${s.itemName}" to Valuation Guide.`);
+    try {
+      await api.adminResolveSuggestion(token, s.suggestionId, action);
+      const next = suggestions.filter((x) => x.suggestionId !== s.suggestionId);
+      setSuggestions(next);
+      onSuggestionsCountChanged(next.length);
+      if (action === 'promote') {
+        onCatalogMutated();
+        setStatusMsg(`Promoted "${s.itemName}" to Valuation Guide.`);
+      }
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to update suggestion.');
     }
   };
 
@@ -71,6 +84,8 @@ export function AdminPanel({
       const pct = manualPct.trim() ? Number(manualPct.trim()) : null;
       const res = await api.adminPreviewCpiRefresh(token, baseYear, targetYear, excludes, pct);
       setCpiPreview(res);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to preview CPI-U refresh.');
     } finally {
       setCpiBusy(false);
     }
@@ -80,10 +95,13 @@ export function AdminPanel({
     if (!cpiPreview || !cpiPreview.ok || cpiPreview.items.length === 0) return;
     setCpiBusy(true);
     try {
-      const res = await api.adminApplyCpiRefresh(token, cpiPreview.items, cpiPreview.targetYear);
+      const appliedYear = cpiPreview.targetYear;
+      const res = await api.adminApplyCpiRefresh(token, cpiPreview.items, appliedYear);
       onCatalogMutated();
       setCpiPreview(null);
-      setStatusMsg(`Updated ${res.updatedCount} Valuation Guide items with CPI-${targetYear}.`);
+      setStatusMsg(`Updated ${res.updatedCount} Valuation Guide items with CPI-${appliedYear}.`);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to apply CPI-U refresh.');
     } finally {
       setCpiBusy(false);
     }

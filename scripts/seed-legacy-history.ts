@@ -119,7 +119,7 @@ function normalizeCharityKey(value: string): string {
 
 function sanitizeCell(value: string): string {
   const trimmed = value.trim();
-  if (/^[=+\-@]/.test(trimmed)) {
+  if (/^[=+\-@\t\r]/.test(trimmed)) {
     return `'${trimmed}`;
   }
   return trimmed;
@@ -146,6 +146,15 @@ function ensureAppTabs(): void {
         range: `'${title}'!A1`,
         data: [headers],
       });
+    } else {
+      const existingHeader = readSheetJson(`'${title}'!A1:A1`);
+      if (existingHeader.length === 0 || !String((existingHeader[0] ?? [])[0] ?? '').trim()) {
+        headerOps.push({
+          op: 'write',
+          range: `'${title}'!A1`,
+          data: [headers],
+        });
+      }
     }
   }
 
@@ -209,9 +218,22 @@ function main(): void {
     return { tab, parsed };
   });
 
+  const force = process.argv.slice(2).includes('--force');
   if (!apply) {
     console.log('\nDry-run complete. Re-run with --apply to create tabs and seed Brian’s history.');
     return;
+  }
+
+  // Enforce 100% total reconciliation before writing unless --force
+  for (const { tab, parsed } of parsedByTab) {
+    const goodsDiff = Math.abs(parsed.parsedTotals.goods - parsed.reportedTotals.goods);
+    const cashDiff = Math.abs(parsed.parsedTotals.cash - parsed.reportedTotals.cash);
+    if (!force && (goodsDiff > 0.02 || cashDiff > 0.02)) {
+      console.error(
+        `ABORT: Tab ${tab} total mismatch (goods diff $${goodsDiff.toFixed(2)}, cash diff $${cashDiff.toFixed(2)}). Pass --force to override.`
+      );
+      process.exit(1);
+    }
   }
 
   const nowIso = new Date().toISOString();
@@ -289,12 +311,6 @@ function main(): void {
       const direct = localCharityMap.get(norm) ?? charityIdByKey.get(norm);
       if (direct) return direct;
 
-      for (const [knownName, id] of charityIdByKey.entries()) {
-        if (norm.startsWith(knownName) || knownName.startsWith(norm)) {
-          return id;
-        }
-      }
-
       const fallbackId = randomUUID();
       charityIdByKey.set(norm, fallbackId);
       newCharityRows.push([
@@ -362,10 +378,32 @@ function main(): void {
 
   executeBatch(batchOps);
 
-  console.log('\n=== Legacy Seed Applied ===');
+  // Post-write readback verification
+  const verifyRows = readSheetJson("'Donations'!A1:R");
+  const totalsByYear = new Map<number, { goods: number; cash: number }>();
+  for (let i = 1; i < verifyRows.length; i++) {
+    const row = verifyRows[i] ?? [];
+    if (String(row[1] ?? '').trim() !== adminUserId) continue;
+    const yr = Number(row[2] ?? 0);
+    const typ = String(row[5] ?? '');
+    const val = Number(row[13] ?? 0);
+    const cur = totalsByYear.get(yr) ?? { goods: 0, cash: 0 };
+    if (typ === 'goods') cur.goods = round2(cur.goods + val);
+    else if (typ === 'cash') cur.cash = round2(cur.cash + val);
+    totalsByYear.set(yr, cur);
+  }
+
+  console.log('\n=== Legacy Seed Applied & Verified ===');
   console.log(`New charities added  : ${newCharityRows.length}`);
   console.log(`New donations added  : ${newDonationRows.length}`);
   console.log(`Duplicate skipped    : ${skippedDuplicates}`);
+  for (const { tab, parsed } of parsedByTab) {
+    const yr = Number(tab);
+    const actual = totalsByYear.get(yr) ?? { goods: 0, cash: 0 };
+    console.log(
+      `Verified ${yr}: Goods $${actual.goods.toFixed(2)} (expected $${parsed.reportedTotals.goods.toFixed(2)}) | Cash $${actual.cash.toFixed(2)} (expected $${parsed.reportedTotals.cash.toFixed(2)})`
+    );
+  }
 }
 
 main();

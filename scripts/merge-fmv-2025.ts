@@ -130,6 +130,7 @@ function main(): void {
     return;
   }
 
+  const force = args.has('--force');
   const matchedSet = new Set(result.matched.map((m) => m.rowIndex));
   const ops: BatchOp[] = [
     {
@@ -141,20 +142,33 @@ function main(): void {
   ];
 
   // Populate Effective High/Medium formulas, Active, Last Updated for existing rows
+  // (Preserve prior static cpi-*/ai-comp-* values unless --force is passed)
   const jmRows: unknown[][] = [];
+  const existingKeys = new Set<string>();
   for (let i = 1; i < valuationRows.length; i++) {
     const r = i + 1;
     const existingRow = valuationRows[i] ?? [];
+    const key = [existingRow[0], existingRow[1], existingRow[2], existingRow[3], existingRow[4]]
+      .map((v) => String(v ?? '').trim().toLowerCase())
+      .join('|');
+    existingKeys.add(key);
+
     const existingActive = String(existingRow[11] ?? '').trim().toUpperCase();
     const active = existingActive === 'FALSE' ? false : true;
-    const lastUpdated = matchedSet.has(r) ? '2025-merge' : String(existingRow[12] ?? '').trim();
+    const prevTag = String(existingRow[12] ?? '').trim();
+    const isProtectedUpdate = !force && /^(cpi-|ai-comp-)/i.test(prevTag);
 
-    jmRows.push([
-      `=IF(AND(F${r}="",H${r}=""),"",MAX(F${r},H${r}))`,
-      `=IF(AND(G${r}="",I${r}=""),"",MAX(G${r},I${r}))`,
-      active,
-      lastUpdated,
-    ]);
+    if (isProtectedUpdate) {
+      jmRows.push([existingRow[9] ?? '', existingRow[10] ?? '', active, prevTag]);
+    } else {
+      const lastUpdated = matchedSet.has(r) ? '2025-merge' : prevTag;
+      jmRows.push([
+        `=IF(AND(F${r}="",H${r}=""),"",MAX(F${r},H${r}))`,
+        `=IF(AND(G${r}="",I${r}=""),"",MAX(G${r},I${r}))`,
+        active,
+        lastUpdated,
+      ]);
+    }
   }
 
   if (jmRows.length > 0) {
@@ -165,16 +179,29 @@ function main(): void {
     });
   }
 
-  if (!noAppendNew && result.netNew2025.length > 0) {
+  const sanitizeCell = (v: string) => {
+    const t = String(v ?? '').trim();
+    return /^[=+\-@\t\r]/.test(t) ? `'${t}` : t;
+  };
+
+  const dedupedNew = result.netNew2025.filter((item) => {
+    const key = [item.category, item.sub1, item.sub2, item.sub3, item.item]
+      .map((v) => String(v ?? '').trim().toLowerCase())
+      .join('|');
+    return !existingKeys.has(key);
+  });
+
+  if (!noAppendNew && dedupedNew.length > 0) {
     const startRow = valuationRows.length + 1;
-    const appendRows = result.netNew2025.map((item, idx) => {
+    const endRow = startRow + dedupedNew.length - 1;
+    const appendRows = dedupedNew.map((item, idx) => {
       const r = startRow + idx;
       return [
-        item.category,
-        item.sub1,
-        item.sub2,
-        item.sub3,
-        item.item,
+        sanitizeCell(item.category),
+        sanitizeCell(item.sub1),
+        sanitizeCell(item.sub2),
+        sanitizeCell(item.sub3),
+        sanitizeCell(item.item),
         '',
         '',
         item.high2025,
@@ -186,8 +213,8 @@ function main(): void {
       ];
     });
     ops.push({
-      op: 'append',
-      range: "'Valuation Guide'!A1",
+      op: 'write',
+      range: `'Valuation Guide'!A${startRow}:M${endRow}`,
       data: appendRows,
     });
   }

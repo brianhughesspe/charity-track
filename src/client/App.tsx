@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type {
   AuthMeResponse,
   CatalogItem,
@@ -36,6 +36,11 @@ export function App() {
   const [me, setMe] = useState<AuthMeResponse | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(!!getStoredToken());
   const [authError, setAuthError] = useState<string>(() => consumeAuthError());
+  const [loginUrl, setLoginUrl] = useState<string>('');
+  const clientNonceRef = useRef<string>(
+    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+  );
+  const yearReqIdRef = useRef<number>(0);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('donations');
   const [taxYear, setTaxYear] = useState<number>(new Date().getFullYear());
@@ -56,11 +61,38 @@ export function App() {
     setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 3500);
   };
 
-  // Listen for OAuth popup postMessage
+  // Pre-fetch OAuth URL while logged out so clicking Sign In opens popup/redirect
+  // synchronously inside the user gesture (required by HtmlService iframe sandbox).
   useEffect(() => {
+    if (token) return;
+    let cancelled = false;
+    const fetchUrl = () => {
+      api
+        .authGetLoginUrl(clientNonceRef.current)
+        .then((res) => {
+          if (!cancelled) setLoginUrl(res.url);
+        })
+        .catch(() => {
+          // Will surface if user clicks Sign In
+        });
+    };
+    fetchUrl();
+    const timer = window.setInterval(fetchUrl, 8 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [token]);
+
+  // Listen for OAuth popup postMessage (validated origin + per-attempt nonce)
+  useEffect(() => {
+    const allowedOriginRe =
+      /^https:\/\/(?:script\.google\.com|[a-z0-9-]+-script\.googleusercontent\.com)$/i;
     const handler = (ev: MessageEvent) => {
       if (ev.data?.type !== 'CHARITYTRACK_AUTH') return;
-      const payload = ev.data.payload as { token?: string; error?: string };
+      if (ev.origin !== window.location.origin && !allowedOriginRe.test(ev.origin)) return;
+      const payload = ev.data.payload as { token?: string; error?: string; nonce?: string };
+      if (payload?.nonce && payload.nonce !== clientNonceRef.current) return;
       if (payload?.token) {
         setStoredToken(payload.token);
         setAuthError('');
@@ -109,9 +141,16 @@ export function App() {
   }, [token]);
 
   const loadYear = async (t: string, year: number) => {
-    const data = await api.donationsGetYear(t, year);
-    setYearData(data);
-    setTaxYear(data.taxYear);
+    const reqId = ++yearReqIdRef.current;
+    try {
+      const data = await api.donationsGetYear(t, year);
+      if (reqId !== yearReqIdRef.current) return;
+      setYearData(data);
+      setTaxYear(data.taxYear);
+    } catch (err) {
+      if (reqId !== yearReqIdRef.current) return;
+      showToast(err instanceof Error ? err.message : 'Failed to load donations.');
+    }
   };
 
   const loadCatalog = async (t: string) => {
@@ -119,6 +158,8 @@ export function App() {
     try {
       const items = await api.catalogGetItems(t);
       setCatalog(items);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load Valuation Guide.');
     } finally {
       setCatalogLoading(false);
     }
@@ -126,11 +167,27 @@ export function App() {
 
   const handleSignIn = async () => {
     setAuthError('');
+    if (loginUrl) {
+      launchOAuthFlow(loginUrl);
+      return;
+    }
+    // Fallback if pre-fetch hasn't completed yet: open blank popup synchronously in click gesture
     setAuthLoading(true);
+    const popup = window.open(
+      'about:blank',
+      'charitytrack_oauth',
+      'width=520,height=640,menubar=no,toolbar=no'
+    );
     try {
-      const { url } = await api.authGetLoginUrl();
-      launchOAuthFlow(url);
+      const { url } = await api.authGetLoginUrl(clientNonceRef.current);
+      setLoginUrl(url);
+      if (popup && !popup.closed) {
+        popup.location.href = url;
+      } else {
+        launchOAuthFlow(url);
+      }
     } catch (err) {
+      if (popup && !popup.closed) popup.close();
       setAuthError(err instanceof Error ? err.message : 'Unable to start Google Sign-In.');
     } finally {
       setAuthLoading(false);
@@ -188,16 +245,20 @@ export function App() {
 
   const handleDeleteDonation = async (d: DonationRecord) => {
     if (!confirm(`Delete this ${d.type} donation (${d.itemName || d.paymentType})?`)) return;
-    await api.donationDelete(token, d.donationId);
-    if (yearData) {
-      const nextDonations = yearData.donations.filter((x) => x.donationId !== d.donationId);
-      setYearData({
-        ...yearData,
-        donations: nextDonations,
-        summary: computeClientSummary(nextDonations),
-      });
+    try {
+      await api.donationDelete(token, d.donationId);
+      if (yearData) {
+        const nextDonations = yearData.donations.filter((x) => x.donationId !== d.donationId);
+        setYearData({
+          ...yearData,
+          donations: nextDonations,
+          summary: computeClientSummary(nextDonations),
+        });
+      }
+      showToast('Donation deleted.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete donation.');
     }
-    showToast('Donation deleted.');
   };
 
   if (!token || !me) {
@@ -268,16 +329,20 @@ export function App() {
             onAddCharity={() => setCharityModalTarget(null)}
             onEditCharity={(c) => setCharityModalTarget(c)}
             onToggleArchive={async (c) => {
-              const updated = await api.charityArchive(token, c.charityId, !c.archived);
-              if (yearData) {
-                setYearData({
-                  ...yearData,
-                  charities: yearData.charities.map((x) =>
-                    x.charityId === updated.charityId ? updated : x
-                  ),
-                });
+              try {
+                const updated = await api.charityArchive(token, c.charityId, !c.archived);
+                if (yearData) {
+                  setYearData({
+                    ...yearData,
+                    charities: yearData.charities.map((x) =>
+                      x.charityId === updated.charityId ? updated : x
+                    ),
+                  });
+                }
+                showToast(updated.archived ? 'Charity archived.' : 'Charity restored.');
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'Failed to update charity.');
               }
-              showToast(updated.archived ? 'Charity archived.' : 'Charity restored.');
             }}
           />
         )}
@@ -298,13 +363,17 @@ export function App() {
               })
             }
             onToggleActive={async (item) => {
-              await api.adminToggleCatalogItemActive(token, item.rowIndex, !item.active);
-              setCatalog((prev) =>
-                prev.map((x) =>
-                  x.rowIndex === item.rowIndex ? { ...x, active: !item.active } : x
-                )
-              );
-              showToast(item.active ? `Hidden "${item.item}".` : `Restored "${item.item}".`);
+              try {
+                await api.adminToggleCatalogItemActive(token, item.rowIndex, !item.active);
+                setCatalog((prev) =>
+                  prev.map((x) =>
+                    x.rowIndex === item.rowIndex ? { ...x, active: !item.active } : x
+                  )
+                );
+                showToast(item.active ? `Hidden "${item.item}".` : `Restored "${item.item}".`);
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'Failed to update catalog item.');
+              }
             }}
           />
         )}

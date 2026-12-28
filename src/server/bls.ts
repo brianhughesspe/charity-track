@@ -192,6 +192,9 @@ export function applyCpiRefresh(
   if (!Array.isArray(items) || items.length === 0) {
     return { updatedCount: 0 };
   }
+  if (!Number.isInteger(targetYear) || targetYear < 2000 || targetYear > 2100) {
+    throw new Error('VALIDATION_ERROR: Invalid target year.');
+  }
   const ss = deps.ss ?? getActiveSpreadsheet();
   const cache = deps.cache ?? defaultCache();
 
@@ -199,6 +202,9 @@ export function applyCpiRefresh(
     () => {
       const sheet = ss.getSheetByName(TAB_NAMES.VALUATION_GUIDE);
       if (!sheet) throw new Error('NOT_FOUND: Valuation Guide tab not found.');
+
+      const lastRow = sheet.getLastRow();
+      if (lastRow <= 1) return { updatedCount: 0 };
 
       // Ensure headers J:M exist
       const headerRange = sheet.getRange(1, 10, 1, 4).getValues()[0];
@@ -208,16 +214,40 @@ export function applyCpiRefresh(
           .setValues([['Effective High', 'Effective Medium', 'Active', 'Last Updated']]);
       }
 
+      // Bulk read J2:M once so we do only 2 bulk writes instead of O(N) Sheets API calls
+      const numRows = lastRow - 1;
+      const existingJK = sheet.getRange(2, 10, numRows, 2).getValues();
+      const existingM = sheet.getRange(2, 13, numRows, 1).getValues();
+
       const tag = `cpi-${targetYear}`;
       let updatedCount = 0;
       for (const item of items) {
-        if (item.rowIndex < 2 || item.rowIndex > sheet.getLastRow()) continue;
-        sheet.getRange(item.rowIndex, 10, 1, 2).setValues([[item.proposedHigh, item.proposedMedium]]);
-        sheet.getRange(item.rowIndex, 13, 1, 1).setValues([[tag]]);
-        updatedCount++;
+        if (!Number.isInteger(item.rowIndex) || item.rowIndex < 2 || item.rowIndex > lastRow) {
+          continue;
+        }
+        const high = Number(item.proposedHigh);
+        const med = Number(item.proposedMedium);
+        if (!Number.isFinite(high) || high < 0 || !Number.isFinite(med) || med < 0) {
+          continue;
+        }
+        const idx = item.rowIndex - 2;
+        const curHigh = Number(existingJK[idx][0]) || 0;
+        const curMed = Number(existingJK[idx][1]) || 0;
+        const nextHigh = Math.max(curHigh, round2(high));
+        const nextMed = Math.max(curMed, round2(med));
+        if (nextHigh > curHigh || nextMed > curMed) {
+          existingJK[idx][0] = nextHigh;
+          existingJK[idx][1] = nextMed;
+          existingM[idx][0] = tag;
+          updatedCount++;
+        }
       }
 
-      invalidateCatalogCache(cache);
+      if (updatedCount > 0) {
+        sheet.getRange(2, 10, numRows, 2).setValues(existingJK);
+        sheet.getRange(2, 13, numRows, 1).setValues(existingM);
+        invalidateCatalogCache(cache);
+      }
       return { updatedCount };
     },
     10000,

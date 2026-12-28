@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type {
   CatalogItem,
   CharityRecord,
@@ -38,10 +38,21 @@ export function DonationModal({
   onRequestNewCharity,
 }: DonationModalProps) {
   const [form, setForm] = useState<DonationFormState>(initialForm);
-  const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(null);
+  const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(() =>
+    initialForm.itemName
+      ? catalog.find((c) => c.item.toLowerCase() === initialForm.itemName.trim().toLowerCase()) ?? null
+      : null
+  );
   const [showExplorer, setShowExplorer] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  // Sync newly created charity selected from CharityModal while DonationModal is open
+  useEffect(() => {
+    if (initialForm.charityId && initialForm.charityId !== form.charityId) {
+      setForm((prev) => ({ ...prev, charityId: initialForm.charityId }));
+    }
+  }, [initialForm.charityId]);
 
   const activeCharities = charities.filter((c) => !c.archived || c.charityId === form.charityId);
 
@@ -81,7 +92,7 @@ export function DonationModal({
       const payload: DonationInput =
         form.type === 'goods'
           ? {
-              donationId: form.donationId,
+              ...(form.donationId ? { donationId: form.donationId } : {}),
               charityId: form.charityId,
               donationDate: form.donationDate,
               type: 'goods',
@@ -94,7 +105,7 @@ export function DonationModal({
               isCustomItem: form.isCustomItem,
             }
           : {
-              donationId: form.donationId,
+              ...(form.donationId ? { donationId: form.donationId } : {}),
               charityId: form.charityId,
               donationDate: form.donationDate,
               type: 'cash',
@@ -217,6 +228,7 @@ export function DonationModal({
                     setForm((prev) => ({
                       ...prev,
                       itemName: (e.target as HTMLInputElement).value,
+                      category: '',
                       isCustomItem: true,
                     }));
                   }}

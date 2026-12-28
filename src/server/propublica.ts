@@ -4,7 +4,7 @@ import type { HttpFetcher } from './auth';
 import type { CacheLike } from './catalog';
 
 const PROPUBLICA_BASE = 'https://projects.propublica.org/nonprofits/api/v2';
-const CACHE_TTL_24H = 24 * 60 * 60;
+const CACHE_TTL_6H = 6 * 60 * 60; // Apps Script CacheService max TTL is 21,600s (6 hours)
 
 export interface ProPublicaDeps {
   http?: HttpFetcher;
@@ -86,7 +86,11 @@ export function lookupIrsCharities(
       if (results.length >= 20) break;
     }
 
-    cache.put(cacheKey, JSON.stringify(results), CACHE_TTL_24H);
+    try {
+      cache.put(cacheKey, JSON.stringify(results), CACHE_TTL_6H);
+    } catch {
+      // Best-effort cache; never fail live IRS response
+    }
     return { ok: true, results };
   } catch {
     return {
@@ -162,7 +166,11 @@ export function getIrsCharityDetail(
       zipcode,
       fullAddress,
     };
-    cache.put(cacheKey, JSON.stringify(detail), CACHE_TTL_24H);
+    try {
+      cache.put(cacheKey, JSON.stringify(detail), CACHE_TTL_6H);
+    } catch {
+      // Best-effort cache; never fail live IRS response
+    }
     return { ok: true, detail };
   } catch {
     return {

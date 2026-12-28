@@ -73,7 +73,7 @@ export function CharityModal({ token, initial, onClose, onSaved }: CharityModalP
     setSaving(true);
     try {
       const payload: CharityInput = {
-        charityId: initial?.charityId,
+        ...(initial?.charityId ? { charityId: initial.charityId } : {}),
         name: name.trim(),
         address: address.trim(),
         ein: ein.trim(),

@@ -170,10 +170,24 @@ async function applyDiffFile(diffPath: string): Promise<void> {
     return;
   }
 
+  // Verify rowIndex & item name against live Valuation Guide before writing (prevents row drift)
+  const liveRows = readSheetJson("'Valuation Guide'!A1:M");
   const today = new Date().toISOString().slice(0, 10);
   const tag = `ai-comp-${today}`;
   const ops: BatchOp[] = [];
+  let appliedCount = 0;
   for (const entry of toApply) {
+    if (!Number.isInteger(entry.rowIndex) || entry.rowIndex < 2 || entry.rowIndex > liveRows.length) {
+      console.warn(`Skipping row ${entry.rowIndex} (${entry.item}): out of range.`);
+      continue;
+    }
+    const liveItemName = String((liveRows[entry.rowIndex - 1] ?? [])[4] ?? '').trim();
+    if (liveItemName.toLowerCase() !== entry.item.trim().toLowerCase()) {
+      console.warn(
+        `Skipping row ${entry.rowIndex}: expected "${entry.item}" but live sheet has "${liveItemName}".`
+      );
+      continue;
+    }
     ops.push({
       op: 'write',
       range: `'Valuation Guide'!J${entry.rowIndex}:K${entry.rowIndex}`,
@@ -184,10 +198,11 @@ async function applyDiffFile(diffPath: string): Promise<void> {
       range: `'Valuation Guide'!M${entry.rowIndex}`,
       data: [[tag]],
     });
+    appliedCount++;
   }
 
   executeBatch(ops);
-  console.log(`\nApplied ${toApply.length} approved AI valuation update(s) (${tag}).`);
+  console.log(`\nApplied ${appliedCount} approved AI valuation update(s) (${tag}).`);
 }
 
 async function researchComps(args: CliArgs): Promise<void> {

@@ -4,6 +4,7 @@ import {
   verifySessionToken,
   type HmacSigner,
 } from '../shared/authToken';
+import { sanitizeSheetCell } from '../shared/validation';
 import { getAppConfig, SESSION_TTL_MS, type AppConfig, type PropertyStore } from './config';
 import {
   TAB_NAMES,
@@ -40,6 +41,7 @@ export interface AuthDeps {
 
 const STATE_PREFIX = 'oauth_state_';
 const STATE_TTL_SEC = 600; // 10 min
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function gasHmacSha256(data: string, secret: string): Uint8Array {
   const signed = Utilities.computeHmacSha256Signature(data, secret);
@@ -58,13 +60,14 @@ function defaultHttp(): HttpFetcher {
 }
 
 function rowToUser(row: unknown[]): UserRecord {
+  const parsedTv = Number(row[5]);
   return {
     userId: String(row[0] ?? ''),
     email: String(row[1] ?? '').trim().toLowerCase(),
     displayName: String(row[2] ?? ''),
     role: (String(row[3] ?? 'user') === 'admin' ? 'admin' : 'user') as UserRole,
     status: (String(row[4] ?? 'active') === 'disabled' ? 'disabled' : 'active') as UserStatus,
-    tokenVersion: Number(row[5] ?? 1) || 1,
+    tokenVersion: Number.isFinite(parsedTv) && parsedTv >= 0 ? parsedTv : 1,
     createdAt: String(row[6] ?? ''),
     lastLoginAt: String(row[7] ?? ''),
   };
@@ -74,7 +77,7 @@ function userToRow(u: UserRecord): unknown[] {
   return [
     u.userId,
     u.email,
-    u.displayName,
+    sanitizeSheetCell(u.displayName),
     u.role,
     u.status,
     u.tokenVersion,
@@ -83,16 +86,20 @@ function userToRow(u: UserRecord): unknown[] {
   ];
 }
 
-export function buildOAuthLoginUrl(deps: AuthDeps = {}): { url: string; state: string } {
-  const cfg = getAppConfig(deps.props, deps.getServiceUrl);
-  if (!cfg.googleClientId || !cfg.appUrl) {
+export function buildOAuthLoginUrl(
+  clientNonce = '',
+  deps: AuthDeps = {}
+): { url: string; state: string } {
+  const cfg = getAppConfig(deps.props, deps.getServiceUrl, deps.getLock);
+  if (!cfg.googleClientId || !cfg.googleClientSecret || !cfg.appUrl) {
     throw new Error(
       'INTERNAL_ERROR: OAuth is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and APP_URL in Script Properties.'
     );
   }
   const cache = deps.cache ?? defaultCache();
   const state = generateUuid();
-  cache.put(`${STATE_PREFIX}${state}`, '1', STATE_TTL_SEC);
+  const cleanNonce = String(clientNonce || '').trim().slice(0, 128);
+  cache.put(`${STATE_PREFIX}${state}`, JSON.stringify({ nonce: cleanNonce }), STATE_TTL_SEC);
 
   const params = [
     `client_id=${encodeURIComponent(cfg.googleClientId)}`,
@@ -112,6 +119,7 @@ export function buildOAuthLoginUrl(deps: AuthDeps = {}): { url: string; state: s
 export interface OAuthCallbackResult {
   ok: boolean;
   token?: string;
+  nonce?: string;
   user?: UserRecord;
   errorCode?: 'UNAUTHORIZED' | 'SIGNUPS_PAUSED' | 'FORBIDDEN';
   errorMessage?: string;
@@ -122,70 +130,116 @@ export function handleOAuthCallback(
   state: string,
   deps: AuthDeps = {}
 ): OAuthCallbackResult {
-  const cache = deps.cache ?? defaultCache();
-  const stateKey = `${STATE_PREFIX}${state}`;
-  if (!state || !cache.get(stateKey)) {
+  if (!state || !UUID_RE.test(state)) {
     return {
       ok: false,
       errorCode: 'UNAUTHORIZED',
       errorMessage: 'Sign-in link expired or invalid. Please try signing in again.',
     };
   }
-  cache.remove(stateKey); // Single-use CSRF nonce
 
-  const cfg: AppConfig = getAppConfig(deps.props, deps.getServiceUrl);
-  const http = deps.http ?? defaultHttp();
-
-  // Exchange authorization code for access token
-  const tokenRes = http.fetch('https://oauth2.googleapis.com/token', {
-    method: 'post',
-    muteHttpExceptions: true,
-    payload: {
-      code,
-      client_id: cfg.googleClientId,
-      client_secret: cfg.googleClientSecret,
-      redirect_uri: cfg.appUrl,
-      grant_type: 'authorization_code',
+  const cache = deps.cache ?? defaultCache();
+  const stateKey = `${STATE_PREFIX}${state}`;
+  let storedNonce = '';
+  const stateValid = withScriptLock(
+    () => {
+      const raw = cache.get(stateKey);
+      if (!raw) return false;
+      cache.remove(stateKey); // Single-use CSRF nonce
+      try {
+        const parsed = JSON.parse(raw) as { nonce?: string };
+        storedNonce = String(parsed.nonce || '');
+      } catch {
+        storedNonce = '';
+      }
+      return true;
     },
-  });
-  if (tokenRes.getResponseCode() !== 200) {
+    10000,
+    deps.getLock
+  );
+
+  if (!stateValid) {
     return {
       ok: false,
       errorCode: 'UNAUTHORIZED',
-      errorMessage: 'Google sign-in token exchange failed. Please try again.',
+      errorMessage: 'Sign-in link expired or invalid. Please try signing in again.',
     };
   }
-  const tokenJson = JSON.parse(tokenRes.getContentText()) as { access_token?: string };
-  if (!tokenJson.access_token) {
+
+  const cfg: AppConfig = getAppConfig(deps.props, deps.getServiceUrl, deps.getLock);
+  const http = deps.http ?? defaultHttp();
+
+  let accessToken = '';
+  try {
+    const tokenRes = http.fetch('https://oauth2.googleapis.com/token', {
+      method: 'post',
+      muteHttpExceptions: true,
+      payload: {
+        code,
+        client_id: cfg.googleClientId,
+        client_secret: cfg.googleClientSecret,
+        redirect_uri: cfg.appUrl,
+        grant_type: 'authorization_code',
+      },
+    });
+    if (tokenRes.getResponseCode() !== 200) {
+      return {
+        ok: false,
+        nonce: storedNonce,
+        errorCode: 'UNAUTHORIZED',
+        errorMessage: 'Google sign-in token exchange failed. Please try again.',
+      };
+    }
+    const tokenJson = JSON.parse(tokenRes.getContentText()) as { access_token?: string };
+    accessToken = tokenJson.access_token || '';
+  } catch {
     return {
       ok: false,
+      nonce: storedNonce,
+      errorCode: 'UNAUTHORIZED',
+      errorMessage: 'Unable to reach Google sign-in service. Please try again.',
+    };
+  }
+
+  if (!accessToken) {
+    return {
+      ok: false,
+      nonce: storedNonce,
       errorCode: 'UNAUTHORIZED',
       errorMessage: 'Missing access token from Google.',
     };
   }
 
-  // Fetch verified userinfo
-  const userRes = http.fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-    method: 'get',
-    muteHttpExceptions: true,
-    headers: { Authorization: `Bearer ${tokenJson.access_token}` },
-  });
-  if (userRes.getResponseCode() !== 200) {
+  let profile: { email?: string; email_verified?: boolean; name?: string } = {};
+  try {
+    const userRes = http.fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      method: 'get',
+      muteHttpExceptions: true,
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (userRes.getResponseCode() !== 200) {
+      return {
+        ok: false,
+        nonce: storedNonce,
+        errorCode: 'UNAUTHORIZED',
+        errorMessage: 'Unable to fetch Google profile.',
+      };
+    }
+    profile = JSON.parse(userRes.getContentText()) as typeof profile;
+  } catch {
     return {
       ok: false,
+      nonce: storedNonce,
       errorCode: 'UNAUTHORIZED',
-      errorMessage: 'Unable to fetch Google profile.',
+      errorMessage: 'Unable to read Google profile.',
     };
   }
-  const profile = JSON.parse(userRes.getContentText()) as {
-    email?: string;
-    email_verified?: boolean;
-    name?: string;
-  };
+
   const email = (profile.email || '').trim().toLowerCase();
   if (!email || profile.email_verified !== true) {
     return {
       ok: false,
+      nonce: storedNonce,
       errorCode: 'UNAUTHORIZED',
       errorMessage: 'Google account email is not verified.',
     };
@@ -194,6 +248,7 @@ export function handleOAuthCallback(
   const ss = deps.ss ?? getActiveSpreadsheet();
   const nowMs = (deps.nowMs ?? Date.now)();
   const nowIso = new Date(nowMs).toISOString();
+  const safeName = sanitizeSheetCell((profile.name || '').trim() || email.split('@')[0]);
 
   const userResult = withScriptLock(
     () => {
@@ -213,7 +268,7 @@ export function handleOAuthCallback(
           }
           const updated: UserRecord = {
             ...existing,
-            displayName: profile.name?.trim() || existing.displayName || email,
+            displayName: safeName || existing.displayName || email,
             lastLoginAt: nowIso,
           };
           updateTableRow(usersSheet, i + 2, userToRow(updated));
@@ -221,7 +276,6 @@ export function handleOAuthCallback(
         }
       }
 
-      // New user: enforce ALLOW_SIGNUPS kill-switch
       if (!cfg.allowSignups) {
         return {
           ok: false as const,
@@ -233,7 +287,7 @@ export function handleOAuthCallback(
       const newUser: UserRecord = {
         userId: generateUuid(),
         email,
-        displayName: profile.name?.trim() || email.split('@')[0],
+        displayName: safeName,
         role: email === cfg.adminEmail ? 'admin' : 'user',
         status: 'active',
         tokenVersion: 1,
@@ -248,7 +302,7 @@ export function handleOAuthCallback(
   );
 
   if (!userResult.ok) {
-    return userResult;
+    return { ...userResult, nonce: storedNonce };
   }
 
   const payload: SessionPayload = {
@@ -260,14 +314,14 @@ export function handleOAuthCallback(
     exp: nowMs + SESSION_TTL_MS,
   };
   const token = signSessionToken(payload, cfg.sessionSecret, deps.hmac ?? gasHmacSha256);
-  return { ok: true, token, user: userResult.user };
+  return { ok: true, token, nonce: storedNonce, user: userResult.user };
 }
 
 export function requireSession(token: string, deps: AuthDeps = {}): UserRecord {
   if (!token || typeof token !== 'string') {
     throw new Error('UNAUTHORIZED: Missing session token.');
   }
-  const cfg = getAppConfig(deps.props, deps.getServiceUrl);
+  const cfg = getAppConfig(deps.props, deps.getServiceUrl, deps.getLock);
   const nowMs = (deps.nowMs ?? Date.now)();
   const verified = verifySessionToken(
     token,

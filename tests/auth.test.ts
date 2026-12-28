@@ -85,7 +85,7 @@ function makeDeps(profile: { email: string; name: string; email_verified?: boole
 describe('OAuth auth & session enforcement', () => {
   it('completes OAuth callback, creates new user when ALLOW_SIGNUPS=true, and validates session', () => {
     const { deps } = makeDeps({ email: 'alice@example.com', name: 'Alice' });
-    const { state } = buildOAuthLoginUrl(deps);
+    const { state } = buildOAuthLoginUrl('nonce-1', deps);
 
     const res = handleOAuthCallback('auth-code', state, deps);
     expect(res.ok).toBe(true);
@@ -109,7 +109,7 @@ describe('OAuth auth & session enforcement', () => {
     ensureSchema(ss);
     setAllowSignups(false, props);
 
-    const { state } = buildOAuthLoginUrl(deps);
+    const { state } = buildOAuthLoginUrl('nonce-1', deps);
     const blocked = handleOAuthCallback('code', state, deps);
     expect(blocked.ok).toBe(false);
     expect(blocked.errorCode).toBe('SIGNUPS_PAUSED');
@@ -128,7 +128,7 @@ describe('OAuth auth & session enforcement', () => {
               },
       },
     };
-    const { state: s2 } = buildOAuthLoginUrl(adminDeps);
+    const { state: s2 } = buildOAuthLoginUrl('nonce-admin', adminDeps);
     const adminRes = handleOAuthCallback('code2', s2, adminDeps);
     expect(adminRes.ok).toBe(true);
     expect(requireAdmin(adminRes.token!, adminDeps).role).toBe('admin');
@@ -136,7 +136,7 @@ describe('OAuth auth & session enforcement', () => {
 
   it('rejects valid-signature tokens when user is disabled or token_version is bumped', () => {
     const { deps, ss } = makeDeps({ email: 'bob@example.com', name: 'Bob' });
-    const { state } = buildOAuthLoginUrl(deps);
+    const { state } = buildOAuthLoginUrl('nonce-1', deps);
     const res = handleOAuthCallback('code', state, deps);
     expect(res.ok).toBe(true);
 

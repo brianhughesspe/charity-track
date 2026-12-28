@@ -70,7 +70,16 @@ function rowToCharity(row: unknown[]): CharityRecord {
 }
 
 function charityToRow(c: CharityRecord): unknown[] {
-  return [c.charityId, c.userId, c.name, c.address, c.ein, c.defaultType, c.archived, c.createdAt];
+  return [
+    c.charityId,
+    c.userId,
+    sanitizeSheetCell(c.name),
+    sanitizeSheetCell(c.address),
+    c.ein,
+    c.defaultType,
+    c.archived,
+    c.createdAt,
+  ];
 }
 
 function rowToDonation(row: unknown[]): DonationRecord {
@@ -138,9 +147,9 @@ function rowToSuggestion(row: unknown[]): CatalogSuggestion {
 function suggestionToRow(s: CatalogSuggestion): unknown[] {
   return [
     s.suggestionId,
-    s.normalizedName,
-    s.itemName,
-    s.suggestedCategory,
+    sanitizeSheetCell(s.normalizedName),
+    sanitizeSheetCell(s.itemName),
+    sanitizeSheetCell(s.suggestedCategory),
     s.suggestedHigh,
     s.suggestedMedium,
     s.timesDonated,
@@ -209,25 +218,25 @@ export function handleCatalogGetItems(token: string, deps: ApiDeps = {}): Catalo
   return getCatalogItems(user.role === 'admin', deps.ss, deps.cache);
 }
 
-export function handleDonationsGetYear(
-  token: string,
+function getYearDataForUser(
+  userId: string,
   taxYear: number,
   deps: ApiDeps = {}
 ): YearDonationsResponse {
-  const user = requireSession(token, deps);
   const ss = deps.ss ?? getActiveSpreadsheet();
-  ensureSchema(ss);
+  const cfg = getAppConfig(deps.props, deps.getServiceUrl, deps.getLock);
+  ensureSchema(ss, cfg.adminEmail);
 
   const charitiesSheet = ss.getSheetByName(TAB_NAMES.CHARITIES)!;
   const donationsSheet = ss.getSheetByName(TAB_NAMES.DONATIONS)!;
 
   const charities = readTableRows(charitiesSheet)
     .map(rowToCharity)
-    .filter((c) => c.userId === user.userId);
+    .filter((c) => c.userId === userId);
 
   const allUserDonations = readTableRows(donationsSheet)
     .map(rowToDonation)
-    .filter((d) => d.userId === user.userId);
+    .filter((d) => d.userId === userId);
 
   const yearSet = new Set<number>([new Date().getFullYear()]);
   for (const d of allUserDonations) {
@@ -247,6 +256,15 @@ export function handleDonationsGetYear(
     donations: yearDonations,
     summary: computeYearSummary(yearDonations),
   };
+}
+
+export function handleDonationsGetYear(
+  token: string,
+  taxYear: number,
+  deps: ApiDeps = {}
+): YearDonationsResponse {
+  const user = requireSession(token, deps);
+  return getYearDataForUser(user.userId, taxYear, deps);
 }
 
 export function handleDonationSave(
@@ -334,7 +352,7 @@ export function handleDonationSave(
       appendTableRow(donationsSheet, donationToRow(created));
 
       // Log custom goods item to Catalog_Suggestions queue
-      if (created.type === 'goods' && input.isCustomItem && created.itemName) {
+      if (created.type === 'goods' && s.isCustomItem && created.itemName) {
         recordCustomItemSuggestion(
           ss,
           created.itemName,
@@ -369,6 +387,7 @@ function recordCustomItemSuggestion(
   for (let i = 0; i < rows.length; i++) {
     const sug = rowToSuggestion(rows[i]);
     if (sug.normalizedName === normalized) {
+      if (sug.status !== 'pending') return;
       const updated: CatalogSuggestion = {
         ...sug,
         timesDonated: sug.timesDonated + 1,
@@ -535,7 +554,7 @@ export function handleReceiptGeneratePdf(
   deps: ApiDeps = {}
 ): PdfReceiptResult {
   const user = requireSession(token, deps);
-  const data = handleDonationsGetYear(token, taxYear, deps);
+  const data = getYearDataForUser(user.userId, taxYear, deps);
   const generatedDate = new Date((deps.nowMs ?? Date.now)()).toISOString().slice(0, 10);
 
   const html = buildAnnualReceiptHtml({
@@ -588,30 +607,49 @@ export function handleAdminResolveSuggestion(
     itemName?: string;
     highValue?: number;
     mediumValue?: number;
-  },
+  } | null,
   deps: ApiDeps = {}
 ): { status: SuggestionStatus } {
   requireAdmin(token, deps);
+  if (action !== 'promote' && action !== 'dismiss') {
+    throw new Error('VALIDATION_ERROR: Action must be "promote" or "dismiss".');
+  }
   const ss = deps.ss ?? getActiveSpreadsheet();
+  const cfg = getAppConfig(deps.props, deps.getServiceUrl, deps.getLock);
 
   return withScriptLock(
     () => {
-      ensureSchema(ss);
+      ensureSchema(ss, cfg.adminEmail);
       const sugSheet = ss.getSheetByName(TAB_NAMES.SUGGESTIONS)!;
       const rows = readTableRows(sugSheet);
       const idx = rows.findIndex((r) => String(r[0]) === suggestionId);
       if (idx === -1) throw new Error('NOT_FOUND: Suggestion not found.');
       const existing = rowToSuggestion(rows[idx]);
+      if (existing.status !== 'pending') {
+        throw new Error(`VALIDATION_ERROR: Suggestion already ${existing.status}.`);
+      }
 
       if (action === 'promote') {
         const vgSheet = ss.getSheetByName(TAB_NAMES.VALUATION_GUIDE);
         if (!vgSheet) throw new Error('NOT_FOUND: Valuation Guide tab not found.');
 
+        const headerRange = vgSheet.getRange(1, 10, 1, 4).getValues()[0];
+        if (!headerRange[0]) {
+          vgSheet
+            .getRange(1, 10, 1, 4)
+            .setValues([['Effective High', 'Effective Medium', 'Active', 'Last Updated']]);
+        }
+
         const category = sanitizeSheetCell(payload?.category || existing.suggestedCategory || 'General');
         const sub1 = sanitizeSheetCell(payload?.sub1 || category);
         const itemName = sanitizeSheetCell(payload?.itemName || existing.itemName);
-        const high = round2(Number(payload?.highValue ?? existing.suggestedHigh));
-        const medium = round2(Number(payload?.mediumValue ?? existing.suggestedMedium));
+        const rawHigh = Number(payload?.highValue ?? existing.suggestedHigh);
+        const rawMedium = Number(payload?.mediumValue ?? existing.suggestedMedium);
+        if (!Number.isFinite(rawHigh) || rawHigh <= 0 || !Number.isFinite(rawMedium) || rawMedium <= 0) {
+          throw new Error('VALIDATION_ERROR: Promoted High and Medium values must be positive numbers.');
+        }
+        const high = round2(rawHigh);
+        const medium = round2(rawMedium);
 
         appendTableRow(vgSheet, [
           category,

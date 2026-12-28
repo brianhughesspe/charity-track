@@ -1,5 +1,6 @@
 import type { CharityInput, CpiPreviewItem, DonationInput } from '../shared/types';
 import { buildOAuthLoginUrl, handleOAuthCallback } from './auth';
+import { getAppConfig } from './config';
 import {
   handleAdminApplyCpiRefresh,
   handleAdminListSuggestions,
@@ -21,58 +22,85 @@ import {
 
 export function doGet(e?: GoogleAppsScript.Events.DoGet): GoogleAppsScript.HTML.HtmlOutput {
   const params = e?.parameter ?? {};
-  let bootstrap: { token?: string; error?: string } = {};
+  const cfg = getAppConfig();
+
+  if (params.error) {
+    const errPayload = JSON.stringify({
+      error: params.error === 'access_denied' ? 'Google Sign-In was cancelled.' : `Sign-in failed (${params.error}).`,
+    }).replace(/</g, '\\u003c');
+    return buildAuthCompletionPage(errPayload, cfg.appUrl);
+  }
 
   if (params.code && params.state) {
     const result = handleOAuthCallback(params.code, params.state);
-    if (result.ok && result.token) {
-      bootstrap = { token: result.token };
-    } else {
-      bootstrap = { error: result.errorMessage || 'Sign-in failed.' };
-    }
+    const bootstrap =
+      result.ok && result.token
+        ? { token: result.token, nonce: result.nonce || '' }
+        : { error: result.errorMessage || 'Sign-in failed.', nonce: result.nonce || '' };
 
-    // Return lightweight completion page that posts back to opener popup,
-    // or reloads into the app if opened via top-level redirect.
     const payloadJson = JSON.stringify(bootstrap).replace(/</g, '\\u003c');
-    const html = `<!doctype html>
-<html>
-<head><meta charset="utf-8"><title>CharityTrack Sign-In</title></head>
-<body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;color:#334155;">
-  <p>Completing sign-in...</p>
-  <script>
-    (function() {
-      var data = ${payloadJson};
-      if (window.opener && !window.opener.closed) {
-        try {
-          window.opener.postMessage({ type: 'CHARITYTRACK_AUTH', payload: data }, '*');
-          window.close();
-          return;
-        } catch (e) {}
-      }
-      if (data.token) {
-        try { localStorage.setItem('charitytrack_session_v1', data.token); } catch (e) {}
-      }
-      if (data.error) {
-        try { sessionStorage.setItem('charitytrack_auth_error', data.error); } catch (e) {}
-      }
-      window.location.replace(window.location.origin + window.location.pathname);
-    })();
-  </script>
-</body>
-</html>`;
-    return HtmlService.createHtmlOutput(html)
-      .setTitle('CharityTrack Sign-In')
-      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+    return buildAuthCompletionPage(payloadJson, cfg.appUrl);
   }
 
   return HtmlService.createHtmlOutputFromFile('index')
     .setTitle('CharityTrack')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
 }
 
-export function authGetLoginUrl() {
-  return buildOAuthLoginUrl();
+function buildAuthCompletionPage(
+  payloadJson: string,
+  appUrl: string
+): GoogleAppsScript.HTML.HtmlOutput {
+  const safeAppUrlJson = JSON.stringify(appUrl || '').replace(/</g, '\\u003c');
+  // Boot index.html directly with a short-lived bootstrap script so top-level redirect
+  // sign-ins land immediately inside the app with the same origin/localStorage, while
+  // popup sign-ins post back safely to the opener.
+  const baseHtml = HtmlService.createHtmlOutputFromFile('index').getContent();
+  const bootstrapScript = `<script>
+(function() {
+  var data = ${payloadJson};
+  var appUrl = ${safeAppUrlJson};
+  try {
+    if (window.opener && !window.opener.closed) {
+      var refOrigin = '';
+      try { refOrigin = new URL(document.referrer).origin; } catch (e) {}
+      var targetOrigin = /^https:\\/\\/(?:script\\.google\\.com|[a-z0-9-]+-script\\.googleusercontent\\.com)$/i.test(refOrigin)
+        ? refOrigin
+        : window.location.origin;
+      window.opener.postMessage({ type: 'CHARITYTRACK_AUTH', payload: data }, targetOrigin);
+      window.close();
+      return;
+    }
+  } catch (e) {}
+  window.__CHARITYTRACK_BOOTSTRAP__ = data;
+  if (data.token) {
+    try { localStorage.setItem('charitytrack_session_v1', data.token); } catch (e) {}
+  }
+  if (data.error) {
+    try { sessionStorage.setItem('charitytrack_auth_error', data.error); } catch (e) {}
+  }
+  try {
+    if (appUrl && window.top && window.top !== window) {
+      // Keep clean address bar on next navigation without breaking sandbox
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  } catch (e) {}
+})();
+</script>`;
+
+  const mergedHtml = baseHtml.includes('</head>')
+    ? baseHtml.replace('</head>', `${bootstrapScript}\n</head>`)
+    : `${bootstrapScript}\n${baseHtml}`;
+
+  return HtmlService.createHtmlOutput(mergedHtml)
+    .setTitle('CharityTrack')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+}
+
+export function authGetLoginUrl(clientNonce?: string) {
+  return buildOAuthLoginUrl(clientNonce || '');
 }
 
 export function authGetMe(token: string) {
@@ -133,9 +161,9 @@ export function adminResolveSuggestion(
     itemName?: string;
     highValue?: number;
     mediumValue?: number;
-  }
+  } | null
 ) {
-  return handleAdminResolveSuggestion(token, suggestionId, action, payload);
+  return handleAdminResolveSuggestion(token, suggestionId, action, payload ?? undefined);
 }
 
 export function adminToggleCatalogItemActive(token: string, rowIndex: number, active: boolean) {

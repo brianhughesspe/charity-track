@@ -116,6 +116,13 @@ export function withScriptLock<T>(
   try {
     return fn();
   } finally {
+    try {
+      if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.flush) {
+        SpreadsheetApp.flush();
+      }
+    } catch {
+      // ignore in non-GAS test environment
+    }
     lock.releaseLock();
   }
 }

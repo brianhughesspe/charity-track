@@ -18,8 +18,15 @@ import type {
 export const SESSION_STORAGE_KEY = 'charitytrack_session_v1';
 export const AUTH_ERROR_STORAGE_KEY = 'charitytrack_auth_error';
 
+export interface BootstrapPayload {
+  token?: string;
+  error?: string;
+  nonce?: string;
+}
+
 declare global {
   interface Window {
+    __CHARITYTRACK_BOOTSTRAP__?: BootstrapPayload;
     google?: {
       script?: {
         run?: {
@@ -34,9 +41,14 @@ declare global {
 
 export function getStoredToken(): string {
   try {
+    const boot = window.__CHARITYTRACK_BOOTSTRAP__;
+    if (boot?.token) {
+      localStorage.setItem(SESSION_STORAGE_KEY, boot.token);
+      return boot.token;
+    }
     return localStorage.getItem(SESSION_STORAGE_KEY) || '';
   } catch {
-    return '';
+    return window.__CHARITYTRACK_BOOTSTRAP__?.token || '';
   }
 }
 
@@ -51,11 +63,13 @@ export function setStoredToken(token: string): void {
 
 export function consumeAuthError(): string {
   try {
+    const bootErr = window.__CHARITYTRACK_BOOTSTRAP__?.error || '';
+    if (bootErr) return bootErr;
     const err = sessionStorage.getItem(AUTH_ERROR_STORAGE_KEY) || '';
     if (err) sessionStorage.removeItem(AUTH_ERROR_STORAGE_KEY);
     return err;
   } catch {
-    return '';
+    return window.__CHARITYTRACK_BOOTSTRAP__?.error || '';
   }
 }
 
@@ -76,7 +90,8 @@ function runGas<T>(fnName: string, ...args: unknown[]): Promise<T> {
 }
 
 export const api = {
-  authGetLoginUrl: () => runGas<{ url: string; state: string }>('authGetLoginUrl'),
+  authGetLoginUrl: (clientNonce: string) =>
+    runGas<{ url: string; state: string }>('authGetLoginUrl', clientNonce),
   authGetMe: (token: string) => runGas<AuthMeResponse>('authGetMe', token),
   catalogGetItems: (token: string) => runGas<CatalogItem[]>('catalogGetItems', token),
   donationsGetYear: (token: string, taxYear: number) =>
@@ -114,7 +129,14 @@ export const api = {
       highValue?: number;
       mediumValue?: number;
     }
-  ) => runGas<{ status: SuggestionStatus }>('adminResolveSuggestion', token, suggestionId, action, payload),
+  ) =>
+    runGas<{ status: SuggestionStatus }>(
+      'adminResolveSuggestion',
+      token,
+      suggestionId,
+      action,
+      payload ?? null
+    ),
   adminToggleCatalogItemActive: (token: string, rowIndex: number, active: boolean) =>
     runGas<{ rowIndex: number; active: boolean }>('adminToggleCatalogItemActive', token, rowIndex, active),
   adminPreviewCpiRefresh: (
