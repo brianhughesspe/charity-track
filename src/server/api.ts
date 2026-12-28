@@ -7,6 +7,7 @@ import type {
   CharityRecord,
   CpiPreviewItem,
   CpiPreviewResult,
+  DonationBatchSaveResult,
   DonationInput,
   DonationRecord,
   DonationType,
@@ -317,6 +318,15 @@ export function handleDonationSave(
         if (existing.userId !== user.userId) {
           throw new Error('FORBIDDEN: You cannot edit another user’s donation.');
         }
+        if (
+          input.expectedUpdatedAt &&
+          existing.updatedAt &&
+          existing.updatedAt !== input.expectedUpdatedAt
+        ) {
+          throw new Error(
+            'CONFLICT: This donation was updated elsewhere. Refresh to see the latest version.'
+          );
+        }
 
         const updated: DonationRecord = {
           ...existing,
@@ -377,6 +387,157 @@ export function handleDonationSave(
       }
 
       return created;
+    },
+    10000,
+    deps.getLock
+  );
+}
+
+export function handleDonationSaveBatch(
+  token: string,
+  inputs: DonationInput[],
+  deps: ApiDeps = {}
+): DonationBatchSaveResult {
+  const user = requireSession(token, deps);
+  if (!Array.isArray(inputs) || inputs.length === 0) {
+    return { saved: [] };
+  }
+  if (inputs.length > 50) {
+    throw new Error('VALIDATION_ERROR: Batch save is limited to 50 donations at a time.');
+  }
+
+  const validatedList = inputs.map((inp, idx) => {
+    const res = validateDonationInput(inp);
+    if (!res.valid) {
+      throw new Error(`VALIDATION_ERROR: Item ${idx + 1}: ${res.errors.join(' ')}`);
+    }
+    return { raw: inp, ...res };
+  });
+
+  const ss = deps.ss ?? getActiveSpreadsheet();
+  const cfg = getAppConfig(deps.props, deps.getServiceUrl, deps.getLock);
+  const nowIso = new Date((deps.nowMs ?? Date.now)()).toISOString();
+
+  return withScriptLock(
+    () => {
+      ensureSchema(ss, cfg.adminEmail, nowIso);
+      const charitiesSheet = ss.getSheetByName(TAB_NAMES.CHARITIES)!;
+      const donationsSheet = ss.getSheetByName(TAB_NAMES.DONATIONS)!;
+
+      const ownedCharityIds = new Set(
+        readTableRows(charitiesSheet)
+          .map(rowToCharity)
+          .filter((c) => c.userId === user.userId)
+          .map((c) => c.charityId)
+      );
+
+      for (const item of validatedList) {
+        if (!ownedCharityIds.has(item.sanitized.charityId)) {
+          throw new Error('FORBIDDEN: Charity not found or does not belong to your account.');
+        }
+      }
+
+      const existingRows = readTableRows(donationsSheet);
+      const existingIndexById = new Map<string, number>();
+      for (let i = 0; i < existingRows.length; i++) {
+        existingIndexById.set(String(existingRows[i][0] ?? ''), i);
+      }
+
+      const saved: DonationRecord[] = [];
+      const rowsToAppend: unknown[][] = [];
+      const customSuggestions: Array<{ name: string; category: string; fmv: number }> = [];
+      const receiptsToTrash: string[] = [];
+
+      for (const item of validatedList) {
+        const s = item.sanitized;
+        if (s.donationId) {
+          const idx = existingIndexById.get(s.donationId);
+          if (idx === undefined) throw new Error('NOT_FOUND: Donation not found.');
+          const existing = rowToDonation(existingRows[idx]);
+          if (existing.userId !== user.userId) {
+            throw new Error('FORBIDDEN: You cannot edit another user’s donation.');
+          }
+          if (
+            item.raw.expectedUpdatedAt &&
+            existing.updatedAt &&
+            existing.updatedAt !== item.raw.expectedUpdatedAt
+          ) {
+            throw new Error(
+              'CONFLICT: This donation was updated elsewhere. Refresh to see the latest version.'
+            );
+          }
+          const updated: DonationRecord = {
+            ...existing,
+            taxYear: item.taxYear,
+            charityId: s.charityId,
+            donationDate: s.donationDate,
+            type: s.type,
+            itemName: s.type === 'goods' ? String(s.itemName || '') : '',
+            category: s.type === 'goods' ? String(s.category || '') : '',
+            quality: s.type === 'goods' ? (s.quality ?? 'High') : '',
+            quantity: s.type === 'goods' ? Number(s.quantity) : null,
+            unitFmv: s.type === 'goods' ? Number(s.unitFmv) : null,
+            paymentType: s.type === 'cash' ? (s.paymentType ?? 'Cash') : '',
+            receiptRef: String(s.receiptRef || ''),
+            totalValue: item.totalValue,
+            notes: String(s.notes || ''),
+            updatedAt: nowIso,
+          };
+          updateTableRow(donationsSheet, idx + 2, donationToRow(updated));
+          existingRows[idx] = donationToRow(updated);
+          if (existing.receiptRef && existing.receiptRef !== updated.receiptRef) {
+            receiptsToTrash.push(existing.receiptRef);
+          }
+          saved.push(updated);
+        } else {
+          const created: DonationRecord = {
+            donationId: generateUuid(),
+            userId: user.userId,
+            taxYear: item.taxYear,
+            charityId: s.charityId,
+            donationDate: s.donationDate,
+            type: s.type,
+            itemName: s.type === 'goods' ? String(s.itemName || '') : '',
+            category: s.type === 'goods' ? String(s.category || '') : '',
+            quality: s.type === 'goods' ? (s.quality ?? 'High') : '',
+            quantity: s.type === 'goods' ? Number(s.quantity) : null,
+            unitFmv: s.type === 'goods' ? Number(s.unitFmv) : null,
+            paymentType: s.type === 'cash' ? (s.paymentType ?? 'Cash') : '',
+            receiptRef: String(s.receiptRef || ''),
+            totalValue: item.totalValue,
+            notes: String(s.notes || ''),
+            sourceKey: '',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          rowsToAppend.push(donationToRow(created));
+          saved.push(created);
+          if (created.type === 'goods' && s.isCustomItem && created.itemName) {
+            customSuggestions.push({
+              name: created.itemName,
+              category: created.category || 'General',
+              fmv: created.unitFmv ?? 0,
+            });
+          }
+        }
+      }
+
+      // Single bulk write for all newly appended rows
+      if (rowsToAppend.length > 0) {
+        const startRow = donationsSheet.getLastRow() + 1;
+        donationsSheet
+          .getRange(startRow, 1, rowsToAppend.length, rowsToAppend[0].length)
+          .setValues(rowsToAppend);
+      }
+
+      for (const cs of customSuggestions) {
+        recordCustomItemSuggestion(ss, cs.name, cs.category, cs.fmv, user.userId, nowIso);
+      }
+      for (const oldRef of receiptsToTrash) {
+        trashDriveReceiptBestEffort(oldRef, deps.drive);
+      }
+
+      return { saved };
     },
     10000,
     deps.getLock

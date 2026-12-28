@@ -10,6 +10,7 @@ import { round2 } from '../shared/validation';
 
 export interface DonationFormState {
   donationId?: string;
+  expectedUpdatedAt?: string;
   type: DonationType;
   charityId: string;
   donationDate: string;

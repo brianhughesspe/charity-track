@@ -88,7 +88,8 @@ function userToRow(u: UserRecord): unknown[] {
 
 export function buildOAuthLoginUrl(
   clientNonce = '',
-  deps: AuthDeps = {}
+  deps: AuthDeps = {},
+  returnUrl = ''
 ): { url: string; state: string } {
   const cfg = getAppConfig(deps.props, deps.getServiceUrl, deps.getLock);
   if (!cfg.googleClientId || !cfg.googleClientSecret || !cfg.appUrl) {
@@ -99,7 +100,17 @@ export function buildOAuthLoginUrl(
   const cache = deps.cache ?? defaultCache();
   const state = generateUuid();
   const cleanNonce = String(clientNonce || '').trim().slice(0, 128);
-  cache.put(`${STATE_PREFIX}${state}`, JSON.stringify({ nonce: cleanNonce }), STATE_TTL_SEC);
+  const normalizedReturn = String(returnUrl || '').trim().replace(/\/+$/, '');
+  // Only allow redirect back to configured FRONTEND_URL (prevents open redirect)
+  const safeReturnUrl =
+    normalizedReturn && cfg.frontendUrl && normalizedReturn === cfg.frontendUrl
+      ? normalizedReturn
+      : '';
+  cache.put(
+    `${STATE_PREFIX}${state}`,
+    JSON.stringify({ nonce: cleanNonce, returnUrl: safeReturnUrl }),
+    STATE_TTL_SEC
+  );
 
   const params = [
     `client_id=${encodeURIComponent(cfg.googleClientId)}`,
@@ -120,6 +131,7 @@ export interface OAuthCallbackResult {
   ok: boolean;
   token?: string;
   nonce?: string;
+  returnUrl?: string;
   user?: UserRecord;
   errorCode?: 'UNAUTHORIZED' | 'SIGNUPS_PAUSED' | 'FORBIDDEN';
   errorMessage?: string;
@@ -141,16 +153,19 @@ export function handleOAuthCallback(
   const cache = deps.cache ?? defaultCache();
   const stateKey = `${STATE_PREFIX}${state}`;
   let storedNonce = '';
+  let storedReturnUrl = '';
   const stateValid = withScriptLock(
     () => {
       const raw = cache.get(stateKey);
       if (!raw) return false;
       cache.remove(stateKey); // Single-use CSRF nonce
       try {
-        const parsed = JSON.parse(raw) as { nonce?: string };
+        const parsed = JSON.parse(raw) as { nonce?: string; returnUrl?: string };
         storedNonce = String(parsed.nonce || '');
+        storedReturnUrl = String(parsed.returnUrl || '');
       } catch {
         storedNonce = '';
+        storedReturnUrl = '';
       }
       return true;
     },
@@ -302,7 +317,7 @@ export function handleOAuthCallback(
   );
 
   if (!userResult.ok) {
-    return { ...userResult, nonce: storedNonce };
+    return { ...userResult, nonce: storedNonce, returnUrl: storedReturnUrl };
   }
 
   const payload: SessionPayload = {
@@ -314,7 +329,7 @@ export function handleOAuthCallback(
     exp: nowMs + SESSION_TTL_MS,
   };
   const token = signSessionToken(payload, cfg.sessionSecret, deps.hmac ?? gasHmacSha256);
-  return { ok: true, token, nonce: storedNonce, user: userResult.user };
+  return { ok: true, token, nonce: storedNonce, returnUrl: storedReturnUrl, user: userResult.user };
 }
 
 export function requireSession(token: string, deps: AuthDeps = {}): UserRecord {

@@ -6,6 +6,7 @@ import type {
   CharityRecord,
   CpiPreviewItem,
   CpiPreviewResult,
+  DonationBatchSaveResult,
   DonationInput,
   DonationRecord,
   IrsCharityDetail,
@@ -20,6 +21,9 @@ import type {
 
 export const SESSION_STORAGE_KEY = 'charitytrack_session_v1';
 export const AUTH_ERROR_STORAGE_KEY = 'charitytrack_auth_error';
+
+const DEFAULT_GAS_API_URL =
+  'https://script.google.com/macros/s/AKfycbxLyTUPD6hotIPjwdni_4dbmk6eaww5HQqcURdYwWsL1ndBf0EJPaL-OyAYZqUGA0jw/exec';
 
 export interface BootstrapPayload {
   token?: string;
@@ -42,8 +46,40 @@ declare global {
   }
 }
 
+export function isGasRuntime(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.google?.script?.run);
+}
+
+function getGasApiUrl(): string {
+  const envUrl = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_GAS_API_URL;
+  return (envUrl || DEFAULT_GAS_API_URL).trim();
+}
+
+function consumeHashParams(): { token?: string; error?: string } {
+  if (typeof window === 'undefined') return {};
+  const hash = window.location.hash || '';
+  if (!hash || hash.length < 2) return {};
+  const params = new URLSearchParams(hash.slice(1));
+  const token = params.get('token') || undefined;
+  const error = params.get('error') || undefined;
+  if (token || error) {
+    try {
+      window.history.replaceState({}, '', window.location.pathname + window.location.search);
+    } catch {
+      // ignore
+    }
+  }
+  return { token, error };
+}
+
+const initialHash = consumeHashParams();
+
 export function getStoredToken(): string {
   try {
+    if (initialHash.token) {
+      localStorage.setItem(SESSION_STORAGE_KEY, initialHash.token);
+      return initialHash.token;
+    }
     const boot = window.__CHARITYTRACK_BOOTSTRAP__;
     if (boot?.token) {
       localStorage.setItem(SESSION_STORAGE_KEY, boot.token);
@@ -51,7 +87,7 @@ export function getStoredToken(): string {
     }
     return localStorage.getItem(SESSION_STORAGE_KEY) || '';
   } catch {
-    return window.__CHARITYTRACK_BOOTSTRAP__?.token || '';
+    return initialHash.token || window.__CHARITYTRACK_BOOTSTRAP__?.token || '';
   }
 }
 
@@ -66,65 +102,84 @@ export function setStoredToken(token: string): void {
 
 export function consumeAuthError(): string {
   try {
+    if (initialHash.error) return initialHash.error;
     const bootErr = window.__CHARITYTRACK_BOOTSTRAP__?.error || '';
     if (bootErr) return bootErr;
     const err = sessionStorage.getItem(AUTH_ERROR_STORAGE_KEY) || '';
     if (err) sessionStorage.removeItem(AUTH_ERROR_STORAGE_KEY);
     return err;
   } catch {
-    return window.__CHARITYTRACK_BOOTSTRAP__?.error || '';
+    return initialHash.error || window.__CHARITYTRACK_BOOTSTRAP__?.error || '';
   }
 }
 
-function runGas<T>(fnName: string, ...args: unknown[]): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const runner = window.google?.script?.run;
-    if (!runner) {
-      reject(new Error(`Apps Script runtime unavailable (${fnName}).`));
-      return;
-    }
-    runner
-      .withSuccessHandler<T>((result) => resolve(result))
-      .withFailureHandler((err) => {
-        const msg = err instanceof Error ? err.message : String(err || 'Request failed');
-        reject(new Error(msg));
-      })[fnName](...args);
+async function runRpc<T>(fnName: string, ...args: unknown[]): Promise<T> {
+  if (isGasRuntime()) {
+    return new Promise<T>((resolve, reject) => {
+      window.google!.script!.run!
+        .withSuccessHandler<T>((result) => resolve(result))
+        .withFailureHandler((err) => {
+          const msg = err instanceof Error ? err.message : String(err || 'Request failed');
+          reject(new Error(msg));
+        })[fnName](...args);
+    });
+  }
+
+  // External host (e.g., Cloudflare Pages at charitytrack.hughesplex.uk):
+  // Send text/plain so browsers skip CORS OPTIONS preflight against Apps Script doPost.
+  const res = await fetch(getGasApiUrl(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ fn: fnName, args }),
+    redirect: 'follow',
   });
+  if (!res.ok) {
+    throw new Error(`Server request failed (${res.status}).`);
+  }
+  const json = (await res.json()) as { ok?: boolean; result?: T; error?: string };
+  if (!json.ok) {
+    throw new Error(json.error || `Request failed (${fnName}).`);
+  }
+  return json.result as T;
 }
 
 export const api = {
-  authGetLoginUrl: (clientNonce: string) =>
-    runGas<{ url: string; state: string }>('authGetLoginUrl', clientNonce),
-  authGetMe: (token: string) => runGas<AuthMeResponse>('authGetMe', token),
-  catalogGetItems: (token: string) => runGas<CatalogItem[]>('catalogGetItems', token),
+  authGetLoginUrl: (clientNonce: string) => {
+    const returnUrl = isGasRuntime() ? '' : window.location.origin;
+    return runRpc<{ url: string; state: string }>('authGetLoginUrl', clientNonce, returnUrl);
+  },
+  authGetMe: (token: string) => runRpc<AuthMeResponse>('authGetMe', token),
+  catalogGetItems: (token: string) => runRpc<CatalogItem[]>('catalogGetItems', token),
   donationsGetYear: (token: string, taxYear: number) =>
-    runGas<YearDonationsResponse>('donationsGetYear', token, taxYear),
+    runRpc<YearDonationsResponse>('donationsGetYear', token, taxYear),
   donationSave: (token: string, input: DonationInput) =>
-    runGas<DonationRecord>('donationSave', token, input),
+    runRpc<DonationRecord>('donationSave', token, input),
+  donationSaveBatch: (token: string, inputs: DonationInput[]) =>
+    runRpc<DonationBatchSaveResult>('donationSaveBatch', token, inputs),
   donationDelete: (token: string, donationId: string) =>
-    runGas<{ deleted: boolean }>('donationDelete', token, donationId),
+    runRpc<{ deleted: boolean }>('donationDelete', token, donationId),
   charitySave: (token: string, input: CharityInput) =>
-    runGas<CharityRecord>('charitySave', token, input),
+    runRpc<CharityRecord>('charitySave', token, input),
   charityArchive: (token: string, charityId: string, archived: boolean) =>
-    runGas<CharityRecord>('charityArchive', token, charityId, archived),
+    runRpc<CharityRecord>('charityArchive', token, charityId, archived),
   charityLookupIrs: (token: string, query: string, state?: string) =>
-    runGas<IrsLookupResponse>('charityLookupIrs', token, query, state || ''),
+    runRpc<IrsLookupResponse>('charityLookupIrs', token, query, state || ''),
   charityGetIrsDetail: (token: string, ein: string) =>
-    runGas<{ ok: boolean; detail?: IrsCharityDetail; fallbackMessage?: string }>(
+    runRpc<{ ok: boolean; detail?: IrsCharityDetail; fallbackMessage?: string }>(
       'charityGetIrsDetail',
       token,
       ein
     ),
   receiptGeneratePdf: (token: string, taxYear: number) =>
-    runGas<PdfReceiptResult>('receiptGeneratePdf', token, taxYear),
+    runRpc<PdfReceiptResult>('receiptGeneratePdf', token, taxYear),
   receiptUpload: (token: string, input: ReceiptFileUploadInput) =>
-    runGas<ReceiptFileUploadResult>('receiptUpload', token, input),
+    runRpc<ReceiptFileUploadResult>('receiptUpload', token, input),
   receiptGetFile: (token: string, donationId: string) =>
-    runGas<ReceiptFileDownloadResult>('receiptGetFile', token, donationId),
+    runRpc<ReceiptFileDownloadResult>('receiptGetFile', token, donationId),
   adminSetSignupsEnabled: (token: string, enabled: boolean) =>
-    runGas<{ allowSignups: boolean }>('adminSetSignupsEnabled', token, enabled),
+    runRpc<{ allowSignups: boolean }>('adminSetSignupsEnabled', token, enabled),
   adminListSuggestions: (token: string) =>
-    runGas<CatalogSuggestion[]>('adminListSuggestions', token),
+    runRpc<CatalogSuggestion[]>('adminListSuggestions', token),
   adminResolveSuggestion: (
     token: string,
     suggestionId: string,
@@ -137,7 +192,7 @@ export const api = {
       mediumValue?: number;
     }
   ) =>
-    runGas<{ status: SuggestionStatus }>(
+    runRpc<{ status: SuggestionStatus }>(
       'adminResolveSuggestion',
       token,
       suggestionId,
@@ -145,7 +200,7 @@ export const api = {
       payload ?? null
     ),
   adminToggleCatalogItemActive: (token: string, rowIndex: number, active: boolean) =>
-    runGas<{ rowIndex: number; active: boolean }>('adminToggleCatalogItemActive', token, rowIndex, active),
+    runRpc<{ rowIndex: number; active: boolean }>('adminToggleCatalogItemActive', token, rowIndex, active),
   adminPreviewCpiRefresh: (
     token: string,
     baseYear: number,
@@ -153,7 +208,7 @@ export const api = {
     excludeCategories: string[],
     manualPct?: number | null
   ) =>
-    runGas<CpiPreviewResult>(
+    runRpc<CpiPreviewResult>(
       'adminPreviewCpiRefresh',
       token,
       baseYear,
@@ -162,5 +217,5 @@ export const api = {
       manualPct ?? null
     ),
   adminApplyCpiRefresh: (token: string, items: CpiPreviewItem[], targetYear: number) =>
-    runGas<{ updatedCount: number }>('adminApplyCpiRefresh', token, items, targetYear),
+    runRpc<{ updatedCount: number }>('adminApplyCpiRefresh', token, items, targetYear),
 };

@@ -82,6 +82,11 @@ export interface DonationInput {
   amount?: number | string | null; // Cash amount
   notes?: string;
   isCustomItem?: boolean;
+  expectedUpdatedAt?: string;
+}
+
+export interface DonationBatchSaveResult {
+  saved: DonationRecord[];
 }
 
 export interface CatalogItem {
@@ -227,6 +232,7 @@ export type ApiErrorCode =
   | 'FORBIDDEN'
   | 'NOT_FOUND'
   | 'VALIDATION_ERROR'
+  | 'CONFLICT'
   | 'BUSY'
   | 'SIGNUPS_PAUSED'
   | 'INTERNAL_ERROR';

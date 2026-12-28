@@ -11,10 +11,12 @@ export interface AppConfig {
   sessionSecret: string;
   allowSignups: boolean;
   appUrl: string;
+  frontendUrl: string;
   adminEmail: string;
 }
 
 export const DEFAULT_ADMIN_EMAIL = 'brian.hughesspe@gmail.com';
+export const DEFAULT_FRONTEND_URL = 'https://charitytrack.hughesplex.uk';
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 function defaultPropertyStore(): PropertyStore {
@@ -76,6 +78,9 @@ export function getAppConfig(
     rawAllow === null ? true : rawAllow.trim().toLowerCase() === 'true';
 
   const appUrl = (props.getProperty('APP_URL') || getServiceUrl()).trim();
+  const frontendUrl = (props.getProperty('FRONTEND_URL') || DEFAULT_FRONTEND_URL)
+    .trim()
+    .replace(/\/+$/, '');
   const adminEmail = (props.getProperty('ADMIN_EMAIL') || DEFAULT_ADMIN_EMAIL)
     .trim()
     .toLowerCase();
@@ -86,6 +91,7 @@ export function getAppConfig(
     sessionSecret,
     allowSignups,
     appUrl,
+    frontendUrl,
     adminEmail,
   };
 }

@@ -4,11 +4,13 @@ import path from 'node:path';
 
 const GAS_EXPORTS = [
   'doGet',
+  'doPost',
   'authGetLoginUrl',
   'authGetMe',
   'catalogGetItems',
   'donationsGetYear',
   'donationSave',
+  'donationSaveBatch',
   'donationDelete',
   'charitySave',
   'charityArchive',

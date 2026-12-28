@@ -21,6 +21,7 @@ import {
   handleCharitySave,
   handleDonationDelete,
   handleDonationSave,
+  handleDonationSaveBatch,
   handleDonationsGetYear,
   handleReceiptGeneratePdf,
   handleReceiptGetFile,
@@ -32,19 +33,42 @@ export function doGet(e?: GoogleAppsScript.Events.DoGet): GoogleAppsScript.HTML.
   const cfg = getAppConfig();
 
   if (params.error) {
-    const errPayload = JSON.stringify({
-      error: params.error === 'access_denied' ? 'Google Sign-In was cancelled.' : `Sign-in failed (${params.error}).`,
-    }).replace(/</g, '\\u003c');
-    return buildAuthCompletionPage(errPayload, cfg.appUrl);
+    const errMsg =
+      params.error === 'access_denied'
+        ? 'Google Sign-In was cancelled.'
+        : `Sign-in failed (${params.error}).`;
+    return buildAuthCompletionPage(JSON.stringify({ error: errMsg }).replace(/</g, '\\u003c'), '');
   }
 
   if (params.code && params.state) {
     const result = handleOAuthCallback(params.code, params.state);
+    const returnUrl = result.returnUrl || '';
+
+    // If sign-in originated from our custom Cloudflare domain, bounce cleanly back with hash fragment
+    if (returnUrl) {
+      const hashParam =
+        result.ok && result.token
+          ? `token=${encodeURIComponent(result.token)}`
+          : `error=${encodeURIComponent(result.errorMessage || 'Sign-in failed.')}`;
+      const target = `${returnUrl}/#${hashParam}`;
+      const safeTarget = JSON.stringify(target).replace(/</g, '\\u003c');
+      const redirectHtml = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>CharityTrack Sign-In</title></head>
+<body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;color:#334155;">
+  <p>Returning to CharityTrack…</p>
+  <script>window.top.location.replace(${safeTarget});</script>
+</body>
+</html>`;
+      return HtmlService.createHtmlOutput(redirectHtml)
+        .setTitle('CharityTrack Sign-In')
+        .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+    }
+
     const bootstrap =
       result.ok && result.token
         ? { token: result.token, nonce: result.nonce || '' }
         : { error: result.errorMessage || 'Sign-in failed.', nonce: result.nonce || '' };
-
     const payloadJson = JSON.stringify(bootstrap).replace(/</g, '\\u003c');
     return buildAuthCompletionPage(payloadJson, cfg.appUrl);
   }
@@ -59,8 +83,6 @@ function buildAuthCompletionPage(
   payloadJson: string,
   _appUrl: string
 ): GoogleAppsScript.HTML.HtmlOutput {
-  // Boot index.html directly in the same tab with the verified session token injected
-  // into window.__CHARITYTRACK_BOOTSTRAP__ and persisted to localStorage (no popup).
   const baseHtml = HtmlService.createHtmlOutputFromFile('index').getContent();
   const bootstrapScript = `<script>
 (function() {
@@ -85,8 +107,80 @@ function buildAuthCompletionPage(
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
 }
 
-export function authGetLoginUrl(clientNonce?: string) {
-  return buildOAuthLoginUrl(clientNonce || '');
+// JSON-RPC bridge for custom-domain Cloudflare Pages frontend (uses text/plain to avoid CORS preflight)
+const RPC_DISPATCH: Record<string, (...args: unknown[]) => unknown> = {
+  authGetLoginUrl: (nonce, returnUrl) =>
+    authGetLoginUrl(String(nonce || ''), String(returnUrl || '')),
+  authGetMe: (token) => authGetMe(String(token || '')),
+  catalogGetItems: (token) => catalogGetItems(String(token || '')),
+  donationsGetYear: (token, year) => donationsGetYear(String(token || ''), Number(year)),
+  donationSave: (token, input) => donationSave(String(token || ''), input as DonationInput),
+  donationSaveBatch: (token, inputs) =>
+    donationSaveBatch(String(token || ''), inputs as DonationInput[]),
+  donationDelete: (token, id) => donationDelete(String(token || ''), String(id || '')),
+  charitySave: (token, input) => charitySave(String(token || ''), input as CharityInput),
+  charityArchive: (token, id, archived) =>
+    charityArchive(String(token || ''), String(id || ''), Boolean(archived)),
+  charityLookupIrs: (token, q, st) =>
+    charityLookupIrs(String(token || ''), String(q || ''), String(st || '')),
+  charityGetIrsDetail: (token, ein) => charityGetIrsDetail(String(token || ''), String(ein || '')),
+  receiptGeneratePdf: (token, year) => receiptGeneratePdf(String(token || ''), Number(year)),
+  receiptUpload: (token, input) =>
+    receiptUpload(String(token || ''), input as ReceiptFileUploadInput),
+  receiptGetFile: (token, donationId) =>
+    receiptGetFile(String(token || ''), String(donationId || '')),
+  adminSetSignupsEnabled: (token, enabled) =>
+    adminSetSignupsEnabled(String(token || ''), Boolean(enabled)),
+  adminListSuggestions: (token) => adminListSuggestions(String(token || '')),
+  adminResolveSuggestion: (token, id, action, payload) =>
+    adminResolveSuggestion(
+      String(token || ''),
+      String(id || ''),
+      action as 'promote' | 'dismiss',
+      payload as Parameters<typeof adminResolveSuggestion>[3]
+    ),
+  adminToggleCatalogItemActive: (token, rowIndex, active) =>
+    adminToggleCatalogItemActive(String(token || ''), Number(rowIndex), Boolean(active)),
+  adminPreviewCpiRefresh: (token, baseYear, targetYear, excludes, manualPct) =>
+    adminPreviewCpiRefresh(
+      String(token || ''),
+      Number(baseYear),
+      Number(targetYear),
+      (excludes as string[]) || [],
+      manualPct === null || manualPct === undefined ? null : Number(manualPct)
+    ),
+  adminApplyCpiRefresh: (token, items, targetYear) =>
+    adminApplyCpiRefresh(String(token || ''), items as CpiPreviewItem[], Number(targetYear)),
+};
+
+export function doPost(
+  e?: GoogleAppsScript.Events.DoPost
+): GoogleAppsScript.Content.TextOutput {
+  try {
+    const raw = e?.postData?.contents || '{}';
+    const body = JSON.parse(raw) as { fn?: string; args?: unknown[] };
+    const fnName = String(body.fn || '');
+    const handler = RPC_DISPATCH[fnName];
+    if (!handler) {
+      return ContentService.createTextOutput(
+        JSON.stringify({ ok: false, error: `Unknown RPC method: ${fnName}` })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+    const args = Array.isArray(body.args) ? body.args : [];
+    const result = handler(...args);
+    return ContentService.createTextOutput(
+      JSON.stringify({ ok: true, result })
+    ).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || 'Server error');
+    return ContentService.createTextOutput(
+      JSON.stringify({ ok: false, error: msg })
+    ).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+export function authGetLoginUrl(clientNonce?: string, returnUrl?: string) {
+  return buildOAuthLoginUrl(clientNonce || '', {}, returnUrl || '');
 }
 
 export function authGetMe(token: string) {
@@ -103,6 +197,10 @@ export function donationsGetYear(token: string, taxYear: number) {
 
 export function donationSave(token: string, input: DonationInput) {
   return handleDonationSave(token, input);
+}
+
+export function donationSaveBatch(token: string, inputs: DonationInput[]) {
+  return handleDonationSaveBatch(token, inputs);
 }
 
 export function donationDelete(token: string, donationId: string) {

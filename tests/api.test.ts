@@ -7,6 +7,7 @@ import {
   handleCharitySave,
   handleDonationDelete,
   handleDonationSave,
+  handleDonationSaveBatch,
   handleDonationsGetYear,
   handleReceiptGeneratePdf,
   type ApiDeps,
@@ -220,5 +221,53 @@ describe('CharityTrack API handlers', () => {
       }),
     };
     expect(() => handleCharitySave(adminToken, { name: 'Test Charity' }, busyDeps)).toThrow(/BUSY/);
+  });
+
+  it('batches multiple donation creates in one lock/write and rejects stale expectedUpdatedAt conflicts', () => {
+    const { deps, adminToken } = setupTwoUsers();
+    const charity = handleCharitySave(adminToken, { name: 'Salvation Army' }, deps);
+
+    const batch = handleDonationSaveBatch(
+      adminToken,
+      [
+        {
+          charityId: charity.charityId,
+          donationDate: '2026-07-01',
+          type: 'goods',
+          itemName: 'End Table',
+          quality: 'High',
+          quantity: 1,
+          unitFmv: 25,
+        },
+        {
+          charityId: charity.charityId,
+          donationDate: '2026-07-01',
+          type: 'cash',
+          amount: 100,
+          paymentType: 'Cash',
+        },
+      ],
+      deps
+    );
+    expect(batch.saved).toHaveLength(2);
+    expect(batch.saved[0].totalValue).toBe(25);
+    expect(batch.saved[1].totalValue).toBe(100);
+
+    // Editing with stale expectedUpdatedAt must throw CONFLICT
+    expect(() =>
+      handleDonationSave(
+        adminToken,
+        {
+          donationId: batch.saved[1].donationId,
+          expectedUpdatedAt: '2020-01-01T00:00:00Z',
+          charityId: charity.charityId,
+          donationDate: '2026-07-01',
+          type: 'cash',
+          amount: 200,
+          paymentType: 'Cash',
+        },
+        deps
+      )
+    ).toThrow(/CONFLICT/);
   });
 });

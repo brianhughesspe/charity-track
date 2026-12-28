@@ -27,7 +27,7 @@ interface DonationModalProps {
   charities: CharityRecord[];
   catalog: CatalogItem[];
   onClose: () => void;
-  onSaved: (record: DonationRecord, keepOpen: boolean) => void;
+  onSubmitDonation: (payload: DonationInput, keepOpen: boolean) => Promise<void>;
   onRequestNewCharity: () => void;
 }
 
@@ -39,7 +39,7 @@ export function DonationModal({
   charities,
   catalog,
   onClose,
-  onSaved,
+  onSubmitDonation,
   onRequestNewCharity,
 }: DonationModalProps) {
   const [form, setForm] = useState<DonationFormState>(initialForm);
@@ -174,6 +174,7 @@ export function DonationModal({
         form.type === 'goods'
           ? {
               ...(form.donationId ? { donationId: form.donationId } : {}),
+              ...(form.expectedUpdatedAt ? { expectedUpdatedAt: form.expectedUpdatedAt } : {}),
               charityId: form.charityId,
               donationDate: form.donationDate,
               type: 'goods',
@@ -188,6 +189,7 @@ export function DonationModal({
             }
           : {
               ...(form.donationId ? { donationId: form.donationId } : {}),
+              ...(form.expectedUpdatedAt ? { expectedUpdatedAt: form.expectedUpdatedAt } : {}),
               charityId: form.charityId,
               donationDate: form.donationDate,
               type: 'cash',
@@ -197,8 +199,7 @@ export function DonationModal({
               notes: form.notes,
             };
 
-      const saved = await api.donationSave(token, payload);
-      onSaved(saved, addAnother);
+      await onSubmitDonation(payload, addAnother);
       if (addAnother) {
         setForm((prev) => resetForSaveAndAddAnother(prev));
         setSelectedCatalogItem(null);
