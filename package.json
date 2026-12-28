@@ -1,0 +1,37 @@
+{
+  "name": "charity-track",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CharityTrack — Modern multi-user charitable donation tracker bound to Google Sheets",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build:client": "vite build",
+    "build:server": "node scripts/build-server.mjs",
+    "build": "npm run build:client && npm run build:server",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "merge:fmv": "tsx scripts/merge-fmv-2025.ts",
+    "seed:legacy": "tsx scripts/seed-legacy-history.ts",
+    "refresh:valuations": "tsx scripts/refresh-valuations.ts"
+  },
+  "dependencies": {
+    "preact": "^10.25.4"
+  },
+  "devDependencies": {
+    "@google/genai": "^1.0.0",
+    "@preact/preset-vite": "^2.9.3",
+    "@types/google-apps-script": "^1.0.95",
+    "@types/node": "^22.10.5",
+    "autoprefixer": "^10.4.20",
+    "esbuild": "^0.24.2",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.7",
+    "vite-plugin-singlefile": "^2.0.3",
+    "vitest": "^2.1.8"
+  }
+}
