@@ -167,27 +167,17 @@ export function App() {
 
   const handleSignIn = async () => {
     setAuthError('');
-    if (loginUrl) {
-      launchOAuthFlow(loginUrl);
-      return;
-    }
-    // Fallback if pre-fetch hasn't completed yet: open blank popup synchronously in click gesture
     setAuthLoading(true);
-    const popup = window.open(
-      'about:blank',
-      'charitytrack_oauth',
-      'width=520,height=640,menubar=no,toolbar=no'
-    );
     try {
       const { url } = await api.authGetLoginUrl(clientNonceRef.current);
       setLoginUrl(url);
-      if (popup && !popup.closed) {
-        popup.location.href = url;
-      } else {
-        launchOAuthFlow(url);
+      try {
+        if (window.top) window.top.location.href = url;
+        else window.location.href = url;
+      } catch {
+        window.location.href = url;
       }
     } catch (err) {
-      if (popup && !popup.closed) popup.close();
       setAuthError(err instanceof Error ? err.message : 'Unable to start Google Sign-In.');
     } finally {
       setAuthLoading(false);
@@ -262,7 +252,14 @@ export function App() {
   };
 
   if (!token || !me) {
-    return <LoginView loading={authLoading} error={authError} onSignIn={handleSignIn} />;
+    return (
+      <LoginView
+        loading={authLoading}
+        error={authError}
+        loginUrl={loginUrl}
+        onSignIn={handleSignIn}
+      />
+    );
   }
 
   const charities = yearData?.charities ?? [];

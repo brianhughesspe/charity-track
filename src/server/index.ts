@@ -50,29 +50,14 @@ export function doGet(e?: GoogleAppsScript.Events.DoGet): GoogleAppsScript.HTML.
 
 function buildAuthCompletionPage(
   payloadJson: string,
-  appUrl: string
+  _appUrl: string
 ): GoogleAppsScript.HTML.HtmlOutput {
-  const safeAppUrlJson = JSON.stringify(appUrl || '').replace(/</g, '\\u003c');
-  // Boot index.html directly with a short-lived bootstrap script so top-level redirect
-  // sign-ins land immediately inside the app with the same origin/localStorage, while
-  // popup sign-ins post back safely to the opener.
+  // Boot index.html directly in the same tab with the verified session token injected
+  // into window.__CHARITYTRACK_BOOTSTRAP__ and persisted to localStorage (no popup).
   const baseHtml = HtmlService.createHtmlOutputFromFile('index').getContent();
   const bootstrapScript = `<script>
 (function() {
   var data = ${payloadJson};
-  var appUrl = ${safeAppUrlJson};
-  try {
-    if (window.opener && !window.opener.closed) {
-      var refOrigin = '';
-      try { refOrigin = new URL(document.referrer).origin; } catch (e) {}
-      var targetOrigin = /^https:\\/\\/(?:script\\.google\\.com|[a-z0-9-]+-script\\.googleusercontent\\.com)$/i.test(refOrigin)
-        ? refOrigin
-        : window.location.origin;
-      window.opener.postMessage({ type: 'CHARITYTRACK_AUTH', payload: data }, targetOrigin);
-      window.close();
-      return;
-    }
-  } catch (e) {}
   window.__CHARITYTRACK_BOOTSTRAP__ = data;
   if (data.token) {
     try { localStorage.setItem('charitytrack_session_v1', data.token); } catch (e) {}
@@ -80,12 +65,6 @@ function buildAuthCompletionPage(
   if (data.error) {
     try { sessionStorage.setItem('charitytrack_auth_error', data.error); } catch (e) {}
   }
-  try {
-    if (appUrl && window.top && window.top !== window) {
-      // Keep clean address bar on next navigation without breaking sandbox
-      window.history.replaceState({}, '', window.location.pathname);
-    }
-  } catch (e) {}
 })();
 </script>`;
 
