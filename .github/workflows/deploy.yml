@@ -55,7 +55,7 @@ jobs:
 
       - name: Push to bound Apps Script project
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        run: npx --yes @google/clasp@2.4.2 push --force
+        run: npx --yes @google/clasp@3 push --force
 
       - name: Update pinned Web App deployment
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -66,4 +66,4 @@ jobs:
             echo "::warning::APPS_SCRIPT_DEPLOYMENT_ID is not set; skipping pinned deployment update."
             exit 0
           fi
-          npx --yes @google/clasp@2.4.2 deploy -i "$APPS_SCRIPT_DEPLOYMENT_ID" -d "Deploy ${{ github.sha }}"
+          npx --yes @google/clasp@3 deploy -i "$APPS_SCRIPT_DEPLOYMENT_ID" -d "Deploy ${{ github.sha }}"
