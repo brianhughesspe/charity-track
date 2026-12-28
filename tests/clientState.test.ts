@@ -1,0 +1,89 @@
+import { describe, it, expect } from 'vitest';
+import {
+  computeClientSummary,
+  createInitialDonationForm,
+  findTreeNodeByPath,
+  isHttpUrl,
+  launchOAuthFlow,
+  resetForSaveAndAddAnother,
+} from '../src/client/state';
+import { buildCatalogTree } from '../src/shared/catalogTree';
+import type { CatalogItem, DonationRecord } from '../src/shared/types';
+
+describe('client state helpers', () => {
+  it('recomputes KPI totals accurately on add/edit/delete', () => {
+    const donations: DonationRecord[] = [
+      {
+        donationId: 'd1', userId: 'u1', taxYear: 2026, charityId: 'c1',
+        donationDate: '2026-02-17', type: 'cash', itemName: '', category: '',
+        quality: '', quantity: null, unitFmv: null, paymentType: 'Cash',
+        receiptRef: 'r.pdf', totalValue: 150, notes: '', sourceKey: '',
+        createdAt: '', updatedAt: '',
+      },
+      {
+        donationId: 'd2', userId: 'u1', taxYear: 2026, charityId: 'c2',
+        donationDate: '2026-04-05', type: 'goods', itemName: 'End Table', category: 'Furniture',
+        quality: 'High', quantity: 2, unitFmv: 25, paymentType: '',
+        receiptRef: '', totalValue: 50, notes: '', sourceKey: '',
+        createdAt: '', updatedAt: '',
+      },
+    ];
+    const summary = computeClientSummary(donations);
+    expect(summary).toEqual({
+      totalDeductible: 200,
+      goodsTotal: 50,
+      goodsItemCount: 2,
+      goodsEntryCount: 1,
+      cashTotal: 150,
+      cashEntryCount: 1,
+    });
+  });
+
+  it('save and add another preserves charity, date, and type while clearing item/amount', () => {
+    const form = {
+      ...createInitialDonationForm('charity-salvation', '2026-05-21'),
+      itemName: 'End Table',
+      unitFmv: '25',
+      quantity: '3',
+      notes: 'Good condition',
+    };
+    const next = resetForSaveAndAddAnother(form);
+    expect(next.charityId).toBe('charity-salvation');
+    expect(next.donationDate).toBe('2026-05-21');
+    expect(next.type).toBe('goods');
+    expect(next.itemName).toBe('');
+    expect(next.unitFmv).toBe('');
+    expect(next.quantity).toBe('1');
+    expect(next.notes).toBe('');
+  });
+
+  it('falls back to top-level redirect when OAuth popup is blocked', () => {
+    let redirectedTo = '';
+    const mode = launchOAuthFlow(
+      'https://accounts.google.com/o/oauth2/v2/auth?test=1',
+      () => null,
+      (u) => {
+        redirectedTo = u;
+      }
+    );
+    expect(mode).toBe('redirect');
+    expect(redirectedTo).toContain('accounts.google.com');
+  });
+
+  it('navigates Explorer tree by breadcrumb path and detects receipt URLs', () => {
+    const items: CatalogItem[] = [
+      {
+        rowIndex: 2, category: 'Furniture', sub1: 'Living Room', sub2: 'Living Room', sub3: 'Tables',
+        path: ['Furniture', 'Living Room', 'Tables'], item: 'End Table',
+        highValue: 25, mediumValue: 18, high2025: 30, medium2025: 20,
+        effectiveHigh: 30, effectiveMedium: 20, active: true, lastUpdated: '2025-merge',
+      },
+    ];
+    const tree = buildCatalogTree(items);
+    const node = findTreeNodeByPath(tree, ['Furniture', 'Living Room', 'Tables']);
+    expect(node.items).toHaveLength(1);
+    expect(node.items[0].item).toBe('End Table');
+    expect(isHttpUrl('https://drive.google.com/file/d/abc')).toBe(true);
+    expect(isHttpUrl('20260217_DAFGiving360.pdf')).toBe(false);
+  });
+});

@@ -1,0 +1,309 @@
+import type { SessionPayload, UserRecord, UserRole, UserStatus } from '../shared/types';
+import {
+  signSessionToken,
+  verifySessionToken,
+  type HmacSigner,
+} from '../shared/authToken';
+import { getAppConfig, SESSION_TTL_MS, type AppConfig, type PropertyStore } from './config';
+import {
+  TAB_NAMES,
+  ensureSchema,
+  generateUuid,
+  getActiveSpreadsheet,
+  readTableRows,
+  updateTableRow,
+  withScriptLock,
+  type LockLike,
+  type SpreadsheetLike,
+} from './sheets';
+import type { CacheLike } from './catalog';
+
+export interface HttpResponseLike {
+  getResponseCode(): number;
+  getContentText(): string;
+}
+
+export interface HttpFetcher {
+  fetch(url: string, params?: Record<string, unknown>): HttpResponseLike;
+}
+
+export interface AuthDeps {
+  ss?: SpreadsheetLike;
+  props?: PropertyStore;
+  cache?: CacheLike;
+  hmac?: HmacSigner;
+  http?: HttpFetcher;
+  getLock?: () => LockLike;
+  nowMs?: () => number;
+  getServiceUrl?: () => string;
+}
+
+const STATE_PREFIX = 'oauth_state_';
+const STATE_TTL_SEC = 600; // 10 min
+
+export function gasHmacSha256(data: string, secret: string): Uint8Array {
+  const signed = Utilities.computeHmacSha256Signature(data, secret);
+  return new Uint8Array(signed.map((b) => (b < 0 ? b + 256 : b)));
+}
+
+function defaultCache(): CacheLike {
+  return CacheService.getScriptCache();
+}
+
+function defaultHttp(): HttpFetcher {
+  return {
+    fetch: (url, params) =>
+      UrlFetchApp.fetch(url, params as GoogleAppsScript.URL_Fetch.URLFetchRequestOptions),
+  };
+}
+
+function rowToUser(row: unknown[]): UserRecord {
+  return {
+    userId: String(row[0] ?? ''),
+    email: String(row[1] ?? '').trim().toLowerCase(),
+    displayName: String(row[2] ?? ''),
+    role: (String(row[3] ?? 'user') === 'admin' ? 'admin' : 'user') as UserRole,
+    status: (String(row[4] ?? 'active') === 'disabled' ? 'disabled' : 'active') as UserStatus,
+    tokenVersion: Number(row[5] ?? 1) || 1,
+    createdAt: String(row[6] ?? ''),
+    lastLoginAt: String(row[7] ?? ''),
+  };
+}
+
+function userToRow(u: UserRecord): unknown[] {
+  return [
+    u.userId,
+    u.email,
+    u.displayName,
+    u.role,
+    u.status,
+    u.tokenVersion,
+    u.createdAt,
+    u.lastLoginAt,
+  ];
+}
+
+export function buildOAuthLoginUrl(deps: AuthDeps = {}): { url: string; state: string } {
+  const cfg = getAppConfig(deps.props, deps.getServiceUrl);
+  if (!cfg.googleClientId || !cfg.appUrl) {
+    throw new Error(
+      'INTERNAL_ERROR: OAuth is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and APP_URL in Script Properties.'
+    );
+  }
+  const cache = deps.cache ?? defaultCache();
+  const state = generateUuid();
+  cache.put(`${STATE_PREFIX}${state}`, '1', STATE_TTL_SEC);
+
+  const params = [
+    `client_id=${encodeURIComponent(cfg.googleClientId)}`,
+    `redirect_uri=${encodeURIComponent(cfg.appUrl)}`,
+    `response_type=code`,
+    `scope=${encodeURIComponent('openid email profile')}`,
+    `state=${encodeURIComponent(state)}`,
+    `prompt=select_account`,
+  ].join('&');
+
+  return {
+    url: `https://accounts.google.com/o/oauth2/v2/auth?${params}`,
+    state,
+  };
+}
+
+export interface OAuthCallbackResult {
+  ok: boolean;
+  token?: string;
+  user?: UserRecord;
+  errorCode?: 'UNAUTHORIZED' | 'SIGNUPS_PAUSED' | 'FORBIDDEN';
+  errorMessage?: string;
+}
+
+export function handleOAuthCallback(
+  code: string,
+  state: string,
+  deps: AuthDeps = {}
+): OAuthCallbackResult {
+  const cache = deps.cache ?? defaultCache();
+  const stateKey = `${STATE_PREFIX}${state}`;
+  if (!state || !cache.get(stateKey)) {
+    return {
+      ok: false,
+      errorCode: 'UNAUTHORIZED',
+      errorMessage: 'Sign-in link expired or invalid. Please try signing in again.',
+    };
+  }
+  cache.remove(stateKey); // Single-use CSRF nonce
+
+  const cfg: AppConfig = getAppConfig(deps.props, deps.getServiceUrl);
+  const http = deps.http ?? defaultHttp();
+
+  // Exchange authorization code for access token
+  const tokenRes = http.fetch('https://oauth2.googleapis.com/token', {
+    method: 'post',
+    muteHttpExceptions: true,
+    payload: {
+      code,
+      client_id: cfg.googleClientId,
+      client_secret: cfg.googleClientSecret,
+      redirect_uri: cfg.appUrl,
+      grant_type: 'authorization_code',
+    },
+  });
+  if (tokenRes.getResponseCode() !== 200) {
+    return {
+      ok: false,
+      errorCode: 'UNAUTHORIZED',
+      errorMessage: 'Google sign-in token exchange failed. Please try again.',
+    };
+  }
+  const tokenJson = JSON.parse(tokenRes.getContentText()) as { access_token?: string };
+  if (!tokenJson.access_token) {
+    return {
+      ok: false,
+      errorCode: 'UNAUTHORIZED',
+      errorMessage: 'Missing access token from Google.',
+    };
+  }
+
+  // Fetch verified userinfo
+  const userRes = http.fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+    method: 'get',
+    muteHttpExceptions: true,
+    headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+  });
+  if (userRes.getResponseCode() !== 200) {
+    return {
+      ok: false,
+      errorCode: 'UNAUTHORIZED',
+      errorMessage: 'Unable to fetch Google profile.',
+    };
+  }
+  const profile = JSON.parse(userRes.getContentText()) as {
+    email?: string;
+    email_verified?: boolean;
+    name?: string;
+  };
+  const email = (profile.email || '').trim().toLowerCase();
+  if (!email || profile.email_verified !== true) {
+    return {
+      ok: false,
+      errorCode: 'UNAUTHORIZED',
+      errorMessage: 'Google account email is not verified.',
+    };
+  }
+
+  const ss = deps.ss ?? getActiveSpreadsheet();
+  const nowMs = (deps.nowMs ?? Date.now)();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const userResult = withScriptLock(
+    () => {
+      ensureSchema(ss, cfg.adminEmail, nowIso);
+      const usersSheet = ss.getSheetByName(TAB_NAMES.USERS)!;
+      const rows = readTableRows(usersSheet);
+
+      for (let i = 0; i < rows.length; i++) {
+        const existing = rowToUser(rows[i]);
+        if (existing.email === email) {
+          if (existing.status !== 'active') {
+            return {
+              ok: false as const,
+              errorCode: 'FORBIDDEN' as const,
+              errorMessage: 'Your account has been disabled by the administrator.',
+            };
+          }
+          const updated: UserRecord = {
+            ...existing,
+            displayName: profile.name?.trim() || existing.displayName || email,
+            lastLoginAt: nowIso,
+          };
+          updateTableRow(usersSheet, i + 2, userToRow(updated));
+          return { ok: true as const, user: updated };
+        }
+      }
+
+      // New user: enforce ALLOW_SIGNUPS kill-switch
+      if (!cfg.allowSignups) {
+        return {
+          ok: false as const,
+          errorCode: 'SIGNUPS_PAUSED' as const,
+          errorMessage: 'New sign-ups are currently paused by the administrator.',
+        };
+      }
+
+      const newUser: UserRecord = {
+        userId: generateUuid(),
+        email,
+        displayName: profile.name?.trim() || email.split('@')[0],
+        role: email === cfg.adminEmail ? 'admin' : 'user',
+        status: 'active',
+        tokenVersion: 1,
+        createdAt: nowIso,
+        lastLoginAt: nowIso,
+      };
+      usersSheet.appendRow(userToRow(newUser));
+      return { ok: true as const, user: newUser };
+    },
+    10000,
+    deps.getLock
+  );
+
+  if (!userResult.ok) {
+    return userResult;
+  }
+
+  const payload: SessionPayload = {
+    uid: userResult.user.userId,
+    email: userResult.user.email,
+    name: userResult.user.displayName,
+    role: userResult.user.role,
+    tv: userResult.user.tokenVersion,
+    exp: nowMs + SESSION_TTL_MS,
+  };
+  const token = signSessionToken(payload, cfg.sessionSecret, deps.hmac ?? gasHmacSha256);
+  return { ok: true, token, user: userResult.user };
+}
+
+export function requireSession(token: string, deps: AuthDeps = {}): UserRecord {
+  if (!token || typeof token !== 'string') {
+    throw new Error('UNAUTHORIZED: Missing session token.');
+  }
+  const cfg = getAppConfig(deps.props, deps.getServiceUrl);
+  const nowMs = (deps.nowMs ?? Date.now)();
+  const verified = verifySessionToken(
+    token,
+    cfg.sessionSecret,
+    nowMs,
+    deps.hmac ?? gasHmacSha256
+  );
+  if (!verified.ok) {
+    throw new Error(`UNAUTHORIZED: Invalid session (${verified.reason}).`);
+  }
+
+  const ss = deps.ss ?? getActiveSpreadsheet();
+  const usersSheet = ss.getSheetByName(TAB_NAMES.USERS);
+  if (!usersSheet) {
+    throw new Error('UNAUTHORIZED: User store not initialized.');
+  }
+  const rows = readTableRows(usersSheet);
+  for (const row of rows) {
+    const user = rowToUser(row);
+    if (user.userId === verified.payload.uid) {
+      if (user.status !== 'active') {
+        throw new Error('UNAUTHORIZED: Account disabled.');
+      }
+      if (user.tokenVersion !== verified.payload.tv) {
+        throw new Error('UNAUTHORIZED: Session revoked.');
+      }
+      return user;
+    }
+  }
+  throw new Error('UNAUTHORIZED: User not found.');
+}
+
+export function requireAdmin(token: string, deps: AuthDeps = {}): UserRecord {
+  const user = requireSession(token, deps);
+  if (user.role !== 'admin') {
+    throw new Error('FORBIDDEN: Admin access required.');
+  }
+  return user;
+}

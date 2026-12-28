@@ -1,0 +1,152 @@
+import type {
+  CatalogTreeNode,
+  DonationRecord,
+  DonationType,
+  GoodsQuality,
+  PaymentType,
+  YearSummary,
+} from '../shared/types';
+import { round2 } from '../shared/validation';
+
+export interface DonationFormState {
+  donationId?: string;
+  type: DonationType;
+  charityId: string;
+  donationDate: string;
+  itemName: string;
+  category: string;
+  quality: GoodsQuality;
+  quantity: string;
+  unitFmv: string;
+  isCustomItem: boolean;
+  paymentType: PaymentType;
+  amount: string;
+  receiptRef: string;
+  notes: string;
+}
+
+export function todayIsoDate(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function createInitialDonationForm(
+  defaultCharityId = '',
+  defaultDate = todayIsoDate()
+): DonationFormState {
+  return {
+    type: 'goods',
+    charityId: defaultCharityId,
+    donationDate: defaultDate,
+    itemName: '',
+    category: '',
+    quality: 'High',
+    quantity: '1',
+    unitFmv: '',
+    isCustomItem: true,
+    paymentType: 'Cash',
+    amount: '',
+    receiptRef: '',
+    notes: '',
+  };
+}
+
+export function resetForSaveAndAddAnother(prev: DonationFormState): DonationFormState {
+  return {
+    ...createInitialDonationForm(prev.charityId, prev.donationDate),
+    type: prev.type,
+    paymentType: prev.paymentType,
+  };
+}
+
+export function computeClientSummary(donations: DonationRecord[]): YearSummary {
+  let goodsTotal = 0;
+  let goodsItemCount = 0;
+  let goodsEntryCount = 0;
+  let cashTotal = 0;
+  let cashEntryCount = 0;
+
+  for (const d of donations) {
+    if (d.type === 'goods') {
+      goodsTotal += d.totalValue;
+      goodsItemCount += d.quantity ?? 1;
+      goodsEntryCount++;
+    } else {
+      cashTotal += d.totalValue;
+      cashEntryCount++;
+    }
+  }
+
+  return {
+    totalDeductible: round2(goodsTotal + cashTotal),
+    goodsTotal: round2(goodsTotal),
+    goodsItemCount,
+    goodsEntryCount,
+    cashTotal: round2(cashTotal),
+    cashEntryCount,
+  };
+}
+
+export function findTreeNodeByPath(root: CatalogTreeNode, path: string[]): CatalogTreeNode {
+  let current = root;
+  for (const segment of path) {
+    const next = current.children.find((c) => c.name === segment);
+    if (!next) break;
+    current = next;
+  }
+  return current;
+}
+
+export function isHttpUrl(value: string): boolean {
+  return /^https?:\/\/\S+$/i.test((value || '').trim());
+}
+
+export function formatCurrency(amount: number): string {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount || 0);
+}
+
+export function launchOAuthFlow(
+  authUrl: string,
+  openPopup: (url: string) => Window | null = (u) =>
+    window.open(u, 'charitytrack_oauth', 'width=520,height=640,menubar=no,toolbar=no'),
+  navigateTop: (url: string) => void = (u) => {
+    try {
+      if (window.top) window.top.location.href = u;
+      else window.location.href = u;
+    } catch {
+      window.location.href = u;
+    }
+  }
+): 'popup' | 'redirect' {
+  const popup = openPopup(authUrl);
+  if (popup && !popup.closed) {
+    return 'popup';
+  }
+  navigateTop(authUrl);
+  return 'redirect';
+}
+
+export function downloadBase64Pdf(filename: string, base64Pdf: string): void {
+  const binary = atob(base64Pdf);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}

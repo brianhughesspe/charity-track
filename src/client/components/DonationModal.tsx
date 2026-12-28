@@ -1,0 +1,405 @@
+import { useState } from 'preact/hooks';
+import type {
+  CatalogItem,
+  CharityRecord,
+  DonationInput,
+  DonationRecord,
+  GoodsQuality,
+  PaymentType,
+} from '../../shared/types';
+import { round2 } from '../../shared/validation';
+import { api } from '../api';
+import {
+  formatCurrency,
+  resetForSaveAndAddAnother,
+  type DonationFormState,
+} from '../state';
+import { CatalogExplorer } from './CatalogExplorer';
+
+interface DonationModalProps {
+  token: string;
+  initialForm: DonationFormState;
+  charities: CharityRecord[];
+  catalog: CatalogItem[];
+  onClose: () => void;
+  onSaved: (record: DonationRecord, keepOpen: boolean) => void;
+  onRequestNewCharity: () => void;
+}
+
+const PAYMENT_TYPES: PaymentType[] = ['Cash', 'Card', 'Check', 'DAF', 'Payroll', 'Other'];
+
+export function DonationModal({
+  token,
+  initialForm,
+  charities,
+  catalog,
+  onClose,
+  onSaved,
+  onRequestNewCharity,
+}: DonationModalProps) {
+  const [form, setForm] = useState<DonationFormState>(initialForm);
+  const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(null);
+  const [showExplorer, setShowExplorer] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const activeCharities = charities.filter((c) => !c.archived || c.charityId === form.charityId);
+
+  const handleSelectCatalog = (item: CatalogItem) => {
+    setSelectedCatalogItem(item);
+    const quality: GoodsQuality = form.quality === 'Medium' ? 'Medium' : 'High';
+    const fmv = quality === 'Medium' ? item.effectiveMedium : item.effectiveHigh;
+    setForm((prev) => ({
+      ...prev,
+      itemName: item.item,
+      category: item.category,
+      quality,
+      unitFmv: String(fmv),
+      isCustomItem: false,
+    }));
+    setShowExplorer(false);
+  };
+
+  const handleQualityChange = (q: GoodsQuality) => {
+    setForm((prev) => {
+      let unitFmv = prev.unitFmv;
+      if (selectedCatalogItem && q === 'High') unitFmv = String(selectedCatalogItem.effectiveHigh);
+      if (selectedCatalogItem && q === 'Medium') unitFmv = String(selectedCatalogItem.effectiveMedium);
+      return { ...prev, quality: q, unitFmv };
+    });
+  };
+
+  const liveTotal =
+    form.type === 'goods'
+      ? round2((Number(form.quantity) || 0) * (Number(form.unitFmv) || 0))
+      : round2(Number(form.amount) || 0);
+
+  const submit = async (addAnother: boolean) => {
+    setError('');
+    setSaving(true);
+    try {
+      const payload: DonationInput =
+        form.type === 'goods'
+          ? {
+              donationId: form.donationId,
+              charityId: form.charityId,
+              donationDate: form.donationDate,
+              type: 'goods',
+              itemName: form.itemName,
+              category: form.category,
+              quality: form.quality,
+              quantity: form.quantity,
+              unitFmv: form.unitFmv,
+              notes: form.notes,
+              isCustomItem: form.isCustomItem,
+            }
+          : {
+              donationId: form.donationId,
+              charityId: form.charityId,
+              donationDate: form.donationDate,
+              type: 'cash',
+              paymentType: form.paymentType,
+              amount: form.amount,
+              receiptRef: form.receiptRef,
+              notes: form.notes,
+            };
+
+      const saved = await api.donationSave(token, payload);
+      onSaved(saved, addAnother);
+      if (addAnother) {
+        setForm((prev) => resetForSaveAndAddAnother(prev));
+        setSelectedCatalogItem(null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save donation.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="w-full max-w-2xl bg-white rounded-2xl shadow-xl border border-slate-200 max-h-[92vh] overflow-y-auto">
+        <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+          <h2 class="text-base font-bold text-slate-900">
+            {form.donationId ? 'Edit Donation' : 'Add Donation'}
+          </h2>
+          <button type="button" onClick={onClose} class="text-slate-400 hover:text-slate-700 text-lg">
+            ✕
+          </button>
+        </div>
+
+        <div class="p-6 space-y-5">
+          {/* Segmented Goods | Cash switch */}
+          <div class="grid grid-cols-2 rounded-xl bg-slate-100 p-1">
+            {(['goods', 'cash'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setForm((prev) => ({ ...prev, type: t }))}
+                class={`py-2 rounded-lg text-sm font-semibold transition ${
+                  form.type === t
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t === 'goods' ? 'Goods (Non-Cash)' : 'Cash Donation'}
+              </button>
+            ))}
+          </div>
+
+          {error && (
+            <div class="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700">
+              {error}
+            </div>
+          )}
+
+          {/* Charity + Date */}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="text-xs font-semibold text-slate-700">Charity *</label>
+                <button
+                  type="button"
+                  onClick={onRequestNewCharity}
+                  class="text-xs font-semibold text-emerald-700 hover:underline"
+                >
+                  + New Charity
+                </button>
+              </div>
+              <select
+                value={form.charityId}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, charityId: (e.target as HTMLSelectElement).value }))
+                }
+                class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="">Select a charity…</option>
+                {activeCharities.map((c) => (
+                  <option key={c.charityId} value={c.charityId}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Donation Date *</label>
+              <input
+                type="date"
+                value={form.donationDate}
+                onInput={(e) =>
+                  setForm((prev) => ({ ...prev, donationDate: (e.target as HTMLInputElement).value }))
+                }
+                class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          </div>
+
+          {form.type === 'goods' ? (
+            <div class="space-y-4">
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="text-xs font-semibold text-slate-700">Item Description *</label>
+                  <button
+                    type="button"
+                    onClick={() => setShowExplorer((v) => !v)}
+                    class="text-xs font-semibold text-emerald-700 hover:underline"
+                  >
+                    {showExplorer ? 'Hide Valuation Explorer' : 'Search / Browse Valuation Guide'}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={form.itemName}
+                  onInput={(e) => {
+                    setSelectedCatalogItem(null);
+                    setForm((prev) => ({
+                      ...prev,
+                      itemName: (e.target as HTMLInputElement).value,
+                      isCustomItem: true,
+                    }));
+                  }}
+                  placeholder="Pick from Valuation Guide or type any custom item…"
+                  class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                {form.isCustomItem && form.itemName.trim() && (
+                  <p class="text-[11px] text-slate-500 mt-1">
+                    Custom item — will be saved immediately and suggested for the Valuation Guide.
+                  </p>
+                )}
+              </div>
+
+              {showExplorer && (
+                <div class="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                  <CatalogExplorer
+                    items={catalog}
+                    actionLabel="Select"
+                    compact
+                    onSelectItem={handleSelectCatalog}
+                  />
+                </div>
+              )}
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Condition</label>
+                  <div class="grid grid-cols-3 gap-1">
+                    {(['High', 'Medium', 'Custom'] as GoodsQuality[]).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => handleQualityChange(q)}
+                        class={`py-1.5 rounded-lg text-xs font-semibold border transition ${
+                          form.quality === q
+                            ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Quantity *</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10000}
+                    step={1}
+                    value={form.quantity}
+                    onInput={(e) =>
+                      setForm((prev) => ({ ...prev, quantity: (e.target as HTMLInputElement).value }))
+                    }
+                    class="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Unit FMV ($) *</label>
+                  <input
+                    type="number"
+                    min={0.01}
+                    max={100000}
+                    step="0.01"
+                    value={form.unitFmv}
+                    onInput={(e) =>
+                      setForm((prev) => ({ ...prev, unitFmv: (e.target as HTMLInputElement).value }))
+                    }
+                    class="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div class="space-y-4">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Amount ($) *</label>
+                  <input
+                    type="number"
+                    min={0.01}
+                    max={10000000}
+                    step="0.01"
+                    value={form.amount}
+                    onInput={(e) =>
+                      setForm((prev) => ({ ...prev, amount: (e.target as HTMLInputElement).value }))
+                    }
+                    placeholder="150.00"
+                    class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Payment Type</label>
+                  <select
+                    value={form.paymentType}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        paymentType: (e.target as HTMLSelectElement).value as PaymentType,
+                      }))
+                    }
+                    class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  >
+                    {PAYMENT_TYPES.map((pt) => (
+                      <option key={pt} value={pt}>
+                        {pt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">
+                  Receipt Reference (filename or Google Drive URL)
+                </label>
+                <input
+                  type="text"
+                  value={form.receiptRef}
+                  onInput={(e) =>
+                    setForm((prev) => ({ ...prev, receiptRef: (e.target as HTMLInputElement).value }))
+                  }
+                  placeholder="20260217_DAFGiving360.pdf or https://drive.google.com/…"
+                  class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Notes (optional)</label>
+            <input
+              type="text"
+              value={form.notes}
+              onInput={(e) =>
+                setForm((prev) => ({ ...prev, notes: (e.target as HTMLInputElement).value }))
+              }
+              class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+
+          {/* Footer with live total */}
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+            <div>
+              <span class="text-xs text-slate-500">Total Value: </span>
+              <span class="text-base font-bold text-emerald-700 tabular-nums">
+                {formatCurrency(liveTotal)}
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                class="rounded-xl border border-slate-200 px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              {!form.donationId && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => submit(true)}
+                  class="rounded-xl border border-emerald-600 text-emerald-700 hover:bg-emerald-50 disabled:opacity-60 px-3.5 py-2 text-sm font-semibold"
+                >
+                  Save & Add Another
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => submit(false)}
+                class="rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white"
+              >
+                {saving ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

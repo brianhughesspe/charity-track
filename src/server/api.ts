@@ -1,0 +1,689 @@
+import type {
+  AuthMeResponse,
+  CatalogItem,
+  CatalogSuggestion,
+  CharityDefaultType,
+  CharityInput,
+  CharityRecord,
+  CpiPreviewItem,
+  CpiPreviewResult,
+  DonationInput,
+  DonationRecord,
+  DonationType,
+  GoodsQuality,
+  IrsCharityDetail,
+  IrsLookupResponse,
+  PaymentType,
+  PdfReceiptResult,
+  SuggestionStatus,
+  YearDonationsResponse,
+  YearSummary,
+} from '../shared/types';
+import {
+  round2,
+  sanitizeSheetCell,
+  validateCharityInput,
+  validateDonationInput,
+} from '../shared/validation';
+import { buildAnnualReceiptHtml } from '../shared/pdfTemplate';
+import { requireAdmin, requireSession, type AuthDeps } from './auth';
+import { getAppConfig, setAllowSignups } from './config';
+import {
+  getCatalogItems,
+  invalidateCatalogCache,
+  setCatalogItemActive,
+} from './catalog';
+import { getIrsCharityDetail, lookupIrsCharities } from './propublica';
+import { applyCpiRefresh, previewCpiRefresh } from './bls';
+import {
+  TAB_NAMES,
+  appendTableRow,
+  deleteTableRow,
+  ensureSchema,
+  generateUuid,
+  getActiveSpreadsheet,
+  readTableRows,
+  updateTableRow,
+  withScriptLock,
+} from './sheets';
+
+export interface ApiDeps extends AuthDeps {
+  renderPdfBase64?: (html: string) => string;
+}
+
+function defaultRenderPdfBase64(html: string): string {
+  const blob = Utilities.newBlob(html, 'text/html', 'receipt.html').getAs('application/pdf');
+  return Utilities.base64Encode(blob.getBytes());
+}
+
+function rowToCharity(row: unknown[]): CharityRecord {
+  return {
+    charityId: String(row[0] ?? ''),
+    userId: String(row[1] ?? ''),
+    name: String(row[2] ?? ''),
+    address: String(row[3] ?? ''),
+    ein: String(row[4] ?? ''),
+    defaultType: (String(row[5] || 'both') as CharityDefaultType),
+    archived: row[6] === true || String(row[6]).toLowerCase() === 'true',
+    createdAt: String(row[7] ?? ''),
+  };
+}
+
+function charityToRow(c: CharityRecord): unknown[] {
+  return [c.charityId, c.userId, c.name, c.address, c.ein, c.defaultType, c.archived, c.createdAt];
+}
+
+function rowToDonation(row: unknown[]): DonationRecord {
+  const type = (String(row[5] || 'goods') === 'cash' ? 'cash' : 'goods') as DonationType;
+  return {
+    donationId: String(row[0] ?? ''),
+    userId: String(row[1] ?? ''),
+    taxYear: Number(row[2] ?? 0),
+    charityId: String(row[3] ?? ''),
+    donationDate: String(row[4] ?? ''),
+    type,
+    itemName: String(row[6] ?? ''),
+    category: String(row[7] ?? ''),
+    quality: String(row[8] ?? '') as GoodsQuality | '',
+    quantity: row[9] === '' || row[9] === null || row[9] === undefined ? null : Number(row[9]),
+    unitFmv: row[10] === '' || row[10] === null || row[10] === undefined ? null : Number(row[10]),
+    paymentType: String(row[11] ?? '') as PaymentType | '',
+    receiptRef: String(row[12] ?? ''),
+    totalValue: Number(row[13] ?? 0),
+    notes: String(row[14] ?? ''),
+    sourceKey: String(row[15] ?? ''),
+    createdAt: String(row[16] ?? ''),
+    updatedAt: String(row[17] ?? ''),
+  };
+}
+
+function donationToRow(d: DonationRecord): unknown[] {
+  return [
+    d.donationId,
+    d.userId,
+    d.taxYear,
+    d.charityId,
+    d.donationDate,
+    d.type,
+    d.itemName,
+    d.category,
+    d.quality,
+    d.quantity ?? '',
+    d.unitFmv ?? '',
+    d.paymentType,
+    d.receiptRef,
+    d.totalValue,
+    d.notes,
+    d.sourceKey,
+    d.createdAt,
+    d.updatedAt,
+  ];
+}
+
+function rowToSuggestion(row: unknown[]): CatalogSuggestion {
+  return {
+    suggestionId: String(row[0] ?? ''),
+    normalizedName: String(row[1] ?? ''),
+    itemName: String(row[2] ?? ''),
+    suggestedCategory: String(row[3] ?? ''),
+    suggestedHigh: Number(row[4] ?? 0),
+    suggestedMedium: Number(row[5] ?? 0),
+    timesDonated: Number(row[6] ?? 1),
+    status: (String(row[7] || 'pending') as SuggestionStatus),
+    submittedBy: String(row[8] ?? ''),
+    createdAt: String(row[9] ?? ''),
+  };
+}
+
+function suggestionToRow(s: CatalogSuggestion): unknown[] {
+  return [
+    s.suggestionId,
+    s.normalizedName,
+    s.itemName,
+    s.suggestedCategory,
+    s.suggestedHigh,
+    s.suggestedMedium,
+    s.timesDonated,
+    s.status,
+    s.submittedBy,
+    s.createdAt,
+  ];
+}
+
+export function computeYearSummary(donations: DonationRecord[]): YearSummary {
+  let goodsTotal = 0;
+  let goodsItemCount = 0;
+  let goodsEntryCount = 0;
+  let cashTotal = 0;
+  let cashEntryCount = 0;
+
+  for (const d of donations) {
+    if (d.type === 'goods') {
+      goodsTotal += d.totalValue;
+      goodsItemCount += d.quantity ?? 1;
+      goodsEntryCount++;
+    } else {
+      cashTotal += d.totalValue;
+      cashEntryCount++;
+    }
+  }
+
+  return {
+    totalDeductible: round2(goodsTotal + cashTotal),
+    goodsTotal: round2(goodsTotal),
+    goodsItemCount,
+    goodsEntryCount,
+    cashTotal: round2(cashTotal),
+    cashEntryCount,
+  };
+}
+
+export function handleAuthGetMe(token: string, deps: ApiDeps = {}): AuthMeResponse {
+  const user = requireSession(token, deps);
+  const resp: AuthMeResponse = {
+    user: {
+      userId: user.userId,
+      email: user.email,
+      displayName: user.displayName,
+      role: user.role,
+    },
+  };
+  if (user.role === 'admin') {
+    const cfg = getAppConfig(deps.props, deps.getServiceUrl);
+    resp.allowSignups = cfg.allowSignups;
+    const ss = deps.ss ?? getActiveSpreadsheet();
+    const sugSheet = ss.getSheetByName(TAB_NAMES.SUGGESTIONS);
+    if (sugSheet) {
+      resp.pendingSuggestionsCount = readTableRows(sugSheet)
+        .map(rowToSuggestion)
+        .filter((s) => s.status === 'pending').length;
+    } else {
+      resp.pendingSuggestionsCount = 0;
+    }
+  }
+  return resp;
+}
+
+export function handleCatalogGetItems(token: string, deps: ApiDeps = {}): CatalogItem[] {
+  const user = requireSession(token, deps);
+  return getCatalogItems(user.role === 'admin', deps.ss, deps.cache);
+}
+
+export function handleDonationsGetYear(
+  token: string,
+  taxYear: number,
+  deps: ApiDeps = {}
+): YearDonationsResponse {
+  const user = requireSession(token, deps);
+  const ss = deps.ss ?? getActiveSpreadsheet();
+  ensureSchema(ss);
+
+  const charitiesSheet = ss.getSheetByName(TAB_NAMES.CHARITIES)!;
+  const donationsSheet = ss.getSheetByName(TAB_NAMES.DONATIONS)!;
+
+  const charities = readTableRows(charitiesSheet)
+    .map(rowToCharity)
+    .filter((c) => c.userId === user.userId);
+
+  const allUserDonations = readTableRows(donationsSheet)
+    .map(rowToDonation)
+    .filter((d) => d.userId === user.userId);
+
+  const yearSet = new Set<number>([new Date().getFullYear()]);
+  for (const d of allUserDonations) {
+    if (d.taxYear > 0) yearSet.add(d.taxYear);
+  }
+  const availableYears = Array.from(yearSet).sort((a, b) => b - a);
+  const targetYear = Number(taxYear) || availableYears[0];
+
+  const yearDonations = allUserDonations
+    .filter((d) => d.taxYear === targetYear)
+    .sort((a, b) => b.donationDate.localeCompare(a.donationDate));
+
+  return {
+    taxYear: targetYear,
+    availableYears,
+    charities,
+    donations: yearDonations,
+    summary: computeYearSummary(yearDonations),
+  };
+}
+
+export function handleDonationSave(
+  token: string,
+  input: DonationInput,
+  deps: ApiDeps = {}
+): DonationRecord {
+  const user = requireSession(token, deps);
+  const validated = validateDonationInput(input);
+  if (!validated.valid) {
+    throw new Error(`VALIDATION_ERROR: ${validated.errors.join(' ')}`);
+  }
+
+  const ss = deps.ss ?? getActiveSpreadsheet();
+  const nowIso = new Date((deps.nowMs ?? Date.now)()).toISOString();
+
+  return withScriptLock(
+    () => {
+      ensureSchema(ss);
+      const charitiesSheet = ss.getSheetByName(TAB_NAMES.CHARITIES)!;
+      const donationsSheet = ss.getSheetByName(TAB_NAMES.DONATIONS)!;
+
+      // Verify charity ownership
+      const ownedCharity = readTableRows(charitiesSheet)
+        .map(rowToCharity)
+        .find((c) => c.charityId === validated.sanitized.charityId && c.userId === user.userId);
+      if (!ownedCharity) {
+        throw new Error('FORBIDDEN: Charity not found or does not belong to your account.');
+      }
+
+      const s = validated.sanitized;
+      const existingRows = readTableRows(donationsSheet);
+
+      if (s.donationId) {
+        const idx = existingRows.findIndex((r) => String(r[0]) === s.donationId);
+        if (idx === -1) {
+          throw new Error('NOT_FOUND: Donation not found.');
+        }
+        const existing = rowToDonation(existingRows[idx]);
+        if (existing.userId !== user.userId) {
+          throw new Error('FORBIDDEN: You cannot edit another user’s donation.');
+        }
+
+        const updated: DonationRecord = {
+          ...existing,
+          taxYear: validated.taxYear,
+          charityId: s.charityId,
+          donationDate: s.donationDate,
+          type: s.type,
+          itemName: s.type === 'goods' ? String(s.itemName || '') : '',
+          category: s.type === 'goods' ? String(s.category || '') : '',
+          quality: s.type === 'goods' ? (s.quality ?? 'High') : '',
+          quantity: s.type === 'goods' ? Number(s.quantity) : null,
+          unitFmv: s.type === 'goods' ? Number(s.unitFmv) : null,
+          paymentType: s.type === 'cash' ? (s.paymentType ?? 'Cash') : '',
+          receiptRef: s.type === 'cash' ? String(s.receiptRef || '') : '',
+          totalValue: validated.totalValue,
+          notes: String(s.notes || ''),
+          updatedAt: nowIso,
+        };
+        updateTableRow(donationsSheet, idx + 2, donationToRow(updated));
+        return updated;
+      }
+
+      const created: DonationRecord = {
+        donationId: generateUuid(),
+        userId: user.userId,
+        taxYear: validated.taxYear,
+        charityId: s.charityId,
+        donationDate: s.donationDate,
+        type: s.type,
+        itemName: s.type === 'goods' ? String(s.itemName || '') : '',
+        category: s.type === 'goods' ? String(s.category || '') : '',
+        quality: s.type === 'goods' ? (s.quality ?? 'High') : '',
+        quantity: s.type === 'goods' ? Number(s.quantity) : null,
+        unitFmv: s.type === 'goods' ? Number(s.unitFmv) : null,
+        paymentType: s.type === 'cash' ? (s.paymentType ?? 'Cash') : '',
+        receiptRef: s.type === 'cash' ? String(s.receiptRef || '') : '',
+        totalValue: validated.totalValue,
+        notes: String(s.notes || ''),
+        sourceKey: '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      appendTableRow(donationsSheet, donationToRow(created));
+
+      // Log custom goods item to Catalog_Suggestions queue
+      if (created.type === 'goods' && input.isCustomItem && created.itemName) {
+        recordCustomItemSuggestion(
+          ss,
+          created.itemName,
+          created.category || 'General',
+          created.unitFmv ?? 0,
+          user.userId,
+          nowIso
+        );
+      }
+
+      return created;
+    },
+    10000,
+    deps.getLock
+  );
+}
+
+function recordCustomItemSuggestion(
+  ss: ReturnType<typeof getActiveSpreadsheet>,
+  itemName: string,
+  category: string,
+  observedFmv: number,
+  userId: string,
+  nowIso: string
+): void {
+  const sugSheet = ss.getSheetByName(TAB_NAMES.SUGGESTIONS);
+  if (!sugSheet) return;
+  const normalized = itemName.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!normalized) return;
+
+  const rows = readTableRows(sugSheet);
+  for (let i = 0; i < rows.length; i++) {
+    const sug = rowToSuggestion(rows[i]);
+    if (sug.normalizedName === normalized) {
+      const updated: CatalogSuggestion = {
+        ...sug,
+        timesDonated: sug.timesDonated + 1,
+      };
+      updateTableRow(sugSheet, i + 2, suggestionToRow(updated));
+      return;
+    }
+  }
+
+  const high = round2(Math.max(observedFmv, 1));
+  const medium = round2(high * 0.7);
+  const created: CatalogSuggestion = {
+    suggestionId: generateUuid(),
+    normalizedName: normalized,
+    itemName: sanitizeSheetCell(itemName),
+    suggestedCategory: sanitizeSheetCell(category),
+    suggestedHigh: high,
+    suggestedMedium: medium,
+    timesDonated: 1,
+    status: 'pending',
+    submittedBy: userId,
+    createdAt: nowIso,
+  };
+  appendTableRow(sugSheet, suggestionToRow(created));
+}
+
+export function handleDonationDelete(
+  token: string,
+  donationId: string,
+  deps: ApiDeps = {}
+): { deleted: boolean } {
+  const user = requireSession(token, deps);
+  const ss = deps.ss ?? getActiveSpreadsheet();
+
+  return withScriptLock(
+    () => {
+      ensureSchema(ss);
+      const sheet = ss.getSheetByName(TAB_NAMES.DONATIONS)!;
+      const rows = readTableRows(sheet);
+      const idx = rows.findIndex((r) => String(r[0]) === donationId);
+      if (idx === -1) {
+        throw new Error('NOT_FOUND: Donation not found.');
+      }
+      const existing = rowToDonation(rows[idx]);
+      if (existing.userId !== user.userId) {
+        throw new Error('FORBIDDEN: You cannot delete another user’s donation.');
+      }
+      deleteTableRow(sheet, idx + 2);
+      return { deleted: true };
+    },
+    10000,
+    deps.getLock
+  );
+}
+
+export function handleCharitySave(
+  token: string,
+  input: CharityInput,
+  deps: ApiDeps = {}
+): CharityRecord {
+  const user = requireSession(token, deps);
+  const validated = validateCharityInput(input);
+  if (!validated.valid) {
+    throw new Error(`VALIDATION_ERROR: ${validated.errors.join(' ')}`);
+  }
+
+  const ss = deps.ss ?? getActiveSpreadsheet();
+  const nowIso = new Date((deps.nowMs ?? Date.now)()).toISOString();
+
+  return withScriptLock(
+    () => {
+      ensureSchema(ss);
+      const sheet = ss.getSheetByName(TAB_NAMES.CHARITIES)!;
+      const rows = readTableRows(sheet);
+      const s = validated.sanitized;
+
+      if (s.charityId) {
+        const idx = rows.findIndex((r) => String(r[0]) === s.charityId);
+        if (idx === -1) throw new Error('NOT_FOUND: Charity not found.');
+        const existing = rowToCharity(rows[idx]);
+        if (existing.userId !== user.userId) {
+          throw new Error('FORBIDDEN: You cannot edit another user’s charity.');
+        }
+        const updated: CharityRecord = {
+          ...existing,
+          name: s.name,
+          address: s.address ?? '',
+          ein: s.ein ?? '',
+          defaultType: s.defaultType ?? existing.defaultType,
+        };
+        updateTableRow(sheet, idx + 2, charityToRow(updated));
+        return updated;
+      }
+
+      const created: CharityRecord = {
+        charityId: generateUuid(),
+        userId: user.userId,
+        name: s.name,
+        address: s.address ?? '',
+        ein: s.ein ?? '',
+        defaultType: s.defaultType ?? 'both',
+        archived: false,
+        createdAt: nowIso,
+      };
+      appendTableRow(sheet, charityToRow(created));
+      return created;
+    },
+    10000,
+    deps.getLock
+  );
+}
+
+export function handleCharityArchive(
+  token: string,
+  charityId: string,
+  archived: boolean,
+  deps: ApiDeps = {}
+): CharityRecord {
+  const user = requireSession(token, deps);
+  const ss = deps.ss ?? getActiveSpreadsheet();
+
+  return withScriptLock(
+    () => {
+      ensureSchema(ss);
+      const sheet = ss.getSheetByName(TAB_NAMES.CHARITIES)!;
+      const rows = readTableRows(sheet);
+      const idx = rows.findIndex((r) => String(r[0]) === charityId);
+      if (idx === -1) throw new Error('NOT_FOUND: Charity not found.');
+      const existing = rowToCharity(rows[idx]);
+      if (existing.userId !== user.userId) {
+        throw new Error('FORBIDDEN: You cannot modify another user’s charity.');
+      }
+      const updated: CharityRecord = { ...existing, archived: Boolean(archived) };
+      updateTableRow(sheet, idx + 2, charityToRow(updated));
+      return updated;
+    },
+    10000,
+    deps.getLock
+  );
+}
+
+export function handleCharityLookupIrs(
+  token: string,
+  query: string,
+  state?: string,
+  deps: ApiDeps = {}
+): IrsLookupResponse {
+  requireSession(token, deps);
+  return lookupIrsCharities(query, state, { http: deps.http, cache: deps.cache });
+}
+
+export function handleCharityGetIrsDetail(
+  token: string,
+  ein: string,
+  deps: ApiDeps = {}
+): { ok: boolean; detail?: IrsCharityDetail; fallbackMessage?: string } {
+  requireSession(token, deps);
+  return getIrsCharityDetail(ein, { http: deps.http, cache: deps.cache });
+}
+
+export function handleReceiptGeneratePdf(
+  token: string,
+  taxYear: number,
+  deps: ApiDeps = {}
+): PdfReceiptResult {
+  const user = requireSession(token, deps);
+  const data = handleDonationsGetYear(token, taxYear, deps);
+  const generatedDate = new Date((deps.nowMs ?? Date.now)()).toISOString().slice(0, 10);
+
+  const html = buildAnnualReceiptHtml({
+    taxYear: data.taxYear,
+    donorName: user.displayName,
+    donorEmail: user.email,
+    generatedDate,
+    charities: data.charities,
+    donations: data.donations,
+  });
+
+  const render = deps.renderPdfBase64 ?? defaultRenderPdfBase64;
+  const safeName = user.displayName.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_|_$/g, '') || 'Donor';
+  return {
+    filename: `CharityTrack_${data.taxYear}_${safeName}.pdf`,
+    base64Pdf: render(html),
+  };
+}
+
+export function handleAdminSetSignupsEnabled(
+  token: string,
+  enabled: boolean,
+  deps: ApiDeps = {}
+): { allowSignups: boolean } {
+  requireAdmin(token, deps);
+  return { allowSignups: setAllowSignups(Boolean(enabled), deps.props) };
+}
+
+export function handleAdminListSuggestions(
+  token: string,
+  deps: ApiDeps = {}
+): CatalogSuggestion[] {
+  requireAdmin(token, deps);
+  const ss = deps.ss ?? getActiveSpreadsheet();
+  ensureSchema(ss);
+  const sheet = ss.getSheetByName(TAB_NAMES.SUGGESTIONS)!;
+  return readTableRows(sheet)
+    .map(rowToSuggestion)
+    .filter((s) => s.status === 'pending')
+    .sort((a, b) => b.timesDonated - a.timesDonated);
+}
+
+export function handleAdminResolveSuggestion(
+  token: string,
+  suggestionId: string,
+  action: 'promote' | 'dismiss',
+  payload?: {
+    category?: string;
+    sub1?: string;
+    itemName?: string;
+    highValue?: number;
+    mediumValue?: number;
+  },
+  deps: ApiDeps = {}
+): { status: SuggestionStatus } {
+  requireAdmin(token, deps);
+  const ss = deps.ss ?? getActiveSpreadsheet();
+
+  return withScriptLock(
+    () => {
+      ensureSchema(ss);
+      const sugSheet = ss.getSheetByName(TAB_NAMES.SUGGESTIONS)!;
+      const rows = readTableRows(sugSheet);
+      const idx = rows.findIndex((r) => String(r[0]) === suggestionId);
+      if (idx === -1) throw new Error('NOT_FOUND: Suggestion not found.');
+      const existing = rowToSuggestion(rows[idx]);
+
+      if (action === 'promote') {
+        const vgSheet = ss.getSheetByName(TAB_NAMES.VALUATION_GUIDE);
+        if (!vgSheet) throw new Error('NOT_FOUND: Valuation Guide tab not found.');
+
+        const category = sanitizeSheetCell(payload?.category || existing.suggestedCategory || 'General');
+        const sub1 = sanitizeSheetCell(payload?.sub1 || category);
+        const itemName = sanitizeSheetCell(payload?.itemName || existing.itemName);
+        const high = round2(Number(payload?.highValue ?? existing.suggestedHigh));
+        const medium = round2(Number(payload?.mediumValue ?? existing.suggestedMedium));
+
+        appendTableRow(vgSheet, [
+          category,
+          sub1,
+          sub1,
+          sub1,
+          itemName,
+          '',
+          '',
+          high,
+          medium,
+          high,
+          medium,
+          true,
+          'promoted',
+        ]);
+        invalidateCatalogCache(deps.cache);
+      }
+
+      const nextStatus: SuggestionStatus = action === 'promote' ? 'promoted' : 'dismissed';
+      updateTableRow(sugSheet, idx + 2, suggestionToRow({ ...existing, status: nextStatus }));
+      return { status: nextStatus };
+    },
+    10000,
+    deps.getLock
+  );
+}
+
+export function handleAdminToggleCatalogItemActive(
+  token: string,
+  rowIndex: number,
+  active: boolean,
+  deps: ApiDeps = {}
+): { rowIndex: number; active: boolean } {
+  requireAdmin(token, deps);
+  return withScriptLock(
+    () => {
+      setCatalogItemActive(rowIndex, Boolean(active), deps.ss, deps.cache);
+      return { rowIndex, active: Boolean(active) };
+    },
+    10000,
+    deps.getLock
+  );
+}
+
+export function handleAdminPreviewCpiRefresh(
+  token: string,
+  baseYear: number,
+  targetYear: number,
+  excludeCategories: string[] = [],
+  manualPct?: number | null,
+  deps: ApiDeps = {}
+): CpiPreviewResult {
+  requireAdmin(token, deps);
+  return previewCpiRefresh(baseYear, targetYear, excludeCategories, manualPct, {
+    http: deps.http,
+    cache: deps.cache,
+    ss: deps.ss,
+    getLock: deps.getLock,
+  });
+}
+
+export function handleAdminApplyCpiRefresh(
+  token: string,
+  items: CpiPreviewItem[],
+  targetYear: number,
+  deps: ApiDeps = {}
+): { updatedCount: number } {
+  requireAdmin(token, deps);
+  return applyCpiRefresh(items, targetYear, {
+    ss: deps.ss,
+    cache: deps.cache,
+    getLock: deps.getLock,
+  });
+}

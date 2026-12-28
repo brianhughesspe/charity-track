@@ -1,0 +1,224 @@
+import { describe, it, expect } from 'vitest';
+import crypto from 'node:crypto';
+import { signSessionToken } from '../src/shared/authToken';
+import {
+  handleAdminListSuggestions,
+  handleAdminResolveSuggestion,
+  handleCharitySave,
+  handleDonationDelete,
+  handleDonationSave,
+  handleDonationsGetYear,
+  handleReceiptGeneratePdf,
+  type ApiDeps,
+} from '../src/server/api';
+import { ensureSchema, TAB_NAMES } from '../src/server/sheets';
+import type { PropertyStore } from '../src/server/config';
+import type { CacheLike } from '../src/server/catalog';
+import { FakeSpreadsheet } from './sheets.test';
+
+class FakeProps implements PropertyStore {
+  map = new Map<string, string>([['SESSION_SECRET', 'test-secret-key-32-chars-minimum']]);
+  getProperty(k: string) {
+    return this.map.get(k) ?? null;
+  }
+  setProperty(k: string, v: string) {
+    this.map.set(k, v);
+  }
+}
+
+class FakeCache implements CacheLike {
+  map = new Map<string, string>();
+  get(k: string) {
+    return this.map.get(k) ?? null;
+  }
+  put(k: string, v: string) {
+    this.map.set(k, v);
+  }
+  remove(k: string) {
+    this.map.delete(k);
+  }
+}
+
+const nodeHmac = (data: string, secret: string) =>
+  new Uint8Array(crypto.createHmac('sha256', secret).update(data).digest());
+
+function setupTwoUsers() {
+  const ss = new FakeSpreadsheet();
+  const props = new FakeProps();
+  const cache = new FakeCache();
+  ensureSchema(ss, 'brian.hughesspe@gmail.com', '2026-01-01T00:00:00Z');
+  const vg = ss.insertSheet(TAB_NAMES.VALUATION_GUIDE);
+  vg.appendRow([
+    'Category', 'Subcategory 1', 'Subcategory 2', 'Subcategory 3', 'Item',
+    'High Value', 'Medium Value', '2025 High', '2025 Medium',
+    'Effective High', 'Effective Medium', 'Active', 'Last Updated',
+  ]);
+  vg.appendRow(['Furniture', 'Living', 'Living', 'Living', 'End Table', 25, 18, 25, 18, 25, 18, true, '2025-merge']);
+
+  const usersSheet = ss.getSheetByName(TAB_NAMES.USERS)!;
+  const adminUid = String(usersSheet.rows[1][0]);
+  usersSheet.appendRow(['user-b-id', 'other@example.com', 'Other User', 'user', 'active', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z']);
+
+  const nowMs = Date.parse('2026-12-28T16:00:00Z');
+  const secret = props.getProperty('SESSION_SECRET')!;
+  const adminToken = signSessionToken(
+    { uid: adminUid, email: 'brian.hughesspe@gmail.com', name: 'Brian', role: 'admin', tv: 1, exp: nowMs + 86400_000 },
+    secret,
+    nodeHmac
+  );
+  const userBToken = signSessionToken(
+    { uid: 'user-b-id', email: 'other@example.com', name: 'Other User', role: 'user', tv: 1, exp: nowMs + 86400_000 },
+    secret,
+    nodeHmac
+  );
+
+  const deps: ApiDeps = {
+    ss,
+    props,
+    cache,
+    hmac: nodeHmac,
+    nowMs: () => nowMs,
+    getLock: () => ({ waitLock: () => {}, releaseLock: () => {} }),
+    renderPdfBase64: (html) => Buffer.from(html, 'utf8').toString('base64'),
+  };
+
+  return { deps, ss, adminToken, userBToken };
+}
+
+describe('CharityTrack API handlers', () => {
+  it('enforces strict user_id scoping across charities, donations, and deletes', () => {
+    const { deps, adminToken, userBToken } = setupTwoUsers();
+
+    const charityA = handleCharitySave(
+      adminToken,
+      { name: 'Salvation Army', address: '2270 N Clybourn Ave', ein: '13-5562351' },
+      deps
+    );
+    const donationA = handleDonationSave(
+      adminToken,
+      {
+        charityId: charityA.charityId,
+        donationDate: '2026-04-05',
+        type: 'goods',
+        itemName: 'End Table',
+        quality: 'High',
+        quantity: 2,
+        unitFmv: 25,
+      },
+      deps
+    );
+    expect(donationA.totalValue).toBe(50);
+
+    // User B sees 0 charities and 0 donations
+    const userBData = handleDonationsGetYear(userBToken, 2026, deps);
+    expect(userBData.charities).toHaveLength(0);
+    expect(userBData.donations).toHaveLength(0);
+
+    // User B cannot save under User A's charity, edit User A's donation, or delete it
+    expect(() =>
+      handleDonationSave(
+        userBToken,
+        { charityId: charityA.charityId, donationDate: '2026-04-05', type: 'cash', amount: 100, paymentType: 'Cash' },
+        deps
+      )
+    ).toThrow(/FORBIDDEN/);
+
+    expect(() =>
+      handleDonationSave(
+        userBToken,
+        {
+          donationId: donationA.donationId,
+          charityId: charityA.charityId,
+          donationDate: '2026-04-05',
+          type: 'cash',
+          amount: 999,
+          paymentType: 'Cash',
+        },
+        deps
+      )
+    ).toThrow(/FORBIDDEN/);
+
+    expect(() => handleDonationDelete(userBToken, donationA.donationId, deps)).toThrow(/FORBIDDEN/);
+  });
+
+  it('recomputes tax_year and total_value on edit and generates scoped PDF', () => {
+    const { deps, adminToken } = setupTwoUsers();
+    const charity = handleCharitySave(adminToken, { name: 'DAF Giving 360', address: 'San Francisco, CA' }, deps);
+    const d = handleDonationSave(
+      adminToken,
+      { charityId: charity.charityId, donationDate: '2025-12-30', type: 'cash', amount: 150, paymentType: 'Cash' },
+      deps
+    );
+    expect(d.taxYear).toBe(2025);
+
+    const edited = handleDonationSave(
+      adminToken,
+      {
+        donationId: d.donationId,
+        charityId: charity.charityId,
+        donationDate: '2026-01-05',
+        type: 'cash',
+        amount: 250,
+        paymentType: 'DAF',
+      },
+      deps
+    );
+    expect(edited.taxYear).toBe(2026);
+    expect(edited.totalValue).toBe(250);
+
+    const y2025 = handleDonationsGetYear(adminToken, 2025, deps);
+    const y2026 = handleDonationsGetYear(adminToken, 2026, deps);
+    expect(y2025.summary.totalDeductible).toBe(0);
+    expect(y2026.summary.totalDeductible).toBe(250);
+
+    const pdf = handleReceiptGeneratePdf(adminToken, 2026, deps);
+    expect(pdf.filename).toBe('CharityTrack_2026_Brian.pdf');
+    expect(Buffer.from(pdf.base64Pdf, 'base64').toString('utf8')).toContain('DAF Giving 360');
+  });
+
+  it('queues custom items into Catalog_Suggestions and promotes to Valuation Guide as admin', () => {
+    const { deps, ss, adminToken, userBToken } = setupTwoUsers();
+    const charityB = handleCharitySave(userBToken, { name: 'Goodwill' }, deps);
+
+    handleDonationSave(
+      userBToken,
+      {
+        charityId: charityB.charityId,
+        donationDate: '2026-06-10',
+        type: 'goods',
+        itemName: 'Air Fryer',
+        category: 'Kitchen',
+        quality: 'Custom',
+        quantity: 1,
+        unitFmv: 35,
+        isCustomItem: true,
+      },
+      deps
+    );
+
+    const pending = handleAdminListSuggestions(adminToken, deps);
+    expect(pending).toHaveLength(1);
+    expect(pending[0].itemName).toBe('Air Fryer');
+
+    handleAdminResolveSuggestion(adminToken, pending[0].suggestionId, 'promote', { highValue: 40, mediumValue: 28 }, deps);
+    expect(handleAdminListSuggestions(adminToken, deps)).toHaveLength(0);
+
+    const vg = ss.getSheetByName(TAB_NAMES.VALUATION_GUIDE)!;
+    expect(vg.rows[vg.rows.length - 1][4]).toBe('Air Fryer');
+    expect(vg.rows[vg.rows.length - 1][9]).toBe(40);
+  });
+
+  it('propagates lock timeout without partial write', () => {
+    const { deps, adminToken } = setupTwoUsers();
+    const busyDeps: ApiDeps = {
+      ...deps,
+      getLock: () => ({
+        waitLock: () => {
+          throw new Error('Lock timeout');
+        },
+        releaseLock: () => {},
+      }),
+    };
+    expect(() => handleCharitySave(adminToken, { name: 'Test Charity' }, busyDeps)).toThrow(/BUSY/);
+  });
+});

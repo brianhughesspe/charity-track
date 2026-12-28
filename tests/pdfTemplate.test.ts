@@ -1,0 +1,148 @@
+import { describe, it, expect } from 'vitest';
+import type { CharityRecord, DonationRecord } from '../src/shared/types';
+import { escapeHtml, buildAnnualReceiptHtml } from '../src/shared/pdfTemplate';
+
+describe('pdfTemplate', () => {
+  it('escapes HTML special characters against XSS', () => {
+    expect(escapeHtml(`<script>alert("xss")</script> & 'quote'`)).toBe(
+      '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt; &amp; &#39;quote&#39;',
+    );
+  });
+
+  it('builds a table-only receipt without flexbox or grid, escaping all user fields', () => {
+    const charities: CharityRecord[] = [
+      {
+        charityId: 'c1',
+        userId: 'u1',
+        name: 'Goodwill <script>alert(1)</script>',
+        address: '123 Main St & Suite "B"',
+        ein: '58-1234567',
+        defaultType: 'both',
+        archived: false,
+        createdAt: '2025-01-01T00:00:00Z',
+      },
+      {
+        charityId: 'c2',
+        userId: 'u1',
+        name: 'Red Cross',
+        address: '',
+        ein: '',
+        defaultType: 'cash',
+        archived: false,
+        createdAt: '2025-01-01T00:00:00Z',
+      },
+      {
+        charityId: 'c-unused',
+        userId: 'u1',
+        name: 'Unused Charity With Zero Donations',
+        address: '999 Empty Rd',
+        ein: '11-1111111',
+        defaultType: 'cash',
+        archived: false,
+        createdAt: '2025-01-01T00:00:00Z',
+      },
+    ];
+
+    const donations: DonationRecord[] = [
+      {
+        donationId: 'd1',
+        userId: 'u1',
+        taxYear: 2025,
+        charityId: 'c1',
+        donationDate: '2025-03-10',
+        type: 'goods',
+        itemName: 'Jacket </td><img src=x onerror=alert(1)>',
+        category: 'Clothing & Shoes',
+        quality: 'High',
+        quantity: 2,
+        unitFmv: 15,
+        paymentType: '',
+        receiptRef: '',
+        totalValue: 30,
+        notes: 'Winter "bundle" & clean',
+        sourceKey: '',
+        createdAt: '2025-03-10T00:00:00Z',
+        updatedAt: '2025-03-10T00:00:00Z',
+      },
+      {
+        donationId: 'd2',
+        userId: 'u1',
+        taxYear: 2025,
+        charityId: 'c1',
+        donationDate: '2025-04-01',
+        type: 'cash',
+        itemName: '',
+        category: '',
+        quality: '',
+        quantity: null,
+        unitFmv: null,
+        paymentType: 'Card',
+        receiptRef: 'REC-<script>',
+        totalValue: 100.5,
+        notes: "Donor's matching gift",
+        sourceKey: '',
+        createdAt: '2025-04-01T00:00:00Z',
+        updatedAt: '2025-04-01T00:00:00Z',
+      },
+      {
+        donationId: 'd3',
+        userId: 'u1',
+        taxYear: 2025,
+        charityId: 'c2',
+        donationDate: '2025-06-15',
+        type: 'cash',
+        itemName: '',
+        category: '',
+        quality: '',
+        quantity: null,
+        unitFmv: null,
+        paymentType: 'Check',
+        receiptRef: '#204',
+        totalValue: 500,
+        notes: '',
+        sourceKey: '',
+        createdAt: '2025-06-15T00:00:00Z',
+        updatedAt: '2025-06-15T00:00:00Z',
+      },
+    ];
+
+    const html = buildAnnualReceiptHtml({
+      taxYear: 2025,
+      donorName: 'Brian <Admin>',
+      donorEmail: 'brian+test@example.com',
+      generatedDate: '2025-12-28',
+      charities,
+      donations,
+    });
+
+    // Must NOT use flex or grid for Apps Script PDF compatibility
+    expect(html).not.toMatch(/display\s*:\s*(flex|inline-flex|grid|inline-grid)/i);
+    expect(html).toContain('@page');
+    expect(html).toContain('<table');
+
+    // Escaped user fields
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('<img src=x');
+    expect(html).not.toContain('<Admin>');
+    expect(html).toContain('Goodwill &lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toContain('123 Main St &amp; Suite &quot;B&quot;');
+    expect(html).toContain('Jacket &lt;/td&gt;&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).toContain('REC-&lt;script&gt;');
+    expect(html).toContain('Brian &lt;Admin&gt;');
+
+    // Unused charity excluded
+    expect(html).not.toContain('Unused Charity With Zero Donations');
+
+    // Totals & Executive summary values
+    expect(html).toContain('$600.50'); // Total Cash (100.50 + 500.00)
+    expect(html).toContain('$30.00');  // Total Non-Cash Goods
+    expect(html).toContain('$630.50'); // Combined Deductible Total
+    expect(html).toContain('$130.50'); // Goodwill charity subtotal
+    expect(html).toContain('$500.00'); // Red Cross charity subtotal
+    expect(html).toContain('58-1234567');
+
+    // IRS $250 disclaimer
+    expect(html).toMatch(/\$250/);
+    expect(html).toMatch(/written acknowledgment/i);
+  });
+});
