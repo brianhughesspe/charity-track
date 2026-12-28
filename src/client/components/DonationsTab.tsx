@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { CharityRecord, DonationRecord, DonationType } from '../../shared/types';
-import { formatCurrency, isHttpUrl } from '../state';
+import { parseReceiptRef } from '../../shared/receiptRef';
+import { formatCurrency } from '../state';
 
 interface DonationsTabProps {
   charities: CharityRecord[];
   donations: DonationRecord[];
   onEdit: (donation: DonationRecord) => void;
   onDelete: (donation: DonationRecord) => void;
+  onViewReceipt: (donation: DonationRecord) => void;
   onAddFirst: () => void;
   onCopyToast: (msg: string) => void;
 }
@@ -16,6 +18,7 @@ export function DonationsTab({
   donations,
   onEdit,
   onDelete,
+  onViewReceipt,
   onAddFirst,
   onCopyToast,
 }: DonationsTabProps) {
@@ -68,6 +71,33 @@ export function DonationsTab({
     }
   };
 
+  const renderReceiptBadge = (d: DonationRecord) => {
+    const parsed = parseReceiptRef(d.receiptRef);
+    if (parsed.kind === 'none') return null;
+    if (parsed.kind === 'drive' || parsed.kind === 'url') {
+      return (
+        <button
+          type="button"
+          onClick={() => onViewReceipt(d)}
+          class="ml-2 inline-flex items-center gap-1 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 px-2 py-0.5 rounded-md transition"
+          title={`View receipt: ${parsed.label}`}
+        >
+          View Receipt
+        </button>
+      );
+    }
+    return (
+      <button
+        type="button"
+        onClick={() => handleCopyReceipt(parsed.raw)}
+        class="ml-2 inline-flex items-center text-xs font-normal bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-0.5 rounded"
+        title="Click to copy receipt reference"
+      >
+        {parsed.label}
+      </button>
+    );
+  };
+
   const renderRow = (d: DonationRecord, showCharityName: boolean) => {
     const charity = charityMap.get(d.charityId);
     return (
@@ -99,30 +129,12 @@ export function DonationsTab({
                 <span class="ml-2 text-xs font-normal text-slate-500">
                   {d.quality} · Qty {d.quantity ?? 1} × {formatCurrency(d.unitFmv ?? 0)}
                 </span>
+                {renderReceiptBadge(d)}
               </span>
             ) : (
               <span>
                 {d.paymentType || 'Cash'} Donation
-                {d.receiptRef &&
-                  (isHttpUrl(d.receiptRef) ? (
-                    <a
-                      href={d.receiptRef}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="ml-2 inline-flex items-center text-xs font-medium text-emerald-700 hover:underline"
-                    >
-                      View Receipt ↗
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleCopyReceipt(d.receiptRef)}
-                      class="ml-2 inline-flex items-center text-xs font-normal bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-0.5 rounded"
-                      title="Click to copy receipt reference"
-                    >
-                      {d.receiptRef}
-                    </button>
-                  ))}
+                {renderReceiptBadge(d)}
               </span>
             )}
           </div>

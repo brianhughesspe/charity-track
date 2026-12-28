@@ -1,4 +1,9 @@
-import type { CharityInput, CpiPreviewItem, DonationInput } from '../shared/types';
+import type {
+  CharityInput,
+  CpiPreviewItem,
+  DonationInput,
+  ReceiptFileUploadInput,
+} from '../shared/types';
 import { buildOAuthLoginUrl, handleOAuthCallback } from './auth';
 import { getAppConfig } from './config';
 import {
@@ -18,6 +23,8 @@ import {
   handleDonationSave,
   handleDonationsGetYear,
   handleReceiptGeneratePdf,
+  handleReceiptGetFile,
+  handleReceiptUpload,
 } from './api';
 
 export function doGet(e?: GoogleAppsScript.Events.DoGet): GoogleAppsScript.HTML.HtmlOutput {
@@ -120,6 +127,14 @@ export function charityGetIrsDetail(token: string, ein: string) {
 
 export function receiptGeneratePdf(token: string, taxYear: number) {
   return handleReceiptGeneratePdf(token, taxYear);
+}
+
+export function receiptUpload(token: string, input: ReceiptFileUploadInput) {
+  return handleReceiptUpload(token, input);
+}
+
+export function receiptGetFile(token: string, donationId: string) {
+  return handleReceiptGetFile(token, donationId);
 }
 
 export function adminSetSignupsEnabled(token: string, enabled: boolean) {

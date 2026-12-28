@@ -193,6 +193,24 @@ export interface PdfReceiptResult {
   base64Pdf: string;
 }
 
+export interface ReceiptFileUploadInput {
+  filename: string;
+  mimeType: string;
+  base64Data: string;
+}
+
+export interface ReceiptFileUploadResult {
+  receiptRef: string; // drive:<fileId>|<filename>
+  fileId: string;
+  filename: string;
+}
+
+export interface ReceiptFileDownloadResult {
+  filename: string;
+  mimeType: string;
+  base64Data: string;
+}
+
 export interface AuthMeResponse {
   user: {
     userId: string;

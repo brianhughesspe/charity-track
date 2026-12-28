@@ -11,6 +11,9 @@ import type {
   IrsCharityDetail,
   IrsLookupResponse,
   PdfReceiptResult,
+  ReceiptFileDownloadResult,
+  ReceiptFileUploadInput,
+  ReceiptFileUploadResult,
   SuggestionStatus,
   YearDonationsResponse,
 } from '../shared/types';
@@ -114,6 +117,10 @@ export const api = {
     ),
   receiptGeneratePdf: (token: string, taxYear: number) =>
     runGas<PdfReceiptResult>('receiptGeneratePdf', token, taxYear),
+  receiptUpload: (token: string, input: ReceiptFileUploadInput) =>
+    runGas<ReceiptFileUploadResult>('receiptUpload', token, input),
+  receiptGetFile: (token: string, donationId: string) =>
+    runGas<ReceiptFileDownloadResult>('receiptGetFile', token, donationId),
   adminSetSignupsEnabled: (token: string, enabled: boolean) =>
     runGas<{ allowSignups: boolean }>('adminSetSignupsEnabled', token, enabled),
   adminListSuggestions: (token: string) =>

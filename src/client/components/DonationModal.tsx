@@ -8,6 +8,11 @@ import type {
   PaymentType,
 } from '../../shared/types';
 import { round2 } from '../../shared/validation';
+import {
+  ALLOWED_RECEIPT_MIMES,
+  MAX_RECEIPT_BYTES,
+  parseReceiptRef,
+} from '../../shared/receiptRef';
 import { api } from '../api';
 import {
   formatCurrency,
@@ -45,7 +50,83 @@ export function DonationModal({
   );
   const [showExplorer, setShowExplorer] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [error, setError] = useState('');
+
+  const fileToBase64 = (file: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const str = String(reader.result || '');
+        const idx = str.indexOf(',');
+        resolve(idx >= 0 ? str.slice(idx + 1) : str);
+      };
+      reader.onerror = () => reject(new Error('Could not read file.'));
+      reader.readAsDataURL(file);
+    });
+
+  const maybeCompressImage = async (file: File): Promise<{ blob: Blob; mimeType: string }> => {
+    if (!file.type.startsWith('image/') || file.size <= 2 * 1024 * 1024) {
+      return { blob: file, mimeType: file.type };
+    }
+    const imgUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Failed to decode image.'));
+        el.src = imgUrl;
+      });
+      const maxDim = 2000;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return { blob: file, mimeType: file.type };
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const compressed = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.82)
+      );
+      if (compressed && compressed.size < file.size) {
+        return { blob: compressed, mimeType: 'image/jpeg' };
+      }
+      return { blob: file, mimeType: file.type };
+    } finally {
+      URL.revokeObjectURL(imgUrl);
+    }
+  };
+
+  const handleReceiptFileChange = async (e: Event) => {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    setError('');
+    if (!(ALLOWED_RECEIPT_MIMES as readonly string[]).includes(file.type)) {
+      setError('Unsupported file type. Upload a PDF, JPG, PNG, or WebP receipt.');
+      return;
+    }
+    setUploadingReceipt(true);
+    try {
+      const { blob, mimeType } = await maybeCompressImage(file);
+      if (blob.size > MAX_RECEIPT_BYTES) {
+        setError('Receipt file exceeds the 5 MB limit even after compression.');
+        return;
+      }
+      const base64Data = await fileToBase64(blob);
+      const res = await api.receiptUpload(token, {
+        filename: file.name,
+        mimeType,
+        base64Data,
+      });
+      setForm((prev) => ({ ...prev, receiptRef: res.receiptRef }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to upload receipt.');
+    } finally {
+      setUploadingReceipt(false);
+    }
+  };
 
   // Sync newly created charity selected from CharityModal while DonationModal is open
   useEffect(() => {
@@ -101,6 +182,7 @@ export function DonationModal({
               quality: form.quality,
               quantity: form.quantity,
               unitFmv: form.unitFmv,
+              receiptRef: form.receiptRef,
               notes: form.notes,
               isCustomItem: form.isCustomItem,
             }
@@ -344,23 +426,51 @@ export function DonationModal({
                   </select>
                 </div>
               </div>
-
-              <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">
-                  Receipt Reference (filename or Google Drive URL)
-                </label>
-                <input
-                  type="text"
-                  value={form.receiptRef}
-                  onInput={(e) =>
-                    setForm((prev) => ({ ...prev, receiptRef: (e.target as HTMLInputElement).value }))
-                  }
-                  placeholder="20260217_DAFGiving360.pdf or https://drive.google.com/…"
-                  class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
             </div>
           )}
+
+          {/* Shared Receipt upload / link / reference (both Goods & Cash) */}
+          <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="text-xs font-semibold text-slate-700">
+                Receipt (Upload PDF/Photo or paste link/filename)
+              </label>
+              <label class="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700 cursor-pointer transition">
+                <span>{uploadingReceipt ? 'Uploading…' : 'Attach File (PDF/Image)'}</span>
+                <input
+                  type="file"
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                  disabled={uploadingReceipt}
+                  onChange={handleReceiptFileChange}
+                  class="hidden"
+                />
+              </label>
+            </div>
+            {parseReceiptRef(form.receiptRef).kind === 'drive' ? (
+              <div class="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-800">
+                <span class="truncate font-medium">
+                  Attached: {parseReceiptRef(form.receiptRef).label}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setForm((prev) => ({ ...prev, receiptRef: '' }))}
+                  class="text-emerald-700 hover:text-rose-700 font-semibold shrink-0"
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <input
+                type="text"
+                value={form.receiptRef}
+                onInput={(e) =>
+                  setForm((prev) => ({ ...prev, receiptRef: (e.target as HTMLInputElement).value }))
+                }
+                placeholder="Optional: paste a Google Drive URL or filename (e.g. 20260217_receipt.pdf)"
+                class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            )}
+          </div>
 
           <div>
             <label class="block text-xs font-semibold text-slate-700 mb-1">Notes (optional)</label>

@@ -15,6 +15,9 @@ import type {
   IrsLookupResponse,
   PaymentType,
   PdfReceiptResult,
+  ReceiptFileDownloadResult,
+  ReceiptFileUploadInput,
+  ReceiptFileUploadResult,
   SuggestionStatus,
   YearDonationsResponse,
   YearSummary,
@@ -36,6 +39,12 @@ import {
 import { getIrsCharityDetail, lookupIrsCharities } from './propublica';
 import { applyCpiRefresh, previewCpiRefresh } from './bls';
 import {
+  downloadReceiptFromDrive,
+  trashDriveReceiptBestEffort,
+  uploadReceiptToDrive,
+  type DriveServiceLike,
+} from './receipts';
+import {
   TAB_NAMES,
   appendTableRow,
   deleteTableRow,
@@ -49,6 +58,7 @@ import {
 
 export interface ApiDeps extends AuthDeps {
   renderPdfBase64?: (html: string) => string;
+  drive?: DriveServiceLike;
 }
 
 function defaultRenderPdfBase64(html: string): string {
@@ -320,12 +330,15 @@ export function handleDonationSave(
           quantity: s.type === 'goods' ? Number(s.quantity) : null,
           unitFmv: s.type === 'goods' ? Number(s.unitFmv) : null,
           paymentType: s.type === 'cash' ? (s.paymentType ?? 'Cash') : '',
-          receiptRef: s.type === 'cash' ? String(s.receiptRef || '') : '',
+          receiptRef: String(s.receiptRef || ''),
           totalValue: validated.totalValue,
           notes: String(s.notes || ''),
           updatedAt: nowIso,
         };
         updateTableRow(donationsSheet, idx + 2, donationToRow(updated));
+        if (existing.receiptRef && existing.receiptRef !== updated.receiptRef) {
+          trashDriveReceiptBestEffort(existing.receiptRef, deps.drive);
+        }
         return updated;
       }
 
@@ -342,7 +355,7 @@ export function handleDonationSave(
         quantity: s.type === 'goods' ? Number(s.quantity) : null,
         unitFmv: s.type === 'goods' ? Number(s.unitFmv) : null,
         paymentType: s.type === 'cash' ? (s.paymentType ?? 'Cash') : '',
-        receiptRef: s.type === 'cash' ? String(s.receiptRef || '') : '',
+        receiptRef: String(s.receiptRef || ''),
         totalValue: validated.totalValue,
         notes: String(s.notes || ''),
         sourceKey: '',
@@ -436,6 +449,9 @@ export function handleDonationDelete(
         throw new Error('FORBIDDEN: You cannot delete another user’s donation.');
       }
       deleteTableRow(sheet, idx + 2);
+      if (existing.receiptRef) {
+        trashDriveReceiptBestEffort(existing.receiptRef, deps.drive);
+      }
       return { deleted: true };
     },
     10000,
@@ -572,6 +588,34 @@ export function handleReceiptGeneratePdf(
     filename: `CharityTrack_${data.taxYear}_${safeName}.pdf`,
     base64Pdf: render(html),
   };
+}
+
+export function handleReceiptUpload(
+  token: string,
+  input: ReceiptFileUploadInput,
+  deps: ApiDeps = {}
+): ReceiptFileUploadResult {
+  const user = requireSession(token, deps);
+  return uploadReceiptToDrive(user.userId, input, deps.drive);
+}
+
+export function handleReceiptGetFile(
+  token: string,
+  donationId: string,
+  deps: ApiDeps = {}
+): ReceiptFileDownloadResult {
+  const user = requireSession(token, deps);
+  const ss = deps.ss ?? getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(TAB_NAMES.DONATIONS);
+  if (!sheet) throw new Error('NOT_FOUND: Donations tab not found.');
+  const rows = readTableRows(sheet);
+  const row = rows.find((r) => String(r[0]) === donationId);
+  if (!row) throw new Error('NOT_FOUND: Donation not found.');
+  const donation = rowToDonation(row);
+  if (donation.userId !== user.userId) {
+    throw new Error('FORBIDDEN: You cannot view another user’s receipt.');
+  }
+  return downloadReceiptFromDrive(donation.receiptRef, deps.drive);
 }
 
 export function handleAdminSetSignupsEnabled(

@@ -28,6 +28,7 @@ import { ValuationTab } from './components/ValuationTab';
 import { DonationModal } from './components/DonationModal';
 import { CharityModal } from './components/CharityModal';
 import { AdminPanel } from './components/AdminPanel';
+import { ReceiptViewerModal } from './components/ReceiptViewerModal';
 
 type ActiveTab = 'donations' | 'charities' | 'valuation';
 
@@ -52,6 +53,7 @@ export function App() {
   const [charityModalTarget, setCharityModalTarget] = useState<CharityRecord | null | undefined>(
     undefined
   );
+  const [viewerDonation, setViewerDonation] = useState<DonationRecord | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [toast, setToast] = useState('');
@@ -314,6 +316,7 @@ export function App() {
             donations={donations}
             onEdit={handleEditDonation}
             onDelete={handleDeleteDonation}
+            onViewReceipt={(d) => setViewerDonation(d)}
             onAddFirst={() => openAddDonation()}
             onCopyToast={showToast}
           />
@@ -426,6 +429,14 @@ export function App() {
           onSuggestionsCountChanged={(pendingSuggestionsCount) =>
             setMe((prev) => (prev ? { ...prev, pendingSuggestionsCount } : prev))
           }
+        />
+      )}
+
+      {viewerDonation && (
+        <ReceiptViewerModal
+          token={token}
+          donation={viewerDonation}
+          onClose={() => setViewerDonation(null)}
         />
       )}
 

@@ -15,6 +15,8 @@ const GAS_EXPORTS = [
   'charityLookupIrs',
   'charityGetIrsDetail',
   'receiptGeneratePdf',
+  'receiptUpload',
+  'receiptGetFile',
   'adminSetSignupsEnabled',
   'adminListSuggestions',
   'adminResolveSuggestion',
