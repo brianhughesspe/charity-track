@@ -1,17 +1,17 @@
-# It's Deductible — Design Specification
+# CharityTrack — Design Specification
 
 **Date:** 2026-12-28
 **Owner:** Brian (`brian.hughesspe@gmail.com`)
 **Target Spreadsheet:** `Charitable Donations` (`16YRNob6N78Hzt0sUuDsBVlVN_DyjfDFDIlqyfupOXG0`)
 **FMV Comparison Source:** `Itsdeductible_fmv_guide` (`1kYXYvYhDOg_UWzgy-QVq5aNtPVBaE2wA20aJ9vqkcoo`)
-**Repository:** `its-deductible` (GitHub, private by default unless changed)
+**Repository:** `charity-track` (GitHub, private by default unless changed)
 
 ---
 
 ## 1. Purpose, Constraints & Success Criteria
 
 ### Purpose
-Turn Brian's existing `Charitable Donations` Google Sheet into **It's Deductible**, a modern, responsive Google Apps Script web app bound directly to the same spreadsheet. The app tracks annual charitable donations (both itemized goods and cash) by charity, supports sharing with other users while strictly isolating each user's data, keeps the Fair Market Value (FMV) catalog fresh over time, and generates a clean, tax-ready annual PDF receipt.
+Turn Brian's existing `Charitable Donations` Google Sheet into **CharityTrack**, a modern, responsive Google Apps Script web app bound directly to the same spreadsheet. The app tracks annual charitable donations (both itemized goods and cash) by charity, supports sharing with other users while strictly isolating each user's data, keeps the Fair Market Value (FMV) catalog fresh over time, and generates a clean, tax-ready annual PDF receipt.
 
 ### Constraints
 - **Bound to existing spreadsheet:** Must run as a container-bound Apps Script web app attached to `16YRNob6N78Hzt0sUuDsBVlVN_DyjfDFDIlqyfupOXG0`.
@@ -180,7 +180,7 @@ Turn Brian's existing `Charitable Donations` Google Sheet into **It's Deductible
 
 ### Screens & Components
 1. **Login Screen:** Brand mark, brief privacy note ("Your donations are private to your account"), single **"Sign in with Google"** button, clear error banner if sign-ups are paused.
-2. **Top Navigation Bar:** Brand title (**It's Deductible**), **Tax Year** dropdown, **+ Add Donation** primary CTA, **Export PDF** button, **User Avatar** dropdown (email, Admin Panel link for admin, Sign Out).
+2. **Top Navigation Bar:** Brand title (**CharityTrack**), **Tax Year** dropdown, **+ Add Donation** primary CTA, **Export PDF** button, **User Avatar** dropdown (email, Admin Panel link for admin, Sign Out).
 3. **Summary Strip (3 KPI Cards):** Total Deductible (`$`), Goods Donated (`$` + item count), Cash Donated (`$` + gift count).
 4. **Main Tabs:**
    - **Donations:** Filter bar (All / Goods / Cash pills, Charity selector, search box, Group by Charity vs. Chronological toggle) + itemized rows with Edit/Delete actions and clickable Receipt URLs.
@@ -201,7 +201,7 @@ Turn Brian's existing `Charitable Donations` Google Sheet into **It's Deductible
 | **Sign in with Google** | Login screen | Calls `authGetLoginUrl()`, completes OAuth popup/redirect, stores session token, loads dashboard |
 | **Tax Year dropdown** | Top bar | Calls `donationsGetYear(year)` and updates KPIs, list, and PDF target year |
 | **+ Add Donation** | Top bar | Opens Donation modal (defaults to Goods, today's date, last-used charity) |
-| **Export PDF** | Top bar | Calls `receiptGeneratePdf(year)` and downloads `ItsDeductible_<Year>_<Name>.pdf` |
+| **Export PDF** | Top bar | Calls `receiptGeneratePdf(year)` and downloads `CharityTrack_<Year>_<Name>.pdf` |
 | **User Avatar** | Top bar | Opens menu: user email, Admin Panel (admin only), Sign Out (clears `localStorage`) |
 | **Donations / Charities / Valuation Guide** | Tab bar | Switches active tab client-side |
 | **All / Goods / Cash pills + Charity filter + Search** | Donations tab | Filters current year's donations client-side |
@@ -254,7 +254,7 @@ Turn Brian's existing `Charitable Donations` Google Sheet into **It's Deductible
 
 ## 8. Repository, Testing & CI/CD Auto-Deploy
 
-### Repository Structure (`C:\Users\Brian\.gemini\antigravity\scratch\its-deductible`)
+### Repository Structure (`C:\Users\Brian\.gemini\antigravity\scratch\charity-track`)
 - `src/shared/` — Pure business logic (types, validation, catalog tree, EIN formatter, legacy parser, FMV matcher, CPI calculator, PDF HTML template, token signing helpers)
 - `src/server/` — Apps Script entry points (`doGet`, auth, sheets repositories, API handlers, ProPublica proxy, BLS proxy, PDF service)
 - `src/client/` — Preact + Tailwind UI components, Explorer, Modals, API wrapper (`google.script.run` promise bridge)
