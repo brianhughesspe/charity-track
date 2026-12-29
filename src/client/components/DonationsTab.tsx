@@ -8,6 +8,8 @@ import { IconChevronDown, IconEdit, IconReceipt, IconTrash } from './Icons';
 interface DonationsTabProps {
   charities: CharityRecord[];
   donations: DonationRecord[];
+  typeFilter: 'all' | DonationType;
+  onTypeFilterChange: (type: 'all' | DonationType) => void;
   onEdit: (donation: DonationRecord) => void;
   onDelete: (donation: DonationRecord) => void;
   onViewReceipt: (donation: DonationRecord) => void;
@@ -18,13 +20,14 @@ interface DonationsTabProps {
 export function DonationsTab({
   charities,
   donations,
+  typeFilter,
+  onTypeFilterChange,
   onEdit,
   onDelete,
   onViewReceipt,
   onAddFirst,
   onCopyToast,
 }: DonationsTabProps) {
-  const [typeFilter, setTypeFilter] = useState<'all' | DonationType>('all');
   const [charityFilter, setCharityFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [groupByCharity, setGroupByCharity] = useState(true);
@@ -173,7 +176,7 @@ export function DonationsTab({
 
   return (
     <div class="space-y-4">
-      {/* Filter bar — full-width Search row + clean secondary filter row */}
+      {/* Filter bar — Row 1: full-width Search; Row 2 (mobile): All/Goods/Cash + By Charity/Chronological filling full row; Row 3 (mobile): All Charities dropdown filling full row */}
       <div class={`${ui.card} p-3 space-y-2.5`}>
         <input
           type="text"
@@ -183,29 +186,39 @@ export function DonationsTab({
           class={`${ui.input} !py-2 !text-sm w-full`}
         />
 
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
-            {(['all', 'goods', 'cash'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTypeFilter(t)}
-                class={`px-3 py-1 rounded-lg text-xs font-semibold capitalize transition ${
-                  typeFilter === t
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div class="flex items-center gap-2 w-full sm:w-auto">
+            <div class="grid grid-cols-3 sm:inline-flex flex-1 sm:flex-none rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+              {(['all', 'goods', 'cash'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => onTypeFilterChange(t)}
+                  class={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-semibold capitalize transition text-center ${
+                    typeFilter === t
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setGroupByCharity((v) => !v)}
+              class={`${ui.btnSecondary} !py-1.5 !px-3 !text-xs flex-1 sm:flex-none whitespace-nowrap`}
+            >
+              {groupByCharity ? 'By Charity' : 'Chronological'}
+            </button>
           </div>
 
           <select
             aria-label="Filter by charity"
             value={charityFilter}
             onChange={(e) => setCharityFilter((e.target as HTMLSelectElement).value)}
-            class={`${ui.select} !py-1.5 !text-xs flex-1 min-w-[140px]`}
+            class={`${ui.select} !py-1.5 !text-xs w-full sm:flex-1 sm:min-w-[160px]`}
           >
             <option value="all">All Charities</option>
             {charities.map((c) => (
@@ -214,14 +227,6 @@ export function DonationsTab({
               </option>
             ))}
           </select>
-
-          <button
-            type="button"
-            onClick={() => setGroupByCharity((v) => !v)}
-            class={`${ui.btnSecondary} !py-1.5 !px-3 !text-xs`}
-          >
-            {groupByCharity ? 'By Charity' : 'Chronological'}
-          </button>
         </div>
       </div>
 

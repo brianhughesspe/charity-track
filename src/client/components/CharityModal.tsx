@@ -10,7 +10,7 @@ interface CharityModalProps {
   initial?: CharityRecord | null;
   nested?: boolean;
   onClose: () => void;
-  onSaved: (charity: CharityRecord) => void;
+  onSubmitCharity: (payload: CharityInput) => void;
 }
 
 export function CharityModal({
@@ -18,7 +18,7 @@ export function CharityModal({
   initial,
   nested = false,
   onClose,
-  onSaved,
+  onSubmitCharity,
 }: CharityModalProps) {
   useScrollLock(true);
   const [name, setName] = useState(initial?.name || '');
@@ -32,7 +32,6 @@ export function CharityModal({
   const [irsLoading, setIrsLoading] = useState(false);
   const [irsNote, setIrsNote] = useState('');
 
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   const handleIrsSearch = async () => {
@@ -78,25 +77,22 @@ export function CharityModal({
     }
   };
 
-  const handleSubmit = async (e: Event) => {
+  const handleSubmit = (e: Event) => {
     e.preventDefault();
     setError('');
-    setSaving(true);
-    try {
-      const payload: CharityInput = {
-        ...(initial?.charityId ? { charityId: initial.charityId } : {}),
-        name: name.trim(),
-        address: address.trim(),
-        ein: ein.trim(),
-        defaultType,
-      };
-      const saved = await api.charitySave(token, payload);
-      onSaved(saved);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save charity.');
-    } finally {
-      setSaving(false);
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError('Charity name is required.');
+      return;
     }
+    const payload: CharityInput = {
+      ...(initial?.charityId ? { charityId: initial.charityId } : {}),
+      name: trimmedName,
+      address: address.trim(),
+      ein: ein.trim(),
+      defaultType,
+    };
+    onSubmitCharity(payload);
   };
 
   return (
@@ -111,7 +107,7 @@ export function CharityModal({
           </button>
         </div>
 
-        <div class="p-5 sm:p-6 space-y-5">
+        <div class={`${ui.modalBody} space-y-5`}>
           {/* ProPublica IRS 501(c)(3) lookup */}
           <div class={`${ui.surfaceSubtle} p-3.5 space-y-2.5`}>
             <div class="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -163,7 +159,7 @@ export function CharityModal({
             )}
           </div>
 
-          <form onSubmit={handleSubmit} class="space-y-4">
+          <form id="charity-modal-form" onSubmit={handleSubmit} class="space-y-4">
             {error && <div class={ui.alertError}>{error}</div>}
 
             <div>
@@ -214,16 +210,16 @@ export function CharityModal({
                 </select>
               </div>
             </div>
-
-            <div class="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={onClose} class={ui.btnSecondary}>
-                Cancel
-              </button>
-              <button type="submit" disabled={saving} class={ui.btnPrimary}>
-                {saving ? 'Saving…' : 'Save Charity'}
-              </button>
-            </div>
           </form>
+        </div>
+
+        <div class={`${ui.modalFooter} flex justify-end gap-2`}>
+          <button type="button" onClick={onClose} class={ui.btnSecondary}>
+            Cancel
+          </button>
+          <button type="submit" form="charity-modal-form" class={ui.btnPrimary}>
+            Save Charity
+          </button>
         </div>
       </div>
     </div>

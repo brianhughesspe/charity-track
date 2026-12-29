@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { DonationRecord } from '../../shared/types';
-import { parseReceiptRef, toDriveEmbedUrl } from '../../shared/receiptRef';
+import {
+  extractDriveFileIdFromUrl,
+  parseReceiptRef,
+  toDriveEmbedUrl,
+} from '../../shared/receiptRef';
 import { useScrollLock } from '../hooks';
 import { api } from '../api';
 import { formatDisplayDate } from '../state';
@@ -16,19 +20,24 @@ interface ReceiptViewerModalProps {
 export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerModalProps) {
   useScrollLock(true);
   const parsed = parseReceiptRef(donation.receiptRef);
-  const [loading, setLoading] = useState(parsed.kind === 'drive');
+  const isDriveUrl =
+    parsed.kind === 'url' && Boolean(extractDriveFileIdFromUrl(parsed.raw));
+  const shouldStreamViaApi = parsed.kind === 'drive' || isDriveUrl;
+
+  const [loading, setLoading] = useState(shouldStreamViaApi);
   const [error, setError] = useState('');
   const [blobUrl, setBlobUrl] = useState('');
   const [mimeType, setMimeType] = useState('');
   const [filename, setFilename] = useState(parsed.label || 'receipt');
 
   useEffect(() => {
-    if (parsed.kind !== 'drive') return;
+    if (!shouldStreamViaApi) return;
     let active = true;
     let createdUrl = '';
 
     setLoading(true);
     setError('');
+    setBlobUrl('');
     api
       .receiptGetFile(token, donation.donationId)
       .then((res) => {
@@ -54,7 +63,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
       active = false;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [token, donation.donationId, donation.receiptRef]);
+  }, [token, donation.donationId, donation.receiptRef, shouldStreamViaApi]);
 
   const handleDownload = () => {
     if (!blobUrl) return;
@@ -74,8 +83,8 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
 
   return (
     <div class={ui.modalBackdrop}>
-      <div class="w-full max-w-4xl bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92vh] overflow-hidden">
-        <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+      <div class={`${ui.modalPanel} max-w-4xl`}>
+        <div class={ui.modalHeader}>
           <div class="min-w-0">
             <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
               {filename}
@@ -104,7 +113,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
                 rel="noopener noreferrer"
                 class={`${ui.btnSecondary} !px-3 !py-1.5 !text-xs !text-emerald-700 dark:!text-emerald-400`}
               >
-                Open in New Tab ↗
+                Open ↗
               </a>
             )}
             <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
@@ -113,23 +122,24 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
           </div>
         </div>
 
-        <div class="flex-1 bg-slate-100 dark:bg-slate-950 overflow-auto overscroll-contain flex items-center justify-center min-h-[420px] p-4">
+        <div class="flex-1 min-h-0 bg-slate-100 dark:bg-slate-950 overflow-auto overscroll-contain flex items-center justify-center p-3 sm:p-4 sm:min-h-[420px]">
           {loading ? (
-            <div class={`text-sm ${ui.textMuted}`}>Loading receipt…</div>
-          ) : error ? (
-            <div class={`${ui.alertError} max-w-md text-center`}>{error}</div>
-          ) : parsed.kind === 'drive' && blobUrl ? (
+            <div class="flex flex-col items-center gap-2.5">
+              <div class="w-6 h-6 rounded-full border-2 border-emerald-200 dark:border-emerald-900 border-t-emerald-600 dark:border-t-emerald-400 animate-spin" />
+              <div class={`text-xs ${ui.textMuted}`}>Loading receipt…</div>
+            </div>
+          ) : blobUrl ? (
             isImageBlob ? (
               <img
                 src={blobUrl}
                 alt={filename}
-                class="max-w-full max-h-[75vh] rounded-lg shadow-sm bg-white object-contain"
+                class="max-w-full max-h-full sm:max-h-[75vh] rounded-lg shadow-sm bg-white object-contain"
               />
             ) : isPdfBlob ? (
               <iframe
                 src={blobUrl}
                 title={filename}
-                class="w-full h-[75vh] rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
+                class="w-full h-full min-h-[70vh] sm:h-[75vh] rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
               />
             ) : (
               <div class="text-center space-y-3">
@@ -144,15 +154,39 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
               <img
                 src={parsed.raw}
                 alt={filename}
-                class="max-w-full max-h-[75vh] rounded-lg shadow-sm bg-white object-contain"
+                class="max-w-full max-h-full sm:max-h-[75vh] rounded-lg shadow-sm bg-white object-contain"
               />
             ) : (
-              <iframe
-                src={embedUrl || parsed.raw}
-                title={filename}
-                class="w-full h-[75vh] rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
-              />
+              <div class="w-full h-full flex items-center justify-center">
+                {/* Mobile fallback: avoid third-party cookie Google Sign-In iframe */}
+                <div class={`${ui.card} sm:hidden p-5 max-w-sm w-full text-center space-y-3`}>
+                  <div class="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Open Receipt in Google Drive
+                  </div>
+                  <p class={`text-xs ${ui.textMuted}`}>
+                    {error
+                      ? 'Inline preview was unavailable for this linked Drive file.'
+                      : 'Tap below to view this receipt in Google Drive.'}
+                  </p>
+                  <a
+                    href={parsed.raw}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class={`${ui.btnPrimary} w-full`}
+                  >
+                    Open in Google Drive ↗
+                  </a>
+                </div>
+                {/* Desktop iframe fallback */}
+                <iframe
+                  src={embedUrl || parsed.raw}
+                  title={filename}
+                  class="hidden sm:block w-full h-[75vh] rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
+                />
+              </div>
             )
+          ) : error ? (
+            <div class={`${ui.alertError} max-w-md text-center`}>{error}</div>
           ) : (
             <div class={`text-sm ${ui.textSecondary}`}>No viewable file attached.</div>
           )}

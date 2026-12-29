@@ -24,8 +24,8 @@ export function ConfirmDeleteModal({
       : `${donation.paymentType || 'Cash'} Donation`;
 
   return (
-    <div class={ui.modalBackdrop} role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
-      <div class={`${ui.modalPanel} max-w-md`}>
+    <div class={ui.modalBackdropDialog} role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+      <div class={`${ui.modalPanelDialog} max-w-md`}>
         <div class={ui.modalHeader}>
           <h2 id="delete-modal-title" class="text-base font-bold text-slate-900 dark:text-slate-100">
             Delete Donation?
@@ -35,7 +35,7 @@ export function ConfirmDeleteModal({
           </button>
         </div>
 
-        <div class="p-5 space-y-4">
+        <div class={`${ui.modalBody} space-y-4`}>
           <p class="text-sm text-slate-600 dark:text-slate-300">
             This will permanently remove this donation from your records (and trash any attached
             receipt file).
@@ -50,16 +50,16 @@ export function ConfirmDeleteModal({
               </strong>
             </div>
           </div>
+        </div>
 
-          <div class="flex justify-end gap-2 pt-1">
-            <button type="button" disabled={deleting} onClick={onCancel} class={ui.btnSecondary}>
-              Cancel
-            </button>
-            <button type="button" disabled={deleting} onClick={onConfirm} class={ui.btnDanger}>
-              <IconTrash class="w-4 h-4" />
-              {deleting ? 'Deleting…' : 'Delete Donation'}
-            </button>
-          </div>
+        <div class={`${ui.modalFooter} flex justify-end gap-2`}>
+          <button type="button" disabled={deleting} onClick={onCancel} class={ui.btnSecondary}>
+            Cancel
+          </button>
+          <button type="button" disabled={deleting} onClick={onConfirm} class={ui.btnDanger}>
+            <IconTrash class="w-4 h-4" />
+            {deleting ? 'Deleting…' : 'Delete Donation'}
+          </button>
         </div>
       </div>
     </div>

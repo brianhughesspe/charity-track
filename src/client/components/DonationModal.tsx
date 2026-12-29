@@ -227,7 +227,7 @@ export function DonationModal({
           </button>
         </div>
 
-        <div class="p-5 sm:p-6 space-y-5">
+        <div class={`${ui.modalBody} space-y-5`}>
           {/* Segmented Goods | Cash switch */}
           <div class="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
             {(['goods', 'cash'] as const).map((t) => (
@@ -486,38 +486,38 @@ export function DonationModal({
               class={ui.input}
             />
           </div>
+        </div>
 
-          {/* Footer with live total */}
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <div>
-              <span class={`text-xs ${ui.textMuted}`}>Total Value: </span>
-              <span class={`text-base font-bold ${ui.textAccent} tabular-nums`}>
-                {formatCurrency(liveTotal)}
-              </span>
-            </div>
-            <div class="flex items-center gap-2">
-              <button type="button" onClick={onClose} class={ui.btnSecondary}>
-                Cancel
-              </button>
-              {!form.donationId && (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => submit(true)}
-                  class="rounded-xl border border-emerald-600 dark:border-emerald-500 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 disabled:opacity-60 px-3.5 py-2 text-sm font-semibold transition"
-                >
-                  Save & Add Another
-                </button>
-              )}
+        {/* Pinned footer with live total */}
+        <div class={`${ui.modalFooter} flex flex-wrap items-center justify-between gap-3`}>
+          <div>
+            <span class={`text-xs ${ui.textMuted}`}>Total Value: </span>
+            <span class={`text-base font-bold ${ui.textAccent} tabular-nums`}>
+              {formatCurrency(liveTotal)}
+            </span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" onClick={onClose} class={ui.btnSecondary}>
+              Cancel
+            </button>
+            {!form.donationId && (
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => submit(false)}
-                class={ui.btnPrimary}
+                onClick={() => submit(true)}
+                class="rounded-xl border border-emerald-600 dark:border-emerald-500 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 disabled:opacity-60 px-3.5 py-2 text-sm font-semibold transition"
               >
-                {saving ? 'Saving…' : 'Save'}
+                Save & Add Another
               </button>
-            </div>
+            )}
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => submit(false)}
+              class={ui.btnPrimary}
+            >
+              {saving ? 'Saving…' : 'Save'}
+            </button>
           </div>
         </div>
       </div>

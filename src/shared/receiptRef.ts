@@ -42,10 +42,15 @@ export function parseReceiptRef(raw: string | undefined | null): ParsedReceiptRe
   return { kind: 'text', raw: trimmed, label: trimmed };
 }
 
-export function toDriveEmbedUrl(url: string): string | null {
+export function extractDriveFileIdFromUrl(url: string): string | null {
   const m1 = /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i.exec(url);
-  if (m1) return `https://drive.google.com/file/d/${m1[1]}/preview`;
+  if (m1) return m1[1];
   const m2 = /drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i.exec(url);
-  if (m2) return `https://drive.google.com/file/d/${m2[1]}/preview`;
+  if (m2) return m2[1];
   return null;
+}
+
+export function toDriveEmbedUrl(url: string): string | null {
+  const id = extractDriveFileIdFromUrl(url);
+  return id ? `https://drive.google.com/file/d/${id}/preview` : null;
 }

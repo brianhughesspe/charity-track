@@ -191,4 +191,21 @@ describe('Drive receipt upload, scoping, and cleanup', () => {
     expect(drive.files.get(uploaded.fileId)?.trashed).toBe(true);
     expect(() => downloadReceiptFromDrive('plain.pdf', drive)).toThrow(/NOT_FOUND/);
   });
+
+  it('streams pre-existing Google Drive URLs via downloadReceiptFromDrive', () => {
+    const drive = new FakeDrive();
+    drive.files.set('1AbCdEfGhIjKlMnOpQrStUvWxYz', {
+      name: '2026_charity_receipt.pdf',
+      mime: 'application/pdf',
+      bytes: Array.from(Buffer.from('%PDF-1.7-test')),
+      trashed: false,
+    });
+    const file = downloadReceiptFromDrive(
+      'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing',
+      drive
+    );
+    expect(file.filename).toBe('2026_charity_receipt.pdf');
+    expect(file.mimeType).toBe('application/pdf');
+    expect(Buffer.from(file.base64Data, 'base64').toString('utf8')).toBe('%PDF-1.7-test');
+  });
 });

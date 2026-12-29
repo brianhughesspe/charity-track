@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type {
   AuthMeResponse,
   CatalogItem,
+  CharityInput,
   CharityRecord,
   DonationInput,
   DonationRecord,
+  DonationType,
 } from '../shared/types';
 import { validateDonationInput } from '../shared/validation';
 import {
@@ -78,11 +80,13 @@ export function App() {
   );
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('donations');
+  const [typeFilter, setTypeFilter] = useState<'all' | DonationType>('all');
   const [taxYear, setTaxYear] = useState<number>(cachedWs?.lastSelectedYear ?? currentYear);
   const [catalog, setCatalog] = useState<CatalogItem[]>(cachedCat?.items ?? []);
   const [catalogHash, setCatalogHash] = useState<string>(cachedCat?.hash ?? '');
   const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
   const [pendingWrites, setPendingWrites] = useState<number>(0);
+  const pendingCharityIdsRef = useRef<Map<string, Promise<CharityRecord>>>(new Map());
 
   const [donationModalForm, setDonationModalForm] = useState<DonationFormState | null>(null);
   const [charityModalTarget, setCharityModalTarget] = useState<CharityRecord | null | undefined>(
@@ -362,7 +366,13 @@ export function App() {
     if (!keepOpen) setDonationModalForm(null);
 
     try {
-      const saved = await writeQueue.enqueue(payload);
+      let resolvedPayload = payload;
+      const pendingCharity = pendingCharityIdsRef.current.get(payload.charityId);
+      if (pendingCharity) {
+        const realCharity = await pendingCharity;
+        resolvedPayload = { ...payload, charityId: realCharity.charityId };
+      }
+      const saved = await writeQueue.enqueue(resolvedPayload);
       setWorkspace((cur) => {
         if (!cur) return cur;
         const reconciled = cur.donations.map((d) =>
@@ -402,8 +412,18 @@ export function App() {
     const savedAll: DonationRecord[] = [];
     setPendingWrites((c) => c + 1);
     try {
-      for (let i = 0; i < inputs.length; i += 50) {
-        const chunk = inputs.slice(i, i + 50);
+      const resolvedInputs: DonationInput[] = [];
+      for (const inp of inputs) {
+        const pendingCharity = pendingCharityIdsRef.current.get(inp.charityId);
+        if (pendingCharity) {
+          const realCharity = await pendingCharity;
+          resolvedInputs.push({ ...inp, charityId: realCharity.charityId });
+        } else {
+          resolvedInputs.push(inp);
+        }
+      }
+      for (let i = 0; i < resolvedInputs.length; i += 50) {
+        const chunk = resolvedInputs.slice(i, i + 50);
         const res = await api.donationSaveBatch(token, chunk);
         savedAll.push(...res.saved);
       }
@@ -456,17 +476,93 @@ export function App() {
     }
   };
 
+  const handleSubmitCharity = (payload: CharityInput) => {
+    if (!workspace) return;
+    setCharityModalTarget(undefined);
+    const isEdit = Boolean(payload.charityId);
+    const tempId =
+      payload.charityId || `temp-charity-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const existing = workspace.charities.find((c) => c.charityId === tempId);
+    const optimisticCharity: CharityRecord = {
+      charityId: tempId,
+      userId: workspace.me.user.userId,
+      name: payload.name,
+      address: payload.address || '',
+      ein: payload.ein || '',
+      defaultType: payload.defaultType || 'both',
+      archived: existing?.archived ?? false,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+    };
+
+    const prevCharities = workspace.charities;
+    const nextCharities = isEdit
+      ? workspace.charities.map((c) => (c.charityId === tempId ? optimisticCharity : c))
+      : [...workspace.charities, optimisticCharity];
+    saveWorkspace({ ...workspace, charities: nextCharities });
+
+    if (donationModalForm) {
+      setDonationModalForm((prev) => (prev ? { ...prev, charityId: tempId } : prev));
+    }
+    if (bulkOpen) {
+      setBulkCharityId(tempId);
+    }
+    showToast(`Saved ${optimisticCharity.name}.`);
+
+    setPendingWrites((c) => c + 1);
+    const reqPromise = api.charitySave(token, payload);
+    if (!isEdit) {
+      pendingCharityIdsRef.current.set(tempId, reqPromise);
+    }
+
+    reqPromise
+      .then((saved) => {
+        setWorkspace((cur) => {
+          if (!cur) return cur;
+          const reconciled: CachedWorkspace = {
+            ...cur,
+            charities: cur.charities.map((c) =>
+              c.charityId === tempId || c.charityId === saved.charityId ? saved : c
+            ),
+            donations: cur.donations.map((d) =>
+              d.charityId === tempId ? { ...d, charityId: saved.charityId } : d
+            ),
+          };
+          clientCache.setWorkspace(reconciled);
+          return reconciled;
+        });
+        setDonationModalForm((prev) =>
+          prev && prev.charityId === tempId ? { ...prev, charityId: saved.charityId } : prev
+        );
+        setBulkCharityId((prev) => (prev === tempId ? saved.charityId : prev));
+      })
+      .catch((err) => {
+        setWorkspace((cur) => {
+          if (!cur) return cur;
+          const rolledBack: CachedWorkspace = { ...cur, charities: prevCharities };
+          clientCache.setWorkspace(rolledBack);
+          return rolledBack;
+        });
+        showToast(err instanceof Error ? err.message : 'Failed to save charity.');
+      })
+      .finally(() => {
+        pendingCharityIdsRef.current.delete(tempId);
+        setPendingWrites((c) => Math.max(0, c - 1));
+      });
+  };
+
   if (exchangingOAuth) {
     return (
       <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 p-4">
-        <div class={`${ui.card} px-8 py-7 flex flex-col items-center gap-3 text-center max-w-xs w-full`}>
+        <div class={`${ui.card} px-8 py-7 flex flex-col items-center gap-3.5 text-center max-w-xs w-full`}>
           <BrandLogo size="md" />
           <div class="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Signing you in to CharityTrack…
           </div>
-          <div class="w-36 h-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950 overflow-hidden">
-            <div class="w-1/2 h-full bg-emerald-600 rounded-full animate-pulse" />
-          </div>
+          <div
+            role="status"
+            aria-label="Signing in"
+            class="w-7 h-7 rounded-full border-2 border-emerald-200 dark:border-emerald-900 border-t-emerald-600 dark:border-t-emerald-400 animate-spin"
+          />
         </div>
       </div>
     );
@@ -532,7 +628,15 @@ export function App() {
           </div>
         )}
 
-        <KpiStrip taxYear={activeYear} summary={summary} />
+        <KpiStrip
+          taxYear={activeYear}
+          summary={summary}
+          typeFilter={typeFilter}
+          onSelectTypeFilter={(next) => {
+            setTypeFilter(next);
+            if (activeTab !== 'donations') setActiveTab('donations');
+          }}
+        />
 
         {/* Desktop top tabs (hidden on mobile where bottom tab bar owns nav) */}
         <div class="hidden sm:flex items-center gap-1 border-b border-slate-200 dark:border-slate-800 mb-6">
@@ -556,6 +660,8 @@ export function App() {
           <DonationsTab
             charities={charities}
             donations={yearDonations}
+            typeFilter={typeFilter}
+            onTypeFilterChange={setTypeFilter}
             onEdit={handleEditDonation}
             onDelete={(d) => setDeleteTarget(d)}
             onViewReceipt={(d) => setViewerDonation(d)}
@@ -571,17 +677,43 @@ export function App() {
             onAddCharity={() => setCharityModalTarget(null)}
             onEditCharity={(c) => setCharityModalTarget(c)}
             onToggleArchive={async (c) => {
+              if (c.charityId.startsWith('temp-charity-')) {
+                showToast('Still saving this charity—try again in a moment.');
+                return;
+              }
+              const nextArchived = !c.archived;
+              const prevCharities = workspace.charities;
+              saveWorkspace({
+                ...workspace,
+                charities: workspace.charities.map((x) =>
+                  x.charityId === c.charityId ? { ...x, archived: nextArchived } : x
+                ),
+              });
+              showToast(nextArchived ? 'Charity archived.' : 'Charity restored.');
+              setPendingWrites((n) => n + 1);
               try {
-                const updated = await api.charityArchive(token, c.charityId, !c.archived);
-                saveWorkspace({
-                  ...workspace,
-                  charities: workspace.charities.map((x) =>
-                    x.charityId === updated.charityId ? updated : x
-                  ),
+                const updated = await api.charityArchive(token, c.charityId, nextArchived);
+                setWorkspace((cur) => {
+                  if (!cur) return cur;
+                  const nextWs: CachedWorkspace = {
+                    ...cur,
+                    charities: cur.charities.map((x) =>
+                      x.charityId === updated.charityId ? updated : x
+                    ),
+                  };
+                  clientCache.setWorkspace(nextWs);
+                  return nextWs;
                 });
-                showToast(updated.archived ? 'Charity archived.' : 'Charity restored.');
               } catch (err) {
+                setWorkspace((cur) => {
+                  if (!cur) return cur;
+                  const rolledBack: CachedWorkspace = { ...cur, charities: prevCharities };
+                  clientCache.setWorkspace(rolledBack);
+                  return rolledBack;
+                });
                 showToast(err instanceof Error ? err.message : 'Failed to update charity.');
+              } finally {
+                setPendingWrites((n) => Math.max(0, n - 1));
               }
             }}
           />
@@ -603,16 +735,23 @@ export function App() {
               })
             }
             onToggleActive={async (item) => {
+              const prevCatalog = catalog;
+              const nextActive = !item.active;
+              const next = catalog.map((x) =>
+                x.rowIndex === item.rowIndex ? { ...x, active: nextActive } : x
+              );
+              setCatalog(next);
+              clientCache.setCatalog({ hash: '', items: next });
+              showToast(nextActive ? `Restored "${item.item}".` : `Hidden "${item.item}".`);
+              setPendingWrites((n) => n + 1);
               try {
-                await api.adminToggleCatalogItemActive(token, item.rowIndex, !item.active);
-                const next = catalog.map((x) =>
-                  x.rowIndex === item.rowIndex ? { ...x, active: !item.active } : x
-                );
-                setCatalog(next);
-                clientCache.setCatalog({ hash: '', items: next });
-                showToast(item.active ? `Hidden "${item.item}".` : `Restored "${item.item}".`);
+                await api.adminToggleCatalogItemActive(token, item.rowIndex, nextActive);
               } catch (err) {
+                setCatalog(prevCatalog);
+                clientCache.setCatalog({ hash: '', items: prevCatalog });
                 showToast(err instanceof Error ? err.message : 'Failed to update catalog item.');
+              } finally {
+                setPendingWrites((n) => Math.max(0, n - 1));
               }
             }}
           />
@@ -681,23 +820,7 @@ export function App() {
           initial={charityModalTarget}
           nested={Boolean(donationModalForm || bulkOpen)}
           onClose={() => setCharityModalTarget(undefined)}
-          onSaved={(saved) => {
-            setCharityModalTarget(undefined);
-            const exists = workspace.charities.some((c) => c.charityId === saved.charityId);
-            saveWorkspace({
-              ...workspace,
-              charities: exists
-                ? workspace.charities.map((c) => (c.charityId === saved.charityId ? saved : c))
-                : [...workspace.charities, saved],
-            });
-            if (donationModalForm) {
-              setDonationModalForm((prev) => (prev ? { ...prev, charityId: saved.charityId } : prev));
-            }
-            if (bulkOpen) {
-              setBulkCharityId(saved.charityId);
-            }
-            showToast(`Saved ${saved.name}.`);
-          }}
+          onSubmitCharity={handleSubmitCharity}
         />
       )}
 

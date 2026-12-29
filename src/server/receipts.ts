@@ -6,6 +6,7 @@ import type {
 import {
   ALLOWED_RECEIPT_MIMES,
   MAX_RECEIPT_BYTES,
+  extractDriveFileIdFromUrl,
   formatDriveReceiptRef,
   parseReceiptRef,
 } from '../shared/receiptRef';
@@ -109,13 +110,17 @@ export function downloadReceiptFromDrive(
   drive: DriveServiceLike = defaultDriveService()
 ): ReceiptFileDownloadResult {
   const parsed = parseReceiptRef(receiptRef);
-  if (parsed.kind !== 'drive' || !parsed.fileId) {
-    throw new Error('NOT_FOUND: This donation does not have an uploaded Drive receipt.');
+  let fileId = parsed.kind === 'drive' ? parsed.fileId : undefined;
+  if (!fileId && parsed.kind === 'url') {
+    fileId = extractDriveFileIdFromUrl(parsed.raw) || undefined;
   }
-  const file = drive.getFileById(parsed.fileId);
+  if (!fileId) {
+    throw new Error('NOT_FOUND: This donation does not have a Google Drive receipt.');
+  }
+  const file = drive.getFileById(fileId);
   const blob = file.getBlob();
   return {
-    filename: parsed.label || file.getName() || 'receipt',
+    filename: (parsed.kind === 'drive' ? parsed.label : file.getName()) || 'receipt',
     mimeType: file.getMimeType() || blob.getContentType() || 'application/octet-stream',
     base64Data: drive.encodeBytesToBase64(blob.getBytes()),
   };
