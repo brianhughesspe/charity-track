@@ -25,8 +25,21 @@ function makeRecord(id: string, input: DonationInput): DonationRecord {
   };
 }
 
+function sampleGoods(n: number, overrides: Partial<DonationInput> = {}): DonationInput {
+  return {
+    charityId: 'c1',
+    donationDate: '2026-06-01',
+    type: 'goods',
+    itemName: `Item ${n}`,
+    quality: 'High',
+    quantity: 1,
+    unitFmv: 50,
+    ...overrides,
+  };
+}
+
 describe('DonationWriteQueue', () => {
-  it('batches rapid enqueues into a single RPC and never overlaps concurrent flushes', async () => {
+  it('batches rapid new creates for the same charity into a single RPC and never overlaps concurrent flushes', async () => {
     let activeCalls = 0;
     let maxConcurrent = 0;
     const batchSizes: number[] = [];
@@ -43,24 +56,14 @@ describe('DonationWriteQueue', () => {
       };
     }, 10);
 
-    const sample = (n: number): DonationInput => ({
-      charityId: 'c1',
-      donationDate: '2026-06-01',
-      type: 'goods',
-      itemName: `Item ${n}`,
-      quality: 'High',
-      quantity: 1,
-      unitFmv: 50,
-    });
-
     // Enqueue 3 rapid items within the debounce window -> batched into 1 call
-    const p1 = queue.enqueue(sample(1));
-    const p2 = queue.enqueue(sample(2));
-    const p3 = queue.enqueue(sample(3));
+    const p1 = queue.enqueue(sampleGoods(1));
+    const p2 = queue.enqueue(sampleGoods(2));
+    const p3 = queue.enqueue(sampleGoods(3));
 
     // Wait until first batch is in flight, then enqueue a 4th -> must wait, never overlap
     await new Promise((r) => setTimeout(r, 15));
-    const p4 = queue.enqueue(sample(4));
+    const p4 = queue.enqueue(sampleGoods(4));
 
     const results = await Promise.all([p1, p2, p3, p4]);
     expect(results.map((r) => r.itemName)).toEqual(['Item 1', 'Item 2', 'Item 3', 'Item 4']);
@@ -114,9 +117,7 @@ describe('DonationWriteQueue', () => {
     });
     const pDelete = queue.enqueueBatch({ deleteIds: ['d1', 'd2'] });
     const pBasket = queue.enqueueBatch({
-      inputs: [
-        { charityId: 'c1', donationDate: '2026-12-29', type: 'goods', itemName: 'Shirt', quality: 'High', quantity: 2, unitFmv: 10 },
-      ],
+      inputs: [sampleGoods(1, { itemName: 'Shirt', quantity: 2, unitFmv: 10 })],
       deleteIds: ['d3'],
     });
 
@@ -130,7 +131,95 @@ describe('DonationWriteQueue', () => {
     expect(pendingCounts[pendingCounts.length - 1]).toBe(0);
   });
 
-  it('chunks batches > 50 and reports savedSoFar/deletedSoFar in BatchWriteError on partial chunk failure', async () => {
+  it('preserves FIFO barrier around enqueueBatch between single enqueue bursts', async () => {
+    const callLog: string[] = [];
+    const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
+      callLog.push(`save:${inputs.length},del:${deleteIds.length}`);
+      return {
+        saved: inputs.map((inp, idx) => makeRecord(`r-${callLog.length}-${idx}`, inp)),
+        deletedIds: deleteIds,
+      };
+    }, 10);
+
+    const p1 = queue.enqueue(sampleGoods(1));
+    const p2 = queue.enqueue(sampleGoods(2));
+    const pBatch = queue.enqueueBatch({ inputs: [sampleGoods(3)], deleteIds: ['d1'] });
+    const p4 = queue.enqueue(sampleGoods(4));
+    const p5 = queue.enqueue(sampleGoods(5));
+
+    await Promise.all([p1, p2, pBatch, p4, p5]);
+    expect(callLog).toEqual(['save:2,del:0', 'save:1,del:1', 'save:2,del:0']);
+  });
+
+  it('isolates single edits from creates and separates creates with different charityIds', async () => {
+    const batches: Array<{ ids: Array<string | undefined>; charities: string[] }> = [];
+    const queue = new DonationWriteQueue(async (inputs) => {
+      batches.push({
+        ids: inputs.map((i) => i.donationId),
+        charities: inputs.map((i) => i.charityId),
+      });
+      if (inputs[0]?.donationId === 'edit-1') {
+        throw new Error('CONFLICT: stale edit');
+      }
+      return {
+        saved: inputs.map((inp, idx) => makeRecord(`ok-${batches.length}-${idx}`, inp)),
+        deletedIds: [],
+      };
+    }, 10);
+
+    const pEdit = queue.enqueue(sampleGoods(1, { donationId: 'edit-1', charityId: 'c1' }));
+    const pCreate1 = queue.enqueue(sampleGoods(2, { charityId: 'c1' }));
+    const pCreate2 = queue.enqueue(sampleGoods(3, { charityId: 'c1' }));
+    const pOtherCharity = queue.enqueue(sampleGoods(4, { charityId: 'c2' }));
+
+    await expect(pEdit).rejects.toThrow(/CONFLICT/);
+    const [r1, r2, r3] = await Promise.all([pCreate1, pCreate2, pOtherCharity]);
+    expect(r1.itemName).toBe('Item 2');
+    expect(r2.itemName).toBe('Item 3');
+    expect(r3.itemName).toBe('Item 4');
+    expect(batches).toEqual([
+      { ids: ['edit-1'], charities: ['c1'] },
+      { ids: [undefined, undefined], charities: ['c1', 'c1'] },
+      { ids: [undefined], charities: ['c2'] },
+    ]);
+  });
+
+  it('splits > 50 rapid single enqueues into 50-row chunks', async () => {
+    const sizes: number[] = [];
+    const queue = new DonationWriteQueue(async (inputs) => {
+      sizes.push(inputs.length);
+      return {
+        saved: inputs.map((inp, idx) => makeRecord(`id-${sizes.length}-${idx}`, inp)),
+        deletedIds: [],
+      };
+    }, 10);
+
+    const promises = Array.from({ length: 65 }, (_, i) => queue.enqueue(sampleGoods(i)));
+    const results = await Promise.all(promises);
+    expect(results).toHaveLength(65);
+    expect(sizes).toEqual([50, 15]);
+  });
+
+  it('sends exact 50 inputs + 50 deletes in one combined RPC without splitting', async () => {
+    const calls: Array<{ saves: number; deletes: number }> = [];
+    const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
+      calls.push({ saves: inputs.length, deletes: deleteIds.length });
+      return {
+        saved: inputs.map((inp, i) => makeRecord(`s-${i}`, inp)),
+        deletedIds: deleteIds,
+      };
+    }, 5);
+
+    const res = await queue.enqueueBatch({
+      inputs: Array.from({ length: 50 }, (_, i) => sampleGoods(i)),
+      deleteIds: Array.from({ length: 50 }, (_, i) => `d-${i}`),
+    });
+    expect(calls).toEqual([{ saves: 50, deletes: 50 }]);
+    expect(res.saved).toHaveLength(50);
+    expect(res.deletedIds).toHaveLength(50);
+  });
+
+  it('chunks deleteIds > 50 and reports savedSoFar/deletedSoFar in BatchWriteError on partial failure', async () => {
     let callIdx = 0;
     const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
       callIdx++;
@@ -157,6 +246,63 @@ describe('DonationWriteQueue', () => {
     expect(bwe.savedSoFar).toEqual([]);
   });
 
+  it('chunks mixed inputs > 50 and deleteIds > 50 and preserves partial progress on later failure', async () => {
+    const calls: Array<{ saves: number; deletes: number }> = [];
+    const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
+      calls.push({ saves: inputs.length, deletes: deleteIds.length });
+      if (calls.length === 3) {
+        throw new Error('Delete chunk 1 failed');
+      }
+      return {
+        saved: inputs.map((inp, i) => makeRecord(`s-${calls.length}-${i}`, inp)),
+        deletedIds: deleteIds,
+      };
+    }, 5);
+
+    let caught: unknown;
+    try {
+      await queue.enqueueBatch({
+        inputs: Array.from({ length: 60 }, (_, i) => sampleGoods(i)),
+        deleteIds: Array.from({ length: 60 }, (_, i) => `del-${i}`),
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(calls).toEqual([
+      { saves: 50, deletes: 0 },
+      { saves: 10, deletes: 0 },
+      { saves: 0, deletes: 50 },
+    ]);
+    expect(caught).toBeInstanceOf(BatchWriteError);
+    const bwe = caught as BatchWriteError;
+    expect(bwe.savedSoFar).toHaveLength(60);
+    expect(bwe.deletedSoFar).toEqual([]);
+  });
+
+  it('rejects with BatchWriteError when server returns fewer saved records or deletedIds than requested', async () => {
+    const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
+      return {
+        saved: inputs.slice(0, 1).map((inp, i) => makeRecord(`partial-${i}`, inp)),
+        deletedIds: deleteIds,
+      };
+    }, 5);
+
+    let caught: unknown;
+    try {
+      await queue.enqueueBatch({
+        inputs: [sampleGoods(1), sampleGoods(2)],
+        deleteIds: ['d1'],
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(BatchWriteError);
+    const bwe = caught as BatchWriteError;
+    expect(bwe.message).toMatch(/returned 1 of 2/i);
+    expect(bwe.savedSoFar).toHaveLength(1);
+    expect(bwe.deletedSoFar).toEqual(['d1']);
+  });
+
   it('clears queued not-yet-flushed jobs on clear() without executing them', async () => {
     let executed = 0;
     const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
@@ -173,5 +319,102 @@ describe('DonationWriteQueue', () => {
     await new Promise((r) => setTimeout(r, 70));
     expect(executed).toBe(0);
     expect(queue.pendingCount).toBe(0);
+  });
+
+  it('aborts remaining chunks on clear() mid-flight and preserves maxConcurrent = 1 for post-clear writes', async () => {
+    let activeCalls = 0;
+    let maxConcurrent = 0;
+    const calls: string[] = [];
+    let releaseFirstChunk: (() => void) | null = null;
+
+    const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
+      activeCalls++;
+      maxConcurrent = Math.max(maxConcurrent, activeCalls);
+      const tag = `s:${inputs.length},d:${deleteIds.length}`;
+      calls.push(tag);
+      if (calls.length === 1) {
+        await new Promise<void>((r) => {
+          releaseFirstChunk = r;
+        });
+      } else {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      activeCalls--;
+      return {
+        saved: inputs.map((inp, i) => makeRecord(`ok-${calls.length}-${i}`, inp)),
+        deletedIds: deleteIds,
+      };
+    }, 5);
+
+    const pBig = queue.enqueueBatch({
+      inputs: Array.from({ length: 75 }, (_, i) => sampleGoods(i)),
+    });
+
+    // Wait for chunk 1 to enter sendBatch
+    await new Promise((r) => setTimeout(r, 15));
+    expect(calls).toEqual(['s:50,d:0']);
+    expect(queue.pendingCount).toBe(1);
+
+    // Clear while chunk 1 is in flight -> immediately rejects and sets pendingCount to 0
+    queue.clear();
+    expect(queue.pendingCount).toBe(0);
+    await expect(pBig).rejects.toThrow(/cleared/i);
+
+    // Enqueue a new item BEFORE chunk 1 finishes -> must wait for transport to free (maxConcurrent = 1)
+    const pAfter = queue.enqueue(sampleGoods(99));
+    expect(queue.pendingCount).toBe(1);
+    expect(calls).toEqual(['s:50,d:0']);
+
+    // Release chunk 1 -> chunk 2 of pBig MUST NOT run; pAfter runs cleanly afterward
+    releaseFirstChunk!();
+    const afterRes = await pAfter;
+    expect(afterRes.itemName).toBe('Item 99');
+    expect(maxConcurrent).toBe(1);
+    expect(calls).toEqual(['s:50,d:0', 's:1,d:0']);
+    expect(queue.pendingCount).toBe(0);
+  });
+
+  it('wraps non-Error throws and recovers cleanly for subsequent jobs', async () => {
+    let call = 0;
+    const queue = new DonationWriteQueue(async (inputs) => {
+      call++;
+      if (call === 1) throw 'raw string failure';
+      return {
+        saved: inputs.map((inp, i) => makeRecord(`ok-${i}`, inp)),
+        deletedIds: [],
+      };
+    }, 5);
+
+    await expect(queue.enqueue(sampleGoods(1))).rejects.toThrow(/raw string failure/);
+    const ok = await queue.enqueue(sampleGoods(2));
+    expect(ok.itemName).toBe('Item 2');
+    expect(queue.pendingCount).toBe(0);
+  });
+
+  it('defensively copies caller inputs/arrays and resolves empty batches immediately', async () => {
+    const receivedNames: string[] = [];
+    const receivedDeletes: string[][] = [];
+    const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
+      receivedNames.push(...inputs.map((i) => i.itemName || ''));
+      receivedDeletes.push([...deleteIds]);
+      return {
+        saved: inputs.map((inp, i) => makeRecord(`id-${i}`, inp)),
+        deletedIds: deleteIds,
+      };
+    }, 15);
+
+    const empty = await queue.enqueueBatch({ inputs: [], deleteIds: [] });
+    expect(empty).toEqual({ saved: [], deletedIds: [] });
+    expect(receivedNames).toEqual([]);
+
+    const mutableInput = sampleGoods(1, { itemName: 'Original' });
+    const mutableDeletes = ['d1'];
+    const p = queue.enqueueBatch({ inputs: [mutableInput], deleteIds: mutableDeletes });
+    mutableInput.itemName = 'Mutated';
+    mutableDeletes.push('d2');
+
+    await p;
+    expect(receivedNames).toEqual(['Original']);
+    expect(receivedDeletes).toEqual([['d1']]);
   });
 });

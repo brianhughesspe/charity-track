@@ -58,6 +58,7 @@ export function BasketCheckoutModal({
 }: BasketCheckoutModalProps) {
   useScrollLock(true);
   const [saving, setSaving] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDeleteDropOff, setConfirmDeleteDropOff] = useState(false);
@@ -163,14 +164,17 @@ export function BasketCheckoutModal({
   };
 
   const handleDeleteDropOff = async () => {
+    if (submittingRef.current) return;
     if (!basket.editingBatchId || basket.originalDonationIds.length === 0) return;
     setError('');
     setAddPickerOpen(false);
     closeItemChanger();
+    submittingRef.current = true;
     setSaving(true);
     try {
       await onSyncBasket([], basket.originalDonationIds, basket.editingBatchId);
     } catch (err) {
+      submittingRef.current = false;
       setError(err instanceof Error ? err.message : 'Failed to delete drop-off.');
     } finally {
       setSaving(false);
@@ -178,6 +182,7 @@ export function BasketCheckoutModal({
   };
 
   const handleSubmit = async () => {
+    if (submittingRef.current) return;
     setError('');
     if (!basket.charityId) {
       setError('Please select a charity for this drop-off.');
@@ -238,10 +243,12 @@ export function BasketCheckoutModal({
 
     setAddPickerOpen(false);
     closeItemChanger();
+    submittingRef.current = true;
     setSaving(true);
     try {
       await onSyncBasket(inputs, deleteIds, batchId);
     } catch (err) {
+      submittingRef.current = false;
       setError(err instanceof Error ? err.message : 'Could not save donation basket.');
     } finally {
       setSaving(false);

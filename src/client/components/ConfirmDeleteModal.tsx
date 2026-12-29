@@ -1,4 +1,4 @@
-import { useEffect } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import type { DonationRecord } from '../../shared/types';
 import { round2 } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
@@ -17,7 +17,6 @@ export interface DeleteBasketTarget {
 interface ConfirmDeleteModalProps {
   donation?: DonationRecord | null;
   basketTarget?: DeleteBasketTarget | null;
-  deleting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -25,21 +24,31 @@ interface ConfirmDeleteModalProps {
 export function ConfirmDeleteModal({
   donation,
   basketTarget,
-  deleting,
   onCancel,
   onConfirm,
 }: ConfirmDeleteModalProps) {
   const isOpen = Boolean(donation || basketTarget);
+  const confirmedRef = useRef(false);
   useScrollLock(isOpen);
+
+  useEffect(() => {
+    confirmedRef.current = false;
+  }, [donation, basketTarget]);
 
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !deleting) onCancel();
+      if (e.key === 'Escape') onCancel();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, deleting, onCancel]);
+  }, [isOpen, onCancel]);
+
+  const handleConfirm = () => {
+    if (confirmedRef.current) return;
+    confirmedRef.current = true;
+    onConfirm();
+  };
 
   if (!isOpen) return null;
 
@@ -70,7 +79,7 @@ export function ConfirmDeleteModal({
       aria-modal="true"
       aria-labelledby="delete-modal-title"
       onClick={(e) => {
-        if (!deleting && e.target === e.currentTarget) onCancel();
+        if (e.target === e.currentTarget) onCancel();
       }}
     >
       <div class={`${ui.modalPanelDialog} max-w-md`}>
@@ -80,7 +89,6 @@ export function ConfirmDeleteModal({
           </h2>
           <button
             type="button"
-            disabled={deleting}
             onClick={onCancel}
             aria-label="Close"
             class={ui.btnGhost}
@@ -108,12 +116,12 @@ export function ConfirmDeleteModal({
         </div>
 
         <div class={`${ui.modalFooter} flex justify-end gap-2`}>
-          <button type="button" disabled={deleting} onClick={onCancel} class={ui.btnSecondary}>
+          <button type="button" onClick={onCancel} class={ui.btnSecondary}>
             Cancel
           </button>
-          <button type="button" disabled={deleting} onClick={onConfirm} class={ui.btnDanger}>
+          <button type="button" onClick={handleConfirm} class={ui.btnDanger}>
             <IconTrash class="w-4 h-4" />
-            {deleting ? 'Deleting…' : confirmLabel}
+            {confirmLabel}
           </button>
         </div>
       </div>

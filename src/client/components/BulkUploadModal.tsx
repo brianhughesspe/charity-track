@@ -85,6 +85,7 @@ export function BulkUploadModal({
   const [rowShowCategories, setRowShowCategories] = useState(false);
   const rowSearchInputRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -227,6 +228,7 @@ export function BulkUploadModal({
   );
 
   const handleSave = async () => {
+    if (submittingRef.current) return;
     setError('');
     if (!isBasketMode && (!donationDate || !/^\d{4}-\d{2}-\d{2}$/.test(donationDate))) {
       setError('Please enter a valid donation date.');
@@ -275,10 +277,12 @@ export function BulkUploadModal({
     }));
 
     if (isBasketMode && onApplyToBasket) {
+      submittingRef.current = true;
       onApplyToBasket(bulkInputs);
       return;
     }
 
+    submittingRef.current = true;
     setSaving(true);
     try {
       const batchId = generateClientBatchId();
@@ -301,6 +305,7 @@ export function BulkUploadModal({
       await onSaveBulk(payload);
       onClose();
     } catch (err) {
+      submittingRef.current = false;
       setError(err instanceof Error ? err.message : 'Failed to save bulk donations.');
     } finally {
       setSaving(false);
