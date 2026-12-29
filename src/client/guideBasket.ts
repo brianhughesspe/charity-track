@@ -344,6 +344,175 @@ export function addCustomItemToBasket(
   };
 }
 
+export interface BulkBasketRowInput {
+  id: string;
+  selectedItem: CatalogItem | null;
+  itemName: string;
+  category: string;
+  quality: GoodsQuality;
+  quantity: number;
+  unitFmv: number;
+}
+
+export type BulkBasketRowMergePlan =
+  | {
+      kind: 'update';
+      targetLineId: string;
+      previousQty: number;
+      nextQty: number;
+      restoredFromZero: boolean;
+    }
+  | {
+      kind: 'new';
+      previousQty: number;
+      nextQty: number;
+      mergedWithEarlierBulkRow: boolean;
+    };
+
+function buildBulkMergeKey(
+  selectedItem: CatalogItem | null,
+  itemName: string,
+  unitFmv: number
+): string {
+  const fmvKey = round2(Number.isFinite(unitFmv) ? unitFmv : 0).toFixed(2);
+  if (selectedItem) {
+    return `cat:${selectedItem.rowIndex}:${fmvKey}`;
+  }
+  return `custom:${itemName.trim().toLowerCase()}:${fmvKey}`;
+}
+
+function indexExistingBasketForMerge(
+  existingItems: BasketItem[]
+): Map<string, { index: number; item: BasketItem }> {
+  const map = new Map<string, { index: number; item: BasketItem }>();
+  // Prefer active (>0 qty) lines over 0-qty lines when duplicates exist; otherwise keep first match
+  for (let i = 0; i < existingItems.length; i++) {
+    const it = existingItems[i];
+    const key = buildBulkMergeKey(it.catalogItem, it.itemName, it.unitFmv);
+    const prev = map.get(key);
+    if (!prev || (prev.item.quantity === 0 && it.quantity > 0)) {
+      map.set(key, { index: i, item: it });
+    }
+  }
+  return map;
+}
+
+/**
+ * Computes a live per-row merge preview for appending pasted bulk rows into an open basket.
+ * Matches existing lines on (catalogItem + unitFmv) or (case-insensitive custom itemName + unitFmv),
+ * and tracks cumulative quantities when multiple pasted rows resolve to the same item + FMV.
+ */
+export function previewBulkRowsForBasket(
+  existingItems: BasketItem[],
+  rows: BulkBasketRowInput[]
+): Record<string, BulkBasketRowMergePlan> {
+  const existingMap = indexExistingBasketForMerge(existingItems);
+  const runningExistingQty = new Map<string, number>();
+  const runningNewQty = new Map<string, number>();
+  const plan: Record<string, BulkBasketRowMergePlan> = {};
+
+  for (const row of rows) {
+    const qty = Number.isInteger(row.quantity) && row.quantity > 0 ? row.quantity : 0;
+    const key = buildBulkMergeKey(row.selectedItem, row.itemName, row.unitFmv);
+    const existing = existingMap.get(key);
+    if (existing) {
+      const prevQty = runningExistingQty.get(key) ?? existing.item.quantity;
+      const nextQty = prevQty + qty;
+      runningExistingQty.set(key, nextQty);
+      plan[row.id] = {
+        kind: 'update',
+        targetLineId: existing.item.lineId,
+        previousQty: prevQty,
+        nextQty,
+        restoredFromZero: prevQty === 0 && qty > 0,
+      };
+    } else {
+      const prevQty = runningNewQty.get(key) ?? 0;
+      const nextQty = prevQty + qty;
+      runningNewQty.set(key, nextQty);
+      plan[row.id] = {
+        kind: 'new',
+        previousQty: prevQty,
+        nextQty,
+        mergedWithEarlierBulkRow: prevQty > 0,
+      };
+    }
+  }
+
+  return plan;
+}
+
+/**
+ * Merges validated bulk rows into an open basket (new checkout or editing an existing drop-off),
+ * updating matching existing lines in place (preserving donationId, notes, and batchId) and
+ * rolling up duplicate new rows within the same paste.
+ */
+export function appendBulkRowsToBasket(
+  state: BasketState,
+  rows: BulkBasketRowInput[]
+): { basket: BasketState; addedLines: number; updatedLines: number } {
+  const existingMap = indexExistingBasketForMerge(state.items);
+  const nextItems = state.items.map((item) => ({ ...item }));
+  const updatedIndices = new Set<number>();
+  const addedByKey = new Map<string, number>();
+  let addedLines = 0;
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const name = row.itemName.trim();
+    const qty = Number.isInteger(row.quantity) && row.quantity > 0 ? row.quantity : 0;
+    if (!name || qty <= 0) continue;
+
+    const safeFmv = Number.isFinite(row.unitFmv) && row.unitFmv > 0 ? round2(row.unitFmv) : 0;
+    const key = buildBulkMergeKey(row.selectedItem, name, safeFmv);
+    const existing = existingMap.get(key);
+
+    if (existing) {
+      const target = nextItems[existing.index];
+      target.quantity = Math.min(10000, target.quantity + qty);
+      updatedIndices.add(existing.index);
+      continue;
+    }
+
+    const existingAddedIdx = addedByKey.get(key);
+    if (existingAddedIdx !== undefined) {
+      const target = nextItems[existingAddedIdx];
+      target.quantity = Math.min(10000, target.quantity + qty);
+      continue;
+    }
+
+    const resolvedQuality = row.selectedItem
+      ? deriveQualityForCatalogFmv(row.selectedItem, safeFmv)
+      : 'Custom';
+    const lineId = row.selectedItem
+      ? `bulk:${row.selectedItem.rowIndex}:${Date.now().toString(36)}:${i}:${Math.random()
+          .toString(36)
+          .slice(2, 6)}`
+      : `bulk:custom:${Date.now().toString(36)}:${i}:${Math.random().toString(36).slice(2, 6)}`;
+
+    const created: BasketItem = {
+      lineId,
+      catalogItem: row.selectedItem,
+      itemName: name,
+      category: row.selectedItem ? formatCatalogDisplayCategory(row.selectedItem) : row.category,
+      quality: resolvedQuality,
+      quantity: Math.min(10000, qty),
+      unitFmv: safeFmv,
+      isCustomItem: !row.selectedItem,
+      notes: '',
+    };
+    addedByKey.set(key, nextItems.length);
+    nextItems.push(created);
+    addedLines++;
+  }
+
+  return {
+    basket: { ...state, items: nextItems },
+    addedLines,
+    updatedLines: updatedIndices.size,
+  };
+}
+
 export function computeBasketTotals(items: BasketItem[]): {
   activeLineCount: number;
   zeroLineCount: number;

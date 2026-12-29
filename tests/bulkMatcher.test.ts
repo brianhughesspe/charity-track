@@ -444,4 +444,65 @@ Vintage Synthesizer`);
     expect(stripBulkStopWords('a toaster')).toBe('toaster');
     expect(stripBulkStopWords('pair of')).toBe('pair of');
   });
+
+  it('matches womens robe to Bathrobe (not Womens Purse) and rejects demographic-only false hits', () => {
+    const catalog: CatalogItem[] = [
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 279,
+        category: 'Clothing & Accessories',
+        sub1: 'Accessories',
+        sub2: '',
+        sub3: '',
+        path: ['Clothing & Accessories', 'Accessories'],
+        displayCategory: 'Clothing Accessories',
+        item: "Women's Purse / Handbag",
+        effectiveHigh: 17.23,
+        effectiveMedium: 12.06,
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 625,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Activewear & Sleepwear',
+        sub3: '',
+        path: ['Clothing & Accessories', "Women's", 'Activewear & Sleepwear'],
+        displayCategory: "Women's Clothing",
+        item: 'Bathrobe',
+        effectiveHigh: 14.86,
+        effectiveMedium: 10.4,
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 505,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Activewear & Sleepwear',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Activewear & Sleepwear'],
+        displayCategory: "Men's Clothing",
+        item: 'Bathrobe',
+        effectiveHigh: 17,
+        effectiveMedium: 12,
+      },
+    ];
+
+    // "women's robe" MUST pick Women's Bathrobe #1, include Men's Bathrobe as an alternate, and NEVER suggest Purse
+    const robe = matchBulkListToCatalog("women's robe", catalog, 'High');
+    expect(robe[0].selectedItem?.rowIndex).toBe(625);
+    expect(robe[0].confidence).toBe('matched');
+    expect(robe[0].candidates.map((c) => c.item.rowIndex)).toEqual([625, 505]);
+
+    // Unknown noun with demographic qualifier ("women's kimono") must stay Custom with 0 Purse false hits
+    const unknown = matchBulkListToCatalog("women's kimono", catalog, 'High');
+    expect(unknown[0].confidence).toBe('custom');
+    expect(unknown[0].selectedItem).toBeNull();
+    expect(unknown[0].candidates).toEqual([]);
+
+    // Actual "women's purse" still matches Women's Purse / Handbag cleanly
+    const purse = matchBulkListToCatalog("women's purse", catalog, 'High');
+    expect(purse[0].selectedItem?.rowIndex).toBe(279);
+    expect(purse[0].confidence).toBe('matched');
+  });
 });

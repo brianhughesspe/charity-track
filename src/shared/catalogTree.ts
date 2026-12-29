@@ -319,12 +319,15 @@ const SEARCH_TOKEN_ALIASES: Record<string, string> = {
   ladies: 'lady',
   tvs: 'tv',
   cds: 'cd',
+  pjs: 'pj',
+  sweatpant: 'sweatpants',
 };
 
 const SEARCH_KEEP_PLURAL = new Set([
   'jeans',
   'pants',
   'shorts',
+  'sweatpants',
   'headphones',
   'earbuds',
   'scissors',
@@ -378,6 +381,21 @@ export const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
   shirt: ['shirt', 'blouse', 'tshirt', 'top'],
   blouse: ['blouse', 'shirt', 'top'],
   tshirt: ['tshirt', 'shirt', 'top'],
+  robe: ['robe', 'bathrobe'],
+  bathrobe: ['bathrobe', 'robe'],
+  bookcase: ['bookcase', 'bookshelf'],
+  bookshelf: ['bookshelf', 'bookcase'],
+  luggage: ['luggage', 'suitcase'],
+  suitcase: ['suitcase', 'luggage'],
+  swimwear: ['swimwear', 'swimsuit'],
+  swimsuit: ['swimsuit', 'swimwear'],
+  pj: ['pajamas', 'nightgown', 'nightshirt'],
+  pajamas: ['pajamas', 'nightgown', 'nightshirt'],
+  sleepwear: ['sleepwear', 'pajamas', 'nightgown', 'nightshirt', 'bathrobe'],
+  jogger: ['sweatpants', 'jogger'],
+  sweatpants: ['sweatpants', 'jogger'],
+  bedside: ['nightstand'],
+  nightstand: ['nightstand', 'bedside'],
 };
 
 export function normalizeSearchQuotes(raw: string): string {

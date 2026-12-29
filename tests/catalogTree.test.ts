@@ -352,6 +352,43 @@ describe('searchCatalogItems', () => {
     expect(searchCatalogItems(directVsSynDisplay, "women's coat").map((i) => i.rowIndex)).toEqual([60, 61]);
     expect(searchCatalogItems(directVsSynDisplay, '', 0)).toEqual([]);
     expect(searchCatalogItems(directVsSynDisplay, '   ', 1).map((i) => i.rowIndex)).toEqual([60]);
+
+    // Compound everyday synonyms: robe <-> bathrobe, bookcase <-> bookshelf, luggage <-> suitcase, pjs -> pajamas
+    const compoundCatalog: CatalogItem[] = [
+      makeItem({
+        rowIndex: 70,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Activewear & Sleepwear',
+        displayCategory: "Women's Clothing",
+        item: 'Bathrobe',
+      }),
+      makeItem({
+        rowIndex: 71,
+        category: 'Furniture & Home Decor',
+        sub1: 'Storage',
+        displayCategory: 'Furniture & Decor',
+        item: 'Bookshelf',
+      }),
+      makeItem({
+        rowIndex: 72,
+        category: 'Luggage & Bags',
+        displayCategory: 'Luggage & Bags',
+        item: 'Carry-On Spinner Suitcase',
+      }),
+      makeItem({
+        rowIndex: 73,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Activewear & Sleepwear',
+        displayCategory: "Women's Clothing",
+        item: 'Pajamas',
+      }),
+    ];
+    expect(searchCatalogItems(compoundCatalog, "women's robe").map((i) => i.rowIndex)).toEqual([70]);
+    expect(searchCatalogItems(compoundCatalog, 'bookcase').map((i) => i.rowIndex)).toEqual([71]);
+    expect(searchCatalogItems(compoundCatalog, 'luggage').map((i) => i.rowIndex)).toEqual([72]);
+    expect(searchCatalogItems(compoundCatalog, 'womens pjs').map((i) => i.rowIndex)).toEqual([73]);
   });
 });
 
