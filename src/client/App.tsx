@@ -17,6 +17,21 @@ import {
   setStoredToken,
 } from './api';
 import { clientCache, type CachedWorkspace } from './cache';
+import {
+  getGoodsBasketKey,
+  resolveUnfilteredBasketRows,
+  type GoodsBasketEntry,
+} from './donationGroups';
+import {
+  addCustomItemToBasket,
+  computeBasketTotals,
+  createEmptyBasket,
+  generateClientBatchId,
+  hasBasketConflict,
+  loadBasketFromExistingDropOff,
+  stepGuideCatalogTier,
+  type BasketState,
+} from './guideBasket';
 import { applyTheme, getStoredTheme, type ThemeMode } from './theme';
 import { ui } from './ui';
 import { DonationWriteQueue } from './writeQueue';
@@ -24,6 +39,8 @@ import {
   computeClientSummary,
   createInitialDonationForm,
   downloadBase64Pdf,
+  formatCurrency,
+  mergeAndPruneDonations,
   normalizeYmdDate,
   sortCharitiesAlpha,
   type DonationFormState,
@@ -36,6 +53,8 @@ import { DonationsTab } from './components/DonationsTab';
 import { CharitiesTab } from './components/CharitiesTab';
 import { ValuationTab } from './components/ValuationTab';
 import { DonationModal } from './components/DonationModal';
+import { BasketCheckoutModal } from './components/BasketCheckoutModal';
+import { BasketSwitchModal } from './components/BasketSwitchModal';
 import { CharityModal } from './components/CharityModal';
 import { BulkUploadModal } from './components/BulkUploadModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
@@ -45,6 +64,19 @@ import { SpeedDialFab } from './components/SpeedDialFab';
 import { IconCharities, IconDonations, IconGuide } from './components/Icons';
 
 type ActiveTab = 'donations' | 'charities' | 'valuation';
+
+interface DonationModalState {
+  mode: 'add-cash' | 'edit';
+  form: DonationFormState;
+  sourceDonation?: DonationRecord;
+}
+
+interface BasketSwitchPromptState {
+  currentSummary: string;
+  nextTitle: string;
+  switchLabel: string;
+  onConfirm: () => void;
+}
 
 function computeAvailableYears(donations: DonationRecord[]): number[] {
   const set = new Set<number>([new Date().getFullYear()]);
@@ -91,7 +123,12 @@ export function App() {
   const pendingWrites = queuePendingWrites + manualPendingWrites;
   const pendingCharityIdsRef = useRef<Map<string, Promise<CharityRecord>>>(new Map());
 
-  const [donationModalForm, setDonationModalForm] = useState<DonationFormState | null>(null);
+  const [basket, setBasket] = useState<BasketState>(() => createEmptyBasket());
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [basketSwitchPrompt, setBasketSwitchPrompt] = useState<BasketSwitchPromptState | null>(
+    null
+  );
+  const [donationModal, setDonationModal] = useState<DonationModalState | null>(null);
   const [charityModalTarget, setCharityModalTarget] = useState<CharityRecord | null | undefined>(
     undefined
   );
@@ -99,7 +136,10 @@ export function App() {
   const [bulkCharityId, setBulkCharityId] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<DonationRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [viewerDonation, setViewerDonation] = useState<DonationRecord | null>(null);
+  const [viewerTarget, setViewerTarget] = useState<{
+    donation: DonationRecord;
+    receiptIndex: number;
+  } | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [toast, setToast] = useState('');
@@ -271,6 +311,13 @@ export function App() {
     setWorkspace(null);
     setCatalog([]);
     setCatalogHash('');
+    setBasket(createEmptyBasket());
+    setCheckoutOpen(false);
+    setBasketSwitchPrompt(null);
+    setDonationModal(null);
+    setViewerTarget(null);
+    setBulkOpen(false);
+    setAdminOpen(false);
   };
 
   const handleYearChange = (year: number) => {
@@ -298,33 +345,151 @@ export function App() {
     [workspace?.charities]
   );
 
-  const openAddDonation = (prefill?: Partial<DonationFormState>) => {
+  // All hooks MUST run unconditionally before any early return (Rules of Hooks)
+  const availableYears = workspace?.availableYears ?? [currentYear];
+  const activeYear = availableYears.includes(taxYear) ? taxYear : availableYears[0];
+  const yearDonations = useMemo(
+    () => (workspace ? workspace.donations.filter((d) => d.taxYear === activeYear) : []),
+    [workspace, activeYear]
+  );
+  const summary = useMemo(() => computeClientSummary(yearDonations), [yearDonations]);
+  const basketTotals = useMemo(() => computeBasketTotals(basket.items), [basket.items]);
+
+  const openAddCash = (prefillCharityId?: string) => {
+    const active = sortedCharities.filter((c) => !c.archived);
     const defaultCharityId =
-      sortedCharities.find((c) => !c.archived)?.charityId || '';
-    setDonationModalForm({
-      ...createInitialDonationForm(defaultCharityId),
-      ...prefill,
+      prefillCharityId !== undefined
+        ? prefillCharityId
+        : active.length === 1
+          ? active[0].charityId
+          : '';
+    setDonationModal({
+      mode: 'add-cash',
+      form: {
+        ...createInitialDonationForm(defaultCharityId),
+        type: 'cash',
+      },
     });
   };
 
+  const describeCurrentBasket = () => {
+    const curCharity = sortedCharities.find((c) => c.charityId === basket.charityId)?.name;
+    const countLabel = `${basketTotals.totalQuantity} item${basketTotals.totalQuantity === 1 ? '' : 's'} (${formatCurrency(basketTotals.totalValue)})`;
+    if (basket.editingBatchId) {
+      return `You are currently editing a drop-off${curCharity ? ` for ${curCharity}` : ''} with ${countLabel}.`;
+    }
+    return `Your current basket has ${countLabel}${curCharity ? ` for ${curCharity}` : ''}.`;
+  };
+
+  const handleDonateForCharity = (c: CharityRecord) => {
+    if (
+      c.charityId.startsWith('temp-charity-') &&
+      !pendingCharityIdsRef.current.has(c.charityId)
+    ) {
+      showToast('Still saving this charity—try again in a moment.');
+      return;
+    }
+    if (c.defaultType === 'cash') {
+      openAddCash(c.charityId);
+      return;
+    }
+    if (hasBasketConflict(basket, c.charityId, null)) {
+      const wasEditing = basket.editingBatchId !== null;
+      setBasketSwitchPrompt({
+        currentSummary: describeCurrentBasket(),
+        nextTitle: wasEditing
+          ? `Discard your unsaved drop-off edit and start a new basket for ${c.name}?`
+          : `Reassign your current basket to ${c.name}, or finish checking out first?`,
+        switchLabel: wasEditing ? `Start New for ${c.name}` : `Switch to ${c.name}`,
+        onConfirm: () => {
+          setBasket((prev) =>
+            prev.editingBatchId !== null
+              ? { ...createEmptyBasket(), charityId: c.charityId }
+              : { ...prev, charityId: c.charityId }
+          );
+          setBasketSwitchPrompt(null);
+          setActiveTab('valuation');
+        },
+      });
+      return;
+    }
+    setBasket((prev) => ({ ...prev, charityId: c.charityId }));
+    setActiveTab('valuation');
+  };
+
+  const loadRowsIntoBasketEdit = (rows: DonationRecord[], entryKey: string) => {
+    if (rows.length === 0) return;
+    if (rows.some((r) => r.donationId.startsWith('temp-'))) {
+      showToast('Still syncing items in this drop-off—try again in a moment.');
+      return;
+    }
+    const existingBatchId = (rows[0].batchId || '').trim();
+    const conflictKey = existingBatchId || entryKey;
+
+    if (basket.editingBatchId && existingBatchId && basket.editingBatchId === existingBatchId) {
+      setCheckoutOpen(true);
+      return;
+    }
+
+    const applyLoad = () => {
+      const next = loadBasketFromExistingDropOff(rows, catalog, generateClientBatchId());
+      setBasket(next);
+      setBasketSwitchPrompt(null);
+      setCheckoutOpen(true);
+    };
+
+    if (hasBasketConflict(basket, rows[0].charityId, conflictKey)) {
+      const targetCharity =
+        sortedCharities.find((c) => c.charityId === rows[0].charityId)?.name || 'this drop-off';
+      setBasketSwitchPrompt({
+        currentSummary: describeCurrentBasket(),
+        nextTitle: `Discard your current basket and reopen the drop-off for ${targetCharity}?`,
+        switchLabel: 'Open Drop-Off Edit',
+        onConfirm: applyLoad,
+      });
+      return;
+    }
+
+    applyLoad();
+  };
+
+  const handleOpenEditBasket = (entry: GoodsBasketEntry) => {
+    const fullRows = resolveUnfilteredBasketRows(yearDonations, entry);
+    loadRowsIntoBasketEdit(fullRows, entry.key);
+  };
+
   const handleEditDonation = (d: DonationRecord) => {
-    setDonationModalForm({
-      donationId: d.donationId,
-      expectedUpdatedAt: d.updatedAt,
-      type: d.type,
-      charityId: d.charityId,
-      donationDate: normalizeYmdDate(d.donationDate),
-      itemName: d.itemName,
-      category: d.category,
-      quality: d.quality || 'High',
-      quantity: d.quantity !== null ? String(d.quantity) : '1',
-      unitFmv: d.unitFmv !== null ? String(d.unitFmv) : '',
-      isCustomItem: false,
-      paymentType: d.paymentType || 'Cash',
-      amount: d.type === 'cash' ? String(d.totalValue) : '',
-      receiptRef: d.receiptRef,
-      notes: d.notes,
+    setDonationModal({
+      mode: 'edit',
+      sourceDonation: d,
+      form: {
+        donationId: d.donationId,
+        expectedUpdatedAt: d.updatedAt,
+        batchId: d.batchId || '',
+        type: d.type,
+        charityId: d.charityId,
+        donationDate: normalizeYmdDate(d.donationDate),
+        itemName: d.itemName,
+        category: d.category,
+        quality: d.quality || 'High',
+        quantity: d.quantity !== null ? String(d.quantity) : '1',
+        unitFmv: d.unitFmv !== null ? String(d.unitFmv) : '',
+        isCustomItem: false,
+        paymentType: d.paymentType || 'Cash',
+        amount: d.type === 'cash' ? String(d.totalValue) : '',
+        receiptRef: d.receiptRef,
+        notes: d.notes,
+      },
     });
+  };
+
+  const handleSwitchFromItemToFullBasket = (d: DonationRecord) => {
+    const key = getGoodsBasketKey(d);
+    const fullRows = yearDonations.filter(
+      (row) => row.type === 'goods' && getGoodsBasketKey(row) === key
+    );
+    setDonationModal(null);
+    loadRowsIntoBasketEdit(fullRows.length > 0 ? fullRows : [d], key);
   };
 
   const handleSubmitDonation = async (payload: DonationInput, keepOpen: boolean) => {
@@ -338,6 +503,10 @@ export function App() {
     const tempId =
       payload.donationId || `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const s = validated.sanitized;
+    const existingDonation = payload.donationId
+      ? workspace.donations.find((d) => d.donationId === payload.donationId)
+      : undefined;
+
     const optimisticRecord: DonationRecord = {
       donationId: tempId,
       userId: uid,
@@ -354,21 +523,15 @@ export function App() {
       receiptRef: String(s.receiptRef || ''),
       totalValue: validated.totalValue,
       notes: String(s.notes || ''),
-      sourceKey: '',
-      createdAt: new Date().toISOString(),
+      sourceKey: existingDonation?.sourceKey ?? '',
+      batchId: s.batchId !== undefined ? s.batchId : existingDonation?.batchId || '',
+      createdAt: existingDonation?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
-    const existingDonation = payload.donationId
-      ? workspace.donations.find((d) => d.donationId === payload.donationId)
-      : undefined;
     setWorkspace((cur) => {
       if (!cur) return cur;
-      const exists = cur.donations.some((d) => d.donationId === tempId);
-      const nextDonations = exists
-        ? cur.donations.map((d) => (d.donationId === tempId ? optimisticRecord : d))
-        : [optimisticRecord, ...cur.donations];
-      nextDonations.sort((a, b) => b.donationDate.localeCompare(a.donationDate));
+      const nextDonations = mergeAndPruneDonations(cur.donations, [optimisticRecord]);
       const updated: CachedWorkspace = {
         ...cur,
         availableYears: computeAvailableYears(nextDonations),
@@ -378,7 +541,7 @@ export function App() {
       return updated;
     });
 
-    if (!keepOpen) setDonationModalForm(null);
+    if (!keepOpen) setDonationModal(null);
 
     try {
       let resolvedPayload = payload;
@@ -390,8 +553,10 @@ export function App() {
       const saved = await writeQueue.enqueue(resolvedPayload);
       setWorkspace((cur) => {
         if (!cur) return cur;
-        const reconciled = cur.donations.map((d) =>
-          d.donationId === tempId || d.donationId === saved.donationId ? saved : d
+        const reconciled = mergeAndPruneDonations(
+          cur.donations,
+          [saved],
+          tempId !== saved.donationId ? [tempId] : []
         );
         const updated: CachedWorkspace = {
           ...cur,
@@ -406,8 +571,8 @@ export function App() {
       setWorkspace((cur) => {
         if (!cur) return cur;
         const rolledBackDonations = existingDonation
-          ? cur.donations.map((d) => (d.donationId === tempId ? existingDonation : d))
-          : cur.donations.filter((d) => d.donationId !== tempId);
+          ? mergeAndPruneDonations(cur.donations, [existingDonation])
+          : mergeAndPruneDonations(cur.donations, [], [tempId]);
         const rolledBack: CachedWorkspace = {
           ...cur,
           availableYears: computeAvailableYears(rolledBackDonations),
@@ -425,14 +590,83 @@ export function App() {
     }
   };
 
-  // All hooks MUST run unconditionally before any early return (Rules of Hooks)
-  const availableYears = workspace?.availableYears ?? [currentYear];
-  const activeYear = availableYears.includes(taxYear) ? taxYear : availableYears[0];
-  const yearDonations = useMemo(
-    () => (workspace ? workspace.donations.filter((d) => d.taxYear === activeYear) : []),
-    [workspace, activeYear]
-  );
-  const summary = useMemo(() => computeClientSummary(yearDonations), [yearDonations]);
+  const handleSyncBasket = async (
+    inputs: DonationInput[],
+    deleteIds: string[],
+    _batchId: string
+  ) => {
+    if (!workspace) return;
+    if (inputs.length === 0 && deleteIds.length === 0) return;
+
+    const savedAll: DonationRecord[] = [];
+    const deletedAll: string[] = [];
+    setManualPendingWrites((c) => c + 1);
+    try {
+      const resolvedInputs: DonationInput[] = [];
+      for (const inp of inputs) {
+        const pendingCharity = pendingCharityIdsRef.current.get(inp.charityId);
+        if (pendingCharity) {
+          const realCharity = await pendingCharity;
+          resolvedInputs.push({ ...inp, charityId: realCharity.charityId });
+        } else {
+          resolvedInputs.push(inp);
+        }
+      }
+
+      if (resolvedInputs.length <= 50 && deleteIds.length <= 50) {
+        const res = await api.donationSaveBatch(token, resolvedInputs, deleteIds);
+        savedAll.push(...res.saved);
+        deletedAll.push(...(res.deletedIds ?? deleteIds));
+      } else {
+        for (let i = 0; i < resolvedInputs.length; i += 50) {
+          const res = await api.donationSaveBatch(token, resolvedInputs.slice(i, i + 50), []);
+          savedAll.push(...res.saved);
+        }
+        for (let i = 0; i < deleteIds.length; i += 50) {
+          const chunk = deleteIds.slice(i, i + 50);
+          const res = await api.donationSaveBatch(token, [], chunk);
+          deletedAll.push(...(res.deletedIds ?? chunk));
+        }
+      }
+
+      setWorkspace((cur) => {
+        if (!cur) return cur;
+        const merged = mergeAndPruneDonations(cur.donations, savedAll, deletedAll);
+        const updated: CachedWorkspace = {
+          ...cur,
+          availableYears: computeAvailableYears(merged),
+          donations: merged,
+        };
+        clientCache.setWorkspace(updated);
+        return updated;
+      });
+
+      const wasEditing = basket.editingBatchId !== null;
+      setBasket(createEmptyBasket());
+      setCheckoutOpen(false);
+      setActiveTab('donations');
+
+      if (savedAll.length === 0 && deletedAll.length > 0) {
+        showToast(`Deleted drop-off (${deletedAll.length} item${deletedAll.length === 1 ? '' : 's'}).`);
+      } else if (wasEditing) {
+        showToast(
+          `Saved drop-off (${savedAll.length} item${savedAll.length === 1 ? '' : 's'}${
+            deletedAll.length > 0 ? `, ${deletedAll.length} removed` : ''
+          }).`
+        );
+      } else {
+        showToast(`Saved ${savedAll.length} donation${savedAll.length === 1 ? '' : 's'}.`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save basket.';
+      if (msg.includes('CONFLICT')) {
+        void refreshAll(token, catalogHash);
+      }
+      throw err;
+    } finally {
+      setManualPendingWrites((c) => Math.max(0, c - 1));
+    }
+  };
 
   const handleSaveBulk = async (inputs: DonationInput[]) => {
     if (!workspace || inputs.length === 0) return;
@@ -451,7 +685,7 @@ export function App() {
       }
       for (let i = 0; i < resolvedInputs.length; i += 50) {
         const chunk = resolvedInputs.slice(i, i + 50);
-        const res = await api.donationSaveBatch(token, chunk);
+        const res = await api.donationSaveBatch(token, chunk, []);
         savedAll.push(...res.saved);
       }
     } finally {
@@ -459,9 +693,7 @@ export function App() {
       if (savedAll.length > 0) {
         setWorkspace((cur) => {
           if (!cur) return cur;
-          const merged = [...savedAll, ...cur.donations].sort((a, b) =>
-            b.donationDate.localeCompare(a.donationDate)
-          );
+          const merged = mergeAndPruneDonations(cur.donations, savedAll, []);
           const updated: CachedWorkspace = {
             ...cur,
             availableYears: computeAvailableYears(merged),
@@ -535,8 +767,11 @@ export function App() {
       return updated;
     });
 
-    if (donationModalForm) {
-      setDonationModalForm((prev) => (prev ? { ...prev, charityId: tempId } : prev));
+    if (donationModal) {
+      setDonationModal((prev) => (prev ? { ...prev, form: { ...prev.form, charityId: tempId } } : prev));
+    }
+    if (checkoutOpen) {
+      setBasket((prev) => ({ ...prev, charityId: tempId }));
     }
     if (bulkOpen) {
       setBulkCharityId(tempId);
@@ -573,8 +808,13 @@ export function App() {
           clientCache.setWorkspace(reconciled);
           return reconciled;
         });
-        setDonationModalForm((prev) =>
-          prev && prev.charityId === tempId ? { ...prev, charityId: saved.charityId } : prev
+        setDonationModal((prev) =>
+          prev && prev.form.charityId === tempId
+            ? { ...prev, form: { ...prev.form, charityId: saved.charityId } }
+            : prev
+        );
+        setBasket((prev) =>
+          prev.charityId === tempId ? { ...prev, charityId: saved.charityId } : prev
         );
         setBulkCharityId((prev) => (prev === tempId ? saved.charityId : prev));
       })
@@ -589,9 +829,12 @@ export function App() {
           return rolledBack;
         });
         if (!isEdit) {
-          setDonationModalForm((prev) =>
-            prev && prev.charityId === tempId ? { ...prev, charityId: '' } : prev
+          setDonationModal((prev) =>
+            prev && prev.form.charityId === tempId
+              ? { ...prev, form: { ...prev.form, charityId: '' } }
+              : prev
           );
+          setBasket((prev) => (prev.charityId === tempId ? { ...prev, charityId: '' } : prev));
           setBulkCharityId((prev) => (prev === tempId ? '' : prev));
         }
         showToast(err instanceof Error ? err.message : 'Failed to save charity.');
@@ -649,11 +892,24 @@ export function App() {
 
   const me: AuthMeResponse = workspace.me;
   const charities = sortedCharities;
+  const basketActiveOnGuide =
+    activeTab === 'valuation' && (basket.items.length > 0 || basket.editingBatchId !== null);
 
   const navItems = [
     { id: 'donations' as const, label: 'Donations', icon: IconDonations },
     { id: 'charities' as const, label: 'Charities', icon: IconCharities },
-    { id: 'valuation' as const, label: 'Guide', fullLabel: 'Valuation Guide', icon: IconGuide },
+    {
+      id: 'valuation' as const,
+      label:
+        basketTotals.totalQuantity > 0 && activeTab !== 'valuation'
+          ? `Guide (${basketTotals.totalQuantity})`
+          : 'Guide',
+      fullLabel:
+        basketTotals.totalQuantity > 0
+          ? `Valuation Guide (${basketTotals.totalQuantity})`
+          : 'Valuation Guide',
+      icon: IconGuide,
+    },
   ];
 
   return (
@@ -715,10 +971,13 @@ export function App() {
             donations={yearDonations}
             typeFilter={typeFilter}
             onTypeFilterChange={setTypeFilter}
+            onDonateCharity={handleDonateForCharity}
+            onEditBasket={handleOpenEditBasket}
             onEdit={handleEditDonation}
             onDelete={(d) => setDeleteTarget(d)}
-            onViewReceipt={(d) => setViewerDonation(d)}
-            onAddFirst={() => openAddDonation()}
+            onViewReceipt={(d, idx) => setViewerTarget({ donation: d, receiptIndex: idx })}
+            onAddFirstGoods={() => setActiveTab('valuation')}
+            onAddFirstCash={() => openAddCash()}
             onCopyToast={showToast}
           />
         )}
@@ -728,19 +987,7 @@ export function App() {
             charities={charities}
             donations={yearDonations}
             onAddCharity={() => setCharityModalTarget(null)}
-            onDonateCharity={(c) => {
-              if (
-                c.charityId.startsWith('temp-charity-') &&
-                !pendingCharityIdsRef.current.has(c.charityId)
-              ) {
-                showToast('Still saving this charity—try again in a moment.');
-                return;
-              }
-              openAddDonation({
-                charityId: c.charityId,
-                type: c.defaultType === 'cash' ? 'cash' : 'goods',
-              });
-            }}
+            onDonateCharity={handleDonateForCharity}
             onEditCharity={(c) => {
               if (c.charityId.startsWith('temp-charity-')) {
                 showToast('Still saving this charity—try again in a moment.');
@@ -806,16 +1053,18 @@ export function App() {
             items={catalog}
             loading={catalogLoading && catalog.length === 0}
             isAdmin={me.user.role === 'admin'}
-            onDonateItem={(item) =>
-              openAddDonation({
-                type: 'goods',
-                itemName: item.item,
-                category: item.category,
-                quality: 'High',
-                unitFmv: String(item.effectiveHigh),
-                isCustomItem: false,
-              })
+            charities={charities}
+            basket={basket}
+            onStepTier={(item, tier, delta) =>
+              setBasket((prev) => stepGuideCatalogTier(prev, item, tier, delta))
             }
+            onAddCustomItem={(input) => {
+              setBasket((prev) => addCustomItemToBasket(prev, input));
+              showToast(`Added "${input.itemName}" to basket.`);
+            }}
+            onClearBasketCharity={() => setBasket((prev) => ({ ...prev, charityId: '' }))}
+            onLogCashForCharity={(cid) => openAddCash(cid)}
+            onOpenCheckout={() => setCheckoutOpen(true)}
             onToggleActive={async (item) => {
               const prevActive = item.active;
               const nextActive = !prevActive;
@@ -848,9 +1097,11 @@ export function App() {
         )}
       </main>
 
-      {/* Expandable Speed-Dial FAB across all tabs */}
+      {/* Expandable Speed-Dial FAB across all tabs (hidden on Guide when sticky Basket Bar shows) */}
       <SpeedDialFab
-        onAddDonation={() => openAddDonation()}
+        hidden={basketActiveOnGuide}
+        onAddGoods={() => setActiveTab('valuation')}
+        onAddCash={() => openAddCash()}
         onAddCharity={() => setCharityModalTarget(null)}
         onBulkAdd={() => setBulkOpen(true)}
       />
@@ -881,15 +1132,61 @@ export function App() {
         })}
       </nav>
 
-      {donationModalForm && (
-        <DonationModal
+      {checkoutOpen && (
+        <BasketCheckoutModal
           token={token}
-          initialForm={donationModalForm}
+          basket={basket}
+          charities={charities}
+          onUpdateBasket={setBasket}
+          onClose={() => {
+            if (basket.editingBatchId !== null) {
+              setBasket(createEmptyBasket());
+            }
+            setCheckoutOpen(false);
+          }}
+          onKeepBrowsing={() => {
+            setCheckoutOpen(false);
+            setActiveTab('valuation');
+          }}
+          onRequestNewCharity={() => setCharityModalTarget(null)}
+          onSyncBasket={handleSyncBasket}
+        />
+      )}
+
+      {basketSwitchPrompt && (
+        <BasketSwitchModal
+          currentSummary={basketSwitchPrompt.currentSummary}
+          nextTitle={basketSwitchPrompt.nextTitle}
+          switchLabel={basketSwitchPrompt.switchLabel}
+          onSwitch={basketSwitchPrompt.onConfirm}
+          onCheckoutCurrent={() => {
+            setBasketSwitchPrompt(null);
+            setCheckoutOpen(true);
+          }}
+          onCancel={() => setBasketSwitchPrompt(null)}
+        />
+      )}
+
+      {donationModal && (
+        <DonationModal
+          mode={donationModal.mode}
+          token={token}
+          initialForm={donationModal.form}
           charities={charities}
           catalog={catalog}
-          onClose={() => setDonationModalForm(null)}
+          charityName={
+            charities.find((c) => c.charityId === donationModal.form.charityId)?.name
+          }
+          onClose={() => setDonationModal(null)}
           onRequestNewCharity={() => setCharityModalTarget(null)}
           onSubmitDonation={handleSubmitDonation}
+          onEditFullBasket={
+            donationModal.mode === 'edit' &&
+            donationModal.sourceDonation &&
+            donationModal.sourceDonation.type === 'goods'
+              ? () => handleSwitchFromItemToFullBasket(donationModal.sourceDonation!)
+              : undefined
+          }
         />
       )}
 
@@ -908,7 +1205,7 @@ export function App() {
         <CharityModal
           token={token}
           initial={charityModalTarget}
-          nested={Boolean(donationModalForm || bulkOpen)}
+          nested={Boolean(donationModal || bulkOpen || checkoutOpen)}
           onClose={() => setCharityModalTarget(undefined)}
           onSubmitCharity={handleSubmitCharity}
         />
@@ -927,6 +1224,7 @@ export function App() {
         <AdminPanel
           token={token}
           allowSignups={me.allowSignups ?? true}
+          catalog={catalog}
           onClose={() => setAdminOpen(false)}
           onAllowSignupsChanged={(allowSignups) =>
             setWorkspace((cur) => {
@@ -951,11 +1249,12 @@ export function App() {
         />
       )}
 
-      {viewerDonation && (
+      {viewerTarget && (
         <ReceiptViewerModal
           token={token}
-          donation={viewerDonation}
-          onClose={() => setViewerDonation(null)}
+          donation={viewerTarget.donation}
+          receiptIndex={viewerTarget.receiptIndex}
+          onClose={() => setViewerTarget(null)}
         />
       )}
 
