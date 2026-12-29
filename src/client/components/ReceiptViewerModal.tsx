@@ -10,6 +10,7 @@ import { api } from '../api';
 import { formatDisplayDate } from '../state';
 import { ui } from '../ui';
 import { IconClose } from './Icons';
+import { PdfCanvasViewer } from './PdfCanvasViewer';
 
 interface ReceiptViewerModalProps {
   token: string;
@@ -27,6 +28,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
   const [loading, setLoading] = useState(shouldStreamViaApi);
   const [error, setError] = useState('');
   const [blobUrl, setBlobUrl] = useState('');
+  const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [mimeType, setMimeType] = useState('');
   const [filename, setFilename] = useState(parsed.label || 'receipt');
 
@@ -35,6 +37,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
       setLoading(false);
       setError('');
       setBlobUrl('');
+      setPdfBytes(null);
       setMimeType('');
       setFilename(parsed.label || 'receipt');
       return;
@@ -45,6 +48,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
     setLoading(true);
     setError('');
     setBlobUrl('');
+    setPdfBytes(null);
     api
       .receiptGetFile(token, donation.donationId)
       .then((res) => {
@@ -55,6 +59,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
         const blob = new Blob([bytes], { type: res.mimeType });
         createdUrl = URL.createObjectURL(blob);
         setBlobUrl(createdUrl);
+        setPdfBytes(res.mimeType === 'application/pdf' ? bytes : null);
         setMimeType(res.mimeType);
         setFilename(res.filename || parsed.label);
       })
@@ -142,11 +147,12 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
                 alt={filename}
                 class="max-w-full max-h-full sm:max-h-[75vh] rounded-lg shadow-sm bg-white object-contain"
               />
-            ) : isPdfBlob ? (
-              <iframe
-                src={blobUrl}
-                title={filename}
-                class="w-full h-full min-h-[70vh] sm:h-[75vh] rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
+            ) : isPdfBlob && pdfBytes ? (
+              <PdfCanvasViewer
+                pdfBytes={pdfBytes}
+                filename={filename}
+                blobUrl={blobUrl}
+                onDownload={handleDownload}
               />
             ) : (
               <div class="text-center space-y-3">
