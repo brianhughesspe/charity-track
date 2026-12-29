@@ -6,8 +6,10 @@ import type {
 } from '../shared/types';
 import {
   buildCatalogTree,
+  formatCatalogDisplayCategory,
   normalizeCatalogPath,
   searchCatalogItems,
+  suggestDisplayCategory,
 } from '../shared/catalogTree';
 import { round2 } from '../shared/validation';
 import { formatCurrencyValue, parseCurrencyDraft } from './currency';
@@ -22,10 +24,26 @@ export interface CatalogPromoteDraft {
   newSub1: string;
   sub2: string;
   newSub2: string;
-  sub3: string;
-  newSub3: string;
+  displayCategory: string;
+  displayCategoryTouched: boolean;
   highValueStr: string;
   mediumValueStr: string;
+}
+
+export function hasActiveCatalogDuplicate(
+  catalog: CatalogItem[],
+  displayCategory: string,
+  itemName: string
+): boolean {
+  const dcKey = (displayCategory || '').trim().toLowerCase();
+  const itemKey = (itemName || '').trim().toLowerCase();
+  if (!dcKey || !itemKey) return false;
+  return catalog.some(
+    (c) =>
+      c.active !== false &&
+      formatCatalogDisplayCategory(c).toLowerCase() === dcKey &&
+      c.item.trim().toLowerCase() === itemKey
+  );
 }
 
 export function getSubOptionsAtPath(tree: CatalogTreeNode, path: string[]): string[] {
@@ -50,7 +68,6 @@ export function inferDefaultCatalogPlacement(
   let newCategory = '';
   let sub1 = '';
   let sub2 = '';
-  let sub3 = '';
 
   const suggestedCat = (suggestion.suggestedCategory || '').trim();
   const exactCatMatch = topCategories.find(
@@ -81,22 +98,27 @@ export function inferDefaultCatalogPlacement(
     }
   }
 
+  let inferredDisplayCategory = '';
   if (exactCatMatch) {
     category = exactCatMatch;
     if (bestItem && bestItem.path[0]?.toLowerCase() === exactCatMatch.toLowerCase()) {
       sub1 = bestItem.path[1] ?? '';
       sub2 = bestItem.path[2] ?? '';
-      sub3 = bestItem.path[3] ?? '';
+      inferredDisplayCategory = bestItem.displayCategory?.trim() || '';
     }
   } else if (bestItem && bestItem.path.length > 0) {
     category = bestItem.path[0] ?? '';
     sub1 = bestItem.path[1] ?? '';
     sub2 = bestItem.path[2] ?? '';
-    sub3 = bestItem.path[3] ?? '';
+    inferredDisplayCategory = bestItem.displayCategory?.trim() || '';
   } else {
     category = NEW_OPTION_SENTINEL;
     newCategory = suggestedCat || 'General';
   }
+
+  const resolvedCat = category === NEW_OPTION_SENTINEL ? newCategory : category;
+  const displayCategory =
+    inferredDisplayCategory || suggestDisplayCategory(resolvedCat, sub1, sub2);
 
   return {
     itemName: suggestion.itemName,
@@ -106,8 +128,8 @@ export function inferDefaultCatalogPlacement(
     newSub1: '',
     sub2,
     newSub2: '',
-    sub3,
-    newSub3: '',
+    displayCategory,
+    displayCategoryTouched: false,
     highValueStr: suggestion.suggestedHigh > 0 ? formatCurrencyValue(suggestion.suggestedHigh) : '',
     mediumValueStr: suggestion.suggestedMedium > 0 ? formatCurrencyValue(suggestion.suggestedMedium) : '',
   };
@@ -132,7 +154,10 @@ export function buildPromotePayload(
   }
   const sub1 = resolveField(draft.sub1, draft.newSub1);
   const sub2 = sub1 ? resolveField(draft.sub2, draft.newSub2) : '';
-  const sub3 = sub2 ? resolveField(draft.sub3, draft.newSub3) : '';
+  const displayCategory = (draft.displayCategory || '').trim();
+  if (!displayCategory) {
+    return { valid: false, error: 'Display Category is required.' };
+  }
 
   const high = parseCurrencyDraft(draft.highValueStr);
   const medium = parseCurrencyDraft(draft.mediumValueStr);
@@ -155,7 +180,7 @@ export function buildPromotePayload(
     category,
     sub1,
     sub2,
-    sub3,
+    displayCategory,
     highValue: round2(high),
     mediumValue: round2(medium),
   };
@@ -163,6 +188,6 @@ export function buildPromotePayload(
   return {
     valid: true,
     payload,
-    previewPath: normalizeCatalogPath(category, sub1, sub2, sub3),
+    previewPath: normalizeCatalogPath(category, sub1, sub2, ''),
   };
 }

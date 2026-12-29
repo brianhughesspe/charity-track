@@ -4,6 +4,7 @@ import { buildCatalogTree } from '../src/shared/catalogTree';
 import {
   buildPromotePayload,
   getSubOptionsAtPath,
+  hasActiveCatalogDuplicate,
   inferDefaultCatalogPlacement,
   NEW_OPTION_SENTINEL,
 } from '../src/client/catalogPromote';
@@ -45,6 +46,24 @@ describe('catalogPromote helpers', () => {
     expect(inferred.category).toBe('Furniture');
     expect(inferred.sub1).toBe('Office');
     expect(inferred.sub2).toBe('Desks');
+    expect(inferred.displayCategory).toBe('Furniture');
+    expect(inferred.displayCategoryTouched).toBe(false);
+
+    const clothingInferred = inferDefaultCatalogPlacement(
+      [
+        {
+          ...CATALOG[0],
+          category: 'Clothing & Accessories',
+          sub1: "Men's",
+          sub2: 'Shirts & Tops',
+          path: ['Clothing & Accessories', "Men's", 'Shirts & Tops'],
+          displayCategory: "Men's Clothing",
+          item: 'Dress Shirt',
+        },
+      ],
+      makeSug({ itemName: 'Flannel Shirt', suggestedCategory: 'Clothing & Accessories' })
+    );
+    expect(clothingInferred.displayCategory).toBe("Men's Clothing");
 
     const bySuggested = inferDefaultCatalogPlacement(
       CATALOG,
@@ -76,8 +95,8 @@ describe('catalogPromote helpers', () => {
       newSub1: '',
       sub2: NEW_OPTION_SENTINEL,
       newSub2: 'Ergonomics',
-      sub3: '',
-      newSub3: '',
+      displayCategory: 'Furniture & Decor',
+      displayCategoryTouched: true,
       highValueStr: '65.00',
       mediumValueStr: '40.50',
     });
@@ -88,7 +107,7 @@ describe('catalogPromote helpers', () => {
         category: 'Furniture',
         sub1: 'Office',
         sub2: 'Ergonomics',
-        sub3: '',
+        displayCategory: 'Furniture & Decor',
         highValue: 65,
         mediumValue: 40.5,
       });
@@ -103,14 +122,14 @@ describe('catalogPromote helpers', () => {
       newSub1: '',
       sub2: '',
       newSub2: '',
-      sub3: '',
-      newSub3: '',
+      displayCategory: 'General',
+      displayCategoryTouched: false,
       highValueStr: '0',
       mediumValueStr: '',
     });
     expect(bad.valid).toBe(false);
 
-    // Clears sub2/sub3 when sub1 is empty
+    // Clears sub2 when sub1 is empty
     const cleared = buildPromotePayload({
       itemName: 'Desk',
       category: 'Furniture',
@@ -119,18 +138,18 @@ describe('catalogPromote helpers', () => {
       newSub1: '',
       sub2: 'Desks',
       newSub2: '',
-      sub3: 'Wood',
-      newSub3: '',
+      displayCategory: 'Furniture',
+      displayCategoryTouched: false,
       highValueStr: '50',
       mediumValueStr: '25',
     });
     expect(cleared.valid).toBe(true);
     if (cleared.valid) {
       expect(cleared.payload.sub2).toBe('');
-      expect(cleared.payload.sub3).toBe('');
+      expect(cleared.payload.displayCategory).toBe('Furniture');
     }
 
-    // Rejects empty itemName and sub-cent FMV
+    // Rejects empty itemName, cleared displayCategory, and sub-cent FMV
     expect(
       buildPromotePayload({
         itemName: '   ',
@@ -140,8 +159,8 @@ describe('catalogPromote helpers', () => {
         newSub1: '',
         sub2: '',
         newSub2: '',
-        sub3: '',
-        newSub3: '',
+        displayCategory: 'Furniture',
+        displayCategoryTouched: false,
         highValueStr: '50',
         mediumValueStr: '25',
       }).valid
@@ -155,12 +174,37 @@ describe('catalogPromote helpers', () => {
         newSub1: '',
         sub2: '',
         newSub2: '',
-        sub3: '',
-        newSub3: '',
+        displayCategory: '   ',
+        displayCategoryTouched: true,
+        highValueStr: '50',
+        mediumValueStr: '25',
+      }).valid
+    ).toBe(false);
+    expect(
+      buildPromotePayload({
+        itemName: 'Desk',
+        category: 'Furniture',
+        newCategory: '',
+        sub1: '',
+        newSub1: '',
+        sub2: '',
+        newSub2: '',
+        displayCategory: 'Furniture',
+        displayCategoryTouched: false,
         highValueStr: '0.001',
         mediumValueStr: '25',
       }).valid
     ).toBe(false);
+  });
+
+  it('hasActiveCatalogDuplicate detects active (displayCategory, item) collisions case-insensitively', () => {
+    const items: CatalogItem[] = [
+      { ...CATALOG[0], displayCategory: "Men's Clothing", item: 'Dress Shirt', active: true },
+      { ...CATALOG[1], displayCategory: 'Furniture & Decor', item: 'Office Desk', active: false },
+    ];
+    expect(hasActiveCatalogDuplicate(items, "men's clothing", 'dress shirt')).toBe(true);
+    expect(hasActiveCatalogDuplicate(items, "Boys' Clothing", 'Dress Shirt')).toBe(false);
+    expect(hasActiveCatalogDuplicate(items, 'Furniture & Decor', 'Office Desk')).toBe(false);
   });
 
   it('scopes subcategory inference to exactCatMatch and handles NEW_OPTION_SENTINEL in getSubOptionsAtPath', () => {

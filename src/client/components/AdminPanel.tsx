@@ -5,10 +5,15 @@ import type {
   CpiPreviewResult,
   PromoteSuggestionPayload,
 } from '../../shared/types';
-import { buildCatalogTree, normalizeCatalogPath } from '../../shared/catalogTree';
+import {
+  buildCatalogTree,
+  normalizeCatalogPath,
+  suggestDisplayCategory,
+} from '../../shared/catalogTree';
 import {
   buildPromotePayload,
   getSubOptionsAtPath,
+  hasActiveCatalogDuplicate,
   inferDefaultCatalogPlacement,
   NEW_OPTION_SENTINEL,
   type CatalogPromoteDraft,
@@ -48,12 +53,12 @@ export function AdminPanel({
   const [promoteDraft, setPromoteDraft] = useState<CatalogPromoteDraft | null>(null);
   const [promoteError, setPromoteError] = useState('');
   const [promotingBusy, setPromotingBusy] = useState(false);
-  const [showLevel4, setShowLevel4] = useState(false);
+  const [reloadingCache, setReloadingCache] = useState(false);
 
   const [baseYear, setBaseYear] = useState(2025);
   const [targetYear, setTargetYear] = useState(new Date().getFullYear());
   const [manualPct, setManualPct] = useState('');
-  const [excludeText, setExcludeText] = useState('Computers & Office, Electronics, Cameras & Equipment');
+  const [excludeText, setExcludeText] = useState('Electronics, Computers & Office');
   const [cpiPreview, setCpiPreview] = useState<CpiPreviewResult | null>(null);
   const [cpiBusy, setCpiBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -92,13 +97,32 @@ export function AdminPanel({
     }
   };
 
+  const handleReloadCatalogCache = async () => {
+    setReloadingCache(true);
+    setStatusMsg('');
+    try {
+      const res = await api.adminReloadCatalogCache(token);
+      onCatalogMutated();
+      setStatus(
+        `Reloaded ${res.activeCount} active Valuation Guide item${res.activeCount === 1 ? '' : 's'} from Sheet.`,
+        'success'
+      );
+    } catch (err) {
+      setStatus(
+        err instanceof Error ? err.message : 'Failed to reload Valuation Guide cache.',
+        'error'
+      );
+    } finally {
+      setReloadingCache(false);
+    }
+  };
+
   const openPromoteEditor = (s: CatalogSuggestion) => {
     if (promotingBusy) return;
     const draft = inferDefaultCatalogPlacement(catalog, s);
     setPromotingId(s.suggestionId);
     setPromoteDraft(draft);
     setPromoteError('');
-    setShowLevel4(Boolean(draft.sub3));
   };
 
   const closePromoteEditor = () => {
@@ -106,7 +130,6 @@ export function AdminPanel({
     setPromotingId(null);
     setPromoteDraft(null);
     setPromoteError('');
-    setShowLevel4(false);
   };
 
   const handleResolve = async (
@@ -127,7 +150,6 @@ export function AdminPanel({
         setPromotingId(null);
         setPromoteDraft(null);
         setPromoteError('');
-        setShowLevel4(false);
         onCatalogMutated();
         setStatus(`Promoted "${payload?.itemName || s.itemName}" to Valuation Guide.`, 'success');
       } catch (err) {
@@ -219,38 +241,83 @@ export function AdminPanel({
         ? getSubOptionsAtPath(catalogTree, [draft.category, draft.sub1])
         : [];
     const resolvedSub2 = draft.sub2 === NEW_OPTION_SENTINEL ? draft.newSub2.trim() : draft.sub2;
-    const sub3Opts =
-      draft.category !== NEW_OPTION_SENTINEL &&
-      draft.sub1 !== NEW_OPTION_SENTINEL &&
-      draft.sub2 &&
-      draft.sub2 !== NEW_OPTION_SENTINEL
-        ? getSubOptionsAtPath(catalogTree, [draft.category, draft.sub1, draft.sub2])
-        : [];
-    const resolvedSub3 = draft.sub3 === NEW_OPTION_SENTINEL ? draft.newSub3.trim() : draft.sub3;
 
     const previewPath = normalizeCatalogPath(
       resolvedCat,
       resolvedSub1,
       resolvedSub1 ? resolvedSub2 : '',
-      resolvedSub1 && resolvedSub2 ? resolvedSub3 : ''
+      ''
     );
+
+    const isDuplicate = hasActiveCatalogDuplicate(catalog, draft.displayCategory, draft.itemName);
+
+    const withAutoDisplay = (
+      prev: CatalogPromoteDraft,
+      next: Partial<CatalogPromoteDraft>
+    ): CatalogPromoteDraft => {
+      const merged = { ...prev, ...next };
+      if (merged.displayCategoryTouched) return merged;
+      const nextCat =
+        merged.category === NEW_OPTION_SENTINEL ? merged.newCategory.trim() : merged.category;
+      const nextSub1 =
+        merged.sub1 === NEW_OPTION_SENTINEL ? merged.newSub1.trim() : merged.sub1;
+      const nextSub2 = nextSub1
+        ? merged.sub2 === NEW_OPTION_SENTINEL
+          ? merged.newSub2.trim()
+          : merged.sub2
+        : '';
+      return {
+        ...merged,
+        displayCategory: suggestDisplayCategory(nextCat, nextSub1, nextSub2),
+      };
+    };
 
     return (
       <div class={`${ui.surfaceSubtle} p-3.5 mt-2.5 space-y-3`}>
         {promoteError && <div class={ui.alertError}>{promoteError}</div>}
+        {isDuplicate && (
+          <div class="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+            An active item named <strong>{draft.itemName.trim()}</strong> already exists under{' '}
+            <strong>{draft.displayCategory.trim()}</strong>. Rename or choose a different Display
+            Category to avoid duplicates.
+          </div>
+        )}
 
-        <div>
-          <label class={ui.label}>Item Name *</label>
-          <input
-            type="text"
-            value={draft.itemName}
-            onInput={(e) =>
-              setPromoteDraft((prev) =>
-                prev ? { ...prev, itemName: (e.target as HTMLInputElement).value } : prev
-              )
-            }
-            class={`${ui.input} !py-1.5 !text-xs`}
-          />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class={ui.label}>Item Name *</label>
+            <input
+              type="text"
+              value={draft.itemName}
+              onInput={(e) =>
+                setPromoteDraft((prev) =>
+                  prev ? { ...prev, itemName: (e.target as HTMLInputElement).value } : prev
+                )
+              }
+              class={`${ui.input} !py-1.5 !text-xs`}
+            />
+          </div>
+
+          <div>
+            <label class={ui.label}>Display Category *</label>
+            <input
+              type="text"
+              value={draft.displayCategory}
+              onInput={(e) =>
+                setPromoteDraft((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        displayCategory: (e.target as HTMLInputElement).value,
+                        displayCategoryTouched: true,
+                      }
+                    : prev
+                )
+              }
+              placeholder="e.g. Men's Clothing, Bedding & Linens"
+              class={`${ui.input} !py-1.5 !text-xs`}
+            />
+          </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -263,19 +330,15 @@ export function AdminPanel({
                 const val = (e.target as HTMLSelectElement).value;
                 setPromoteDraft((prev) =>
                   prev
-                    ? {
-                        ...prev,
+                    ? withAutoDisplay(prev, {
                         category: val,
                         sub1: '',
                         newSub1: '',
                         sub2: '',
                         newSub2: '',
-                        sub3: '',
-                        newSub3: '',
-                      }
+                      })
                     : prev
                 );
-                setShowLevel4(false);
               }}
               class={`${ui.select} w-full !py-1.5 !text-xs`}
             >
@@ -293,7 +356,11 @@ export function AdminPanel({
                 value={draft.newCategory}
                 onInput={(e) =>
                   setPromoteDraft((prev) =>
-                    prev ? { ...prev, newCategory: (e.target as HTMLInputElement).value } : prev
+                    prev
+                      ? withAutoDisplay(prev, {
+                          newCategory: (e.target as HTMLInputElement).value,
+                        })
+                      : prev
                   )
                 }
                 placeholder="Enter new category name"
@@ -312,17 +379,13 @@ export function AdminPanel({
                 const val = (e.target as HTMLSelectElement).value;
                 setPromoteDraft((prev) =>
                   prev
-                    ? {
-                        ...prev,
+                    ? withAutoDisplay(prev, {
                         sub1: val,
                         sub2: '',
                         newSub2: '',
-                        sub3: '',
-                        newSub3: '',
-                      }
+                      })
                     : prev
                 );
-                setShowLevel4(false);
               }}
               class={`${ui.select} w-full !py-1.5 !text-xs`}
             >
@@ -340,7 +403,9 @@ export function AdminPanel({
                 value={draft.newSub1}
                 onInput={(e) =>
                   setPromoteDraft((prev) =>
-                    prev ? { ...prev, newSub1: (e.target as HTMLInputElement).value } : prev
+                    prev
+                      ? withAutoDisplay(prev, { newSub1: (e.target as HTMLInputElement).value })
+                      : prev
                   )
                 }
                 placeholder="Enter subcategory 1"
@@ -358,7 +423,7 @@ export function AdminPanel({
                 onChange={(e) => {
                   const val = (e.target as HTMLSelectElement).value;
                   setPromoteDraft((prev) =>
-                    prev ? { ...prev, sub2: val, sub3: '', newSub3: '' } : prev
+                    prev ? withAutoDisplay(prev, { sub2: val }) : prev
                   );
                 }}
                 class={`${ui.select} w-full !py-1.5 !text-xs`}
@@ -377,7 +442,11 @@ export function AdminPanel({
                   value={draft.newSub2}
                   onInput={(e) =>
                     setPromoteDraft((prev) =>
-                      prev ? { ...prev, newSub2: (e.target as HTMLInputElement).value } : prev
+                      prev
+                        ? withAutoDisplay(prev, {
+                            newSub2: (e.target as HTMLInputElement).value,
+                          })
+                        : prev
                     )
                   }
                   placeholder="Enter subcategory 2"
@@ -386,54 +455,7 @@ export function AdminPanel({
               )}
             </div>
           )}
-
-          {/* Subcategory 3 (shown when Sub2 is chosen and has children or user adds level 4) */}
-          {resolvedSub1 && resolvedSub2 && (sub3Opts.length > 0 || showLevel4) && (
-            <div class="space-y-1.5">
-              <label class={ui.label}>Subcategory 3 (optional)</label>
-              <select
-                value={draft.sub3}
-                onChange={(e) =>
-                  setPromoteDraft((prev) =>
-                    prev ? { ...prev, sub3: (e.target as HTMLSelectElement).value } : prev
-                  )
-                }
-                class={`${ui.select} w-full !py-1.5 !text-xs`}
-              >
-                <option value="">(None)</option>
-                {sub3Opts.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-                <option value={NEW_OPTION_SENTINEL}>+ New subcategory…</option>
-              </select>
-              {draft.sub3 === NEW_OPTION_SENTINEL && (
-                <input
-                  type="text"
-                  value={draft.newSub3}
-                  onInput={(e) =>
-                    setPromoteDraft((prev) =>
-                      prev ? { ...prev, newSub3: (e.target as HTMLInputElement).value } : prev
-                    )
-                  }
-                  placeholder="Enter subcategory 3"
-                  class={`${ui.input} !py-1.5 !text-xs`}
-                />
-              )}
-            </div>
-          )}
         </div>
-
-        {resolvedSub1 && resolvedSub2 && sub3Opts.length === 0 && !showLevel4 && (
-          <button
-            type="button"
-            onClick={() => setShowLevel4(true)}
-            class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-          >
-            + Add Subcategory 3 (level 4)
-          </button>
-        )}
 
         <div class="grid grid-cols-2 gap-3">
           <div>
@@ -528,6 +550,27 @@ export function AdminPanel({
               onChange={handleToggleSignups}
               label="Allow new sign-ups"
             />
+          </section>
+
+          {/* Valuation Guide cache reload */}
+          <section class={`${ui.surfaceSubtle} p-4 flex flex-wrap items-center justify-between gap-3`}>
+            <div>
+              <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Valuation Guide Cache
+              </h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400">
+                Reload immediately after editing the Valuation Guide sheet or running a CLI catalog
+                audit (skips the 6-hour cache TTL).
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={reloadingCache}
+              onClick={handleReloadCatalogCache}
+              class={`${ui.btnSecondary} !px-3 !py-1.5 !text-xs shrink-0`}
+            >
+              {reloadingCache ? 'Reloading…' : 'Reload Guide from Sheet'}
+            </button>
           </section>
 
           {/* Suggested items */}
