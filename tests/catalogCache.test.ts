@@ -70,13 +70,14 @@ describe('chunked catalog cache', () => {
     const activeItems = getCatalogItems(false, ss, cache);
     expect(activeItems.length).toBe(1900 - 38); // 38 inactive (0, 50, ..., 1850)
 
-    const meta = JSON.parse(cache.get('catalog_v1_meta')!);
+    const meta = JSON.parse(cache.get('catalog_v2_meta')!);
     expect(meta.chunks).toBeGreaterThan(1);
 
     // Mutate sheet without invalidating cache — should still return cached result
     const secondRead = getCatalogItems(true, ss, cache);
     expect(secondRead.length).toBe(1900);
     expect(secondRead[0].path).toEqual(['Furniture, Lighting & Home Decor', 'Living Room', 'Tables']);
+    expect(secondRead[0].displayCategory).toBe('');
   });
 
   it('rebuilds transparently on missing chunk', () => {
@@ -84,11 +85,11 @@ describe('chunked catalog cache', () => {
     const cache = new FakeCache();
 
     getCatalogItems(true, ss, cache);
-    cache.remove('catalog_v1_chunk_1'); // Simulate partial cache eviction
+    cache.remove('catalog_v2_chunk_1'); // Simulate partial cache eviction
 
     const rebuilt = getCatalogItems(true, ss, cache);
     expect(rebuilt.length).toBe(1200);
-    expect(cache.get('catalog_v1_chunk_1')).not.toBeNull();
+    expect(cache.get('catalog_v2_chunk_1')).not.toBeNull();
   });
 
   it('invalidates cache when toggling item active flag', () => {
@@ -97,10 +98,58 @@ describe('chunked catalog cache', () => {
     expect(getCatalogItems(false, ss, cache).length).toBe(4); // row 2 (i=0) is inactive
 
     setCatalogItemActive(2, true, ss, cache);
-    expect(cache.get('catalog_v1_meta')).toBeNull();
+    expect(cache.get('catalog_v2_meta')).toBeNull();
     expect(getCatalogItems(false, ss, cache).length).toBe(5);
 
     invalidateCatalogCache(cache);
-    expect(cache.get('catalog_v1_meta')).toBeNull();
+    expect(cache.get('catalog_v2_meta')).toBeNull();
+  });
+
+  it('reads Col N Display Category when present, defaults empty when 13 cols, and round-trips through catalog_v2 cache', () => {
+    const ss = new FakeSpreadsheet();
+    const sheet = ss.insertSheet(TAB_NAMES.VALUATION_GUIDE);
+    sheet.appendRow([
+      'Category',
+      'Subcategory 1',
+      'Subcategory 2',
+      'Subcategory 3',
+      'Item',
+      'High Value',
+      'Medium Value',
+      '2025 High',
+      '2025 Medium',
+      'Effective High',
+      'Effective Medium',
+      'Active',
+      'Last Updated',
+      'Display Category',
+    ]);
+    sheet.appendRow([
+      'Clothing & Accessories',
+      "Men's",
+      'Shirts & Tops',
+      '',
+      'Flannel Shirt',
+      15,
+      10,
+      18,
+      12,
+      18,
+      12,
+      true,
+      'audit-2026-12',
+      "Men's Clothing",
+    ]);
+
+    const cache = new FakeCache();
+    const fresh = getCatalogItems(true, ss, cache);
+    expect(fresh).toHaveLength(1);
+    expect(fresh[0].displayCategory).toBe("Men's Clothing");
+    expect(fresh[0].path).toEqual(['Clothing & Accessories', "Men's", 'Shirts & Tops']);
+
+    // Read again from catalog_v2 cache to prove compact tuple round-trip preserves displayCategory
+    const cached = getCatalogItems(true, ss, cache);
+    expect(cached).toHaveLength(1);
+    expect(cached[0].displayCategory).toBe("Men's Clothing");
   });
 });

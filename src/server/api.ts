@@ -26,6 +26,7 @@ import type {
   YearSummary,
 } from '../shared/types';
 import { parseReceiptRefs } from '../shared/receiptRef';
+import { suggestDisplayCategory } from '../shared/catalogTree';
 import {
   round2,
   sanitizeSheetCell,
@@ -326,14 +327,34 @@ function buildAuthMeForUser(
   return resp;
 }
 
+function hashStrFnv1a(acc: number, s: string): number {
+  let h = acc;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  // Separator byte prevents boundary collisions ("ab"+"c" vs "a"+"bc")
+  h ^= 0x1f;
+  return Math.imul(h, 16777619);
+}
+
 function computeCatalogHash(items: CatalogItem[]): string {
-  let acc = 0;
+  let acc = 2166136261;
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    acc = (acc * 31 + it.rowIndex + Math.round(it.effectiveHigh * 100) + (it.active ? 1 : 0)) | 0;
+    acc = hashStrFnv1a(acc, String(it.rowIndex));
+    acc = hashStrFnv1a(acc, it.category);
+    acc = hashStrFnv1a(acc, it.sub1);
+    acc = hashStrFnv1a(acc, it.sub2);
+    acc = hashStrFnv1a(acc, it.sub3);
+    acc = hashStrFnv1a(acc, it.displayCategory);
+    acc = hashStrFnv1a(acc, it.item);
+    acc = hashStrFnv1a(acc, String(Math.round(it.effectiveHigh * 100)));
+    acc = hashStrFnv1a(acc, String(Math.round(it.effectiveMedium * 100)));
+    acc = hashStrFnv1a(acc, it.active ? '1' : '0');
+    acc = hashStrFnv1a(acc, it.lastUpdated);
   }
-  const lastTag = items.length > 0 ? items[items.length - 1].lastUpdated : '';
-  return `v1:${items.length}:${acc >>> 0}:${lastTag}`;
+  return `v2:${items.length}:${acc >>> 0}`;
 }
 
 export function handleAppBootstrap(
@@ -1046,11 +1067,15 @@ export function handleAdminResolveSuggestion(
         const vgSheet = ss.getSheetByName(TAB_NAMES.VALUATION_GUIDE);
         if (!vgSheet) throw new Error('NOT_FOUND: Valuation Guide tab not found.');
 
-        const headerRange = vgSheet.getRange(1, 10, 1, 4).getValues()[0];
+        const headerRange = vgSheet.getRange(1, 10, 1, 5).getValues()[0];
         if (!headerRange[0]) {
           vgSheet
-            .getRange(1, 10, 1, 4)
-            .setValues([['Effective High', 'Effective Medium', 'Active', 'Last Updated']]);
+            .getRange(1, 10, 1, 5)
+            .setValues([
+              ['Effective High', 'Effective Medium', 'Active', 'Last Updated', 'Display Category'],
+            ]);
+        } else if (!headerRange[4]) {
+          vgSheet.getRange(1, 14, 1, 1).setValues([['Display Category']]);
         }
 
         const hasExplicitCategory = payload?.category !== undefined;
@@ -1077,12 +1102,18 @@ export function handleAdminResolveSuggestion(
           throw new Error('VALIDATION_ERROR: Item name is required.');
         }
 
-        const rawSub1 = sanitizeSheetCell(payload?.sub1 || '');
-        const rawSub2 = sanitizeSheetCell(payload?.sub2 || '');
-        const rawSub3 = sanitizeSheetCell(payload?.sub3 || '');
-        const sub1 = rawSub1 || category;
-        const sub2 = rawSub2 || sub1;
-        const sub3 = rawSub3 || sub2;
+        const rawSub1 = sanitizeSheetCell((payload?.sub1 || '').trim());
+        const rawSub2 = rawSub1 ? sanitizeSheetCell((payload?.sub2 || '').trim()) : '';
+
+        const hasExplicitDisplayCategory = payload?.displayCategory !== undefined;
+        const trimmedDisplayCategory =
+          typeof payload?.displayCategory === 'string' ? payload.displayCategory.trim() : '';
+        if (hasExplicitDisplayCategory && !trimmedDisplayCategory) {
+          throw new Error('VALIDATION_ERROR: Display category cannot be empty.');
+        }
+        const displayCategory = sanitizeSheetCell(
+          trimmedDisplayCategory || suggestDisplayCategory(category, rawSub1, rawSub2)
+        );
 
         const rawHigh = Number(payload?.highValue ?? existing.suggestedHigh);
         const rawMedium = Number(payload?.mediumValue ?? existing.suggestedMedium);
@@ -1097,9 +1128,9 @@ export function handleAdminResolveSuggestion(
 
         appendTableRow(vgSheet, [
           category,
-          sub1,
-          sub2,
-          sub3,
+          rawSub1,
+          rawSub2,
+          '',
           itemName,
           '',
           '',
@@ -1109,6 +1140,7 @@ export function handleAdminResolveSuggestion(
           medium,
           true,
           'promoted',
+          displayCategory,
         ]);
         invalidateCatalogCache(deps.cache);
       }
@@ -1137,6 +1169,22 @@ export function handleAdminToggleCatalogItemActive(
     10000,
     deps.getLock
   );
+}
+
+export function handleAdminReloadCatalogCache(
+  token: string,
+  deps: ApiDeps = {}
+): { catalogHash: string; activeCount: number; totalCount: number } {
+  requireAdmin(token, deps);
+  const ss = deps.ss ?? getActiveSpreadsheet();
+  invalidateCatalogCache(deps.cache);
+  const allItems = getCatalogItems(true, ss, deps.cache);
+  const activeCount = allItems.filter((i) => i.active).length;
+  return {
+    catalogHash: computeCatalogHash(allItems),
+    activeCount,
+    totalCount: allItems.length,
+  };
 }
 
 export function handleAdminPreviewCpiRefresh(
