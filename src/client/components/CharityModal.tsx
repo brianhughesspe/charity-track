@@ -8,11 +8,18 @@ import { IconClose } from './Icons';
 interface CharityModalProps {
   token: string;
   initial?: CharityRecord | null;
+  nested?: boolean;
   onClose: () => void;
   onSaved: (charity: CharityRecord) => void;
 }
 
-export function CharityModal({ token, initial, onClose, onSaved }: CharityModalProps) {
+export function CharityModal({
+  token,
+  initial,
+  nested = false,
+  onClose,
+  onSaved,
+}: CharityModalProps) {
   useScrollLock(true);
   const [name, setName] = useState(initial?.name || '');
   const [address, setAddress] = useState(initial?.address || '');
@@ -93,7 +100,7 @@ export function CharityModal({ token, initial, onClose, onSaved }: CharityModalP
   };
 
   return (
-    <div class={ui.modalBackdrop}>
+    <div class={nested ? ui.modalBackdropNested : ui.modalBackdrop}>
       <div class={`${ui.modalPanel} max-w-lg`}>
         <div class={ui.modalHeader}>
           <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -107,7 +114,7 @@ export function CharityModal({ token, initial, onClose, onSaved }: CharityModalP
         <div class="p-5 sm:p-6 space-y-5">
           {/* ProPublica IRS 501(c)(3) lookup */}
           <div class={`${ui.surfaceSubtle} p-3.5 space-y-2.5`}>
-            <div class="text-xs font-semibold text-slate-700">
+            <div class="text-xs font-semibold text-slate-700 dark:text-slate-300">
               Search US 501(c)(3) Database (ProPublica / IRS)
             </div>
             <div class="flex gap-2">
@@ -117,7 +124,7 @@ export function CharityModal({ token, initial, onClose, onSaved }: CharityModalP
                 onInput={(e) => setIrsQuery((e.target as HTMLInputElement).value)}
                 onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleIrsSearch())}
                 placeholder="e.g. Salvation Army, Red Cross…"
-                class="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                class={`${ui.input} !py-1.5 !text-xs flex-1`}
               />
               <input
                 type="text"
@@ -125,29 +132,29 @@ export function CharityModal({ token, initial, onClose, onSaved }: CharityModalP
                 maxLength={2}
                 onInput={(e) => setIrsState((e.target as HTMLInputElement).value.toUpperCase())}
                 placeholder="ST"
-                class="w-14 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-center uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                class={`${ui.input} !w-14 !px-2 !py-1.5 !text-xs text-center uppercase`}
               />
               <button
                 type="button"
                 disabled={irsLoading}
                 onClick={handleIrsSearch}
-                class="rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white px-3 py-1.5 text-xs font-semibold"
+                class={`${ui.btnPrimary} !px-3 !py-1.5 !text-xs shrink-0`}
               >
                 {irsLoading ? '…' : 'Search IRS'}
               </button>
             </div>
-            {irsNote && <div class="text-xs text-slate-600">{irsNote}</div>}
+            {irsNote && <div class={`text-xs ${ui.textSecondary}`}>{irsNote}</div>}
             {irsResults.length > 0 && (
-              <div class="max-h-44 overflow-y-auto rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
+              <div class={`max-h-44 overflow-y-auto overscroll-contain rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 ${ui.divider}`}>
                 {irsResults.map((r) => (
                   <button
                     key={r.rawEin}
                     type="button"
                     onClick={() => handlePickIrs(r)}
-                    class="w-full text-left px-3 py-2 hover:bg-emerald-50 transition"
+                    class="w-full text-left px-3 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition"
                   >
-                    <div class="text-xs font-semibold text-slate-900">{r.name}</div>
-                    <div class="text-[11px] text-slate-500">
+                    <div class="text-xs font-semibold text-slate-900 dark:text-slate-100">{r.name}</div>
+                    <div class="text-[11px] text-slate-500 dark:text-slate-400">
                       EIN {r.ein} · {[r.city, r.state].filter(Boolean).join(', ')}
                     </div>
                   </button>
@@ -157,55 +164,49 @@ export function CharityModal({ token, initial, onClose, onSaved }: CharityModalP
           </div>
 
           <form onSubmit={handleSubmit} class="space-y-4">
-            {error && (
-              <div class="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700">
-                {error}
-              </div>
-            )}
+            {error && <div class={ui.alertError}>{error}</div>}
 
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Charity Name *</label>
+              <label class={ui.label}>Charity Name *</label>
               <input
                 type="text"
                 required
                 value={name}
                 onInput={(e) => setName((e.target as HTMLInputElement).value)}
-                class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                class={ui.input}
               />
             </div>
 
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">
-                Address (Branch or HQ)
-              </label>
+              <label class={ui.label}>Address (Branch or HQ)</label>
               <input
                 type="text"
                 value={address}
                 onInput={(e) => setAddress((e.target as HTMLInputElement).value)}
                 placeholder="2270 N Clybourn Ave, Chicago, IL 60614"
-                class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                class={ui.input}
               />
             </div>
 
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">EIN (optional)</label>
+                <label class={ui.label}>EIN (optional)</label>
                 <input
                   type="text"
                   value={ein}
                   onInput={(e) => setEin((e.target as HTMLInputElement).value)}
                   placeholder="XX-XXXXXXX"
-                  class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  class={ui.input}
                 />
               </div>
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Default Type</label>
+                <label class={ui.label}>Default Type</label>
                 <select
                   value={defaultType}
                   onChange={(e) =>
                     setDefaultType((e.target as HTMLSelectElement).value as CharityDefaultType)
                   }
-                  class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  class={`${ui.select} w-full`}
                 >
                   <option value="both">Goods & Cash</option>
                   <option value="goods">Goods</option>
@@ -215,18 +216,10 @@ export function CharityModal({ token, initial, onClose, onSaved }: CharityModalP
             </div>
 
             <div class="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={onClose}
-                class="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-              >
+              <button type="button" onClick={onClose} class={ui.btnSecondary}>
                 Cancel
               </button>
-              <button
-                type="submit"
-                disabled={saving}
-                class="rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white"
-              >
+              <button type="submit" disabled={saving} class={ui.btnPrimary}>
                 {saving ? 'Saving…' : 'Save Charity'}
               </button>
             </div>

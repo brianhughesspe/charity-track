@@ -1,16 +1,25 @@
 import { useEffect } from 'preact/hooks';
 
+let lockCount = 0;
+let savedOverflow = '';
+
 /**
- * Locks background document scrolling while a modal is mounted so touch/wheel
- * scrolling inside modals never bleeds into the page underneath.
+ * Reference-counted body scroll lock so nested modals closing in any order
+ * never leave scrolling stuck or unlock prematurely while a parent modal is open.
  */
 export function useScrollLock(active = true): void {
   useEffect(() => {
     if (!active || typeof document === 'undefined') return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (lockCount === 0) {
+      savedOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+    lockCount++;
     return () => {
-      document.body.style.overflow = prev;
+      lockCount = Math.max(0, lockCount - 1);
+      if (lockCount === 0) {
+        document.body.style.overflow = savedOverflow;
+      }
     };
   }, [active]);
 }

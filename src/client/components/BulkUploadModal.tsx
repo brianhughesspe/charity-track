@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import type {
   CatalogItem,
   CharityRecord,
@@ -15,6 +15,7 @@ import { IconClose, IconTrash } from './Icons';
 interface BulkUploadModalProps {
   charities: CharityRecord[];
   catalog: CatalogItem[];
+  selectedCharityId?: string;
   onClose: () => void;
   onRequestNewCharity: () => void;
   onSaveBulk: (inputs: DonationInput[]) => Promise<void>;
@@ -23,13 +24,18 @@ interface BulkUploadModalProps {
 export function BulkUploadModal({
   charities,
   catalog,
+  selectedCharityId,
   onClose,
   onRequestNewCharity,
   onSaveBulk,
 }: BulkUploadModalProps) {
   useScrollLock(true);
   const activeCharities = charities.filter((c) => !c.archived);
-  const [charityId, setCharityId] = useState(activeCharities[0]?.charityId || '');
+  const [charityId, setCharityId] = useState(selectedCharityId || activeCharities[0]?.charityId || '');
+
+  useEffect(() => {
+    if (selectedCharityId) setCharityId(selectedCharityId);
+  }, [selectedCharityId]);
   const [donationDate, setDonationDate] = useState(todayIsoDate());
   const [defaultQuality, setDefaultQuality] = useState<GoodsQuality>('High');
   const [rawText, setRawText] = useState('');
@@ -43,9 +49,16 @@ export function BulkUploadModal({
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    if (file.size > 1024 * 1024) {
+      setError('List file is too large (max 1 MB).');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       setRawText(String(reader.result || ''));
+    };
+    reader.onerror = () => {
+      setError('Could not read uploaded file.');
     };
     reader.readAsText(file);
   };
@@ -77,22 +90,39 @@ export function BulkUploadModal({
   const batchTotal = useMemo(
     () =>
       round2(
-        includedRows.reduce((sum, r) => sum + round2((Number(r.quantity) || 0) * (Number(r.unitFmv) || 0)), 0)
+        includedRows.reduce((sum, r) => {
+          const q = Number.isInteger(r.quantity) && r.quantity > 0 ? r.quantity : 0;
+          const f = Number.isFinite(r.unitFmv) && r.unitFmv > 0 ? r.unitFmv : 0;
+          return sum + round2(q * f);
+        }, 0)
       ),
     [includedRows]
   );
 
   const handleSave = async () => {
     setError('');
+    if (!donationDate || !/^\d{4}-\d{2}-\d{2}$/.test(donationDate)) {
+      setError('Please enter a valid donation date.');
+      return;
+    }
     if (includedRows.length === 0) {
       setError('Select at least one item to save.');
       return;
     }
     const invalidRow = includedRows.find(
-      (r) => !r.itemName.trim() || !Number.isInteger(r.quantity) || r.quantity < 1 || r.unitFmv <= 0
+      (r) =>
+        !r.itemName.trim() ||
+        !Number.isInteger(r.quantity) ||
+        r.quantity < 1 ||
+        r.quantity > 10000 ||
+        !Number.isFinite(r.unitFmv) ||
+        r.unitFmv < 0.01 ||
+        r.unitFmv > 100000
     );
     if (invalidRow) {
-      setError(`Check "${invalidRow.itemName || invalidRow.rawLine}": quantity must be >= 1 and unit FMV > $0.`);
+      setError(
+        `Check "${invalidRow.itemName || invalidRow.rawLine}": quantity must be 1–10,000 and unit FMV must be $0.01–$100,000.`
+      );
       return;
     }
 
@@ -324,8 +354,9 @@ export function BulkUploadModal({
                           type="number"
                           min={1}
                           max={10000}
+                          step={1}
                           aria-label="Quantity"
-                          value={r.quantity}
+                          value={r.quantity || ''}
                           onInput={(e) =>
                             updateRow(r.id, { quantity: Number((e.target as HTMLInputElement).value) || 0 })
                           }

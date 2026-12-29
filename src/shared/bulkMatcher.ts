@@ -57,15 +57,41 @@ function tokenize(text: string): string[] {
  * - "- 4 hardcover books (medium)"
  * - "Dress Shirt, 3, High"
  */
+const UNIT_WORDS = new Set(['inch', 'inches', 'in', 'ft', 'foot', 'feet', 'gb', 'mb', 'tb', 'lb', 'lbs', 'oz', 'qt', 'gal', 'mm', 'cm', 'w', 'v', 'disc', 'piece', 'pc']);
+
+function splitCsvLine(line: string, delim: string): string[] {
+  if (delim === '\t') return line.split('\t').map((p) => p.trim());
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
 export function parseBulkLines(rawText: string): ParsedBulkLine[] {
   const lines = rawText.split(/\r?\n/);
   const out: ParsedBulkLine[] = [];
+  let seenFirstNonEmpty = false;
 
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i].trim();
     if (!line) continue;
-    // Skip common CSV header row
-    if (i === 0 && /^(item|description|donated\s*items?)\s*[,\t]/i.test(line)) continue;
+    // Skip common CSV header on first non-empty line
+    if (!seenFirstNonEmpty) {
+      seenFirstNonEmpty = true;
+      if (/^(item|description|donated\s*items?)\s*[,\t]/i.test(line)) continue;
+    }
 
     // Strip leading bullets or numbering ("- ", "* ", "• ", "1. ", "1) ")
     line = line.replace(/^(?:[-*•]+|\d+[.)])\s+/, '').trim();
@@ -78,21 +104,25 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
     // Check CSV/TSV format: "Item, Qty[, Quality]"
     const delim = line.includes('\t') ? '\t' : line.includes(',') ? ',' : '';
     if (delim) {
-      const parts = line.split(delim).map((p) => p.trim().replace(/^"|"$/g, ''));
+      const parts = splitCsvLine(line, delim);
       if (parts.length >= 2) {
         const p1Num = Number(parts[0]);
         const p2Num = Number(parts[1]);
+        const parseQual = (s?: string): GoodsQuality | undefined => {
+          const q = (s || '').toLowerCase();
+          if (q === 'high') return 'High';
+          if (q === 'medium' || q === 'med') return 'Medium';
+          if (q === 'custom') return 'Custom';
+          return undefined;
+        };
         if (Number.isInteger(p2Num) && p2Num >= 1 && p2Num <= 10000) {
           itemQuery = parts[0];
           quantity = p2Num;
-          if (parts[2]) {
-            const q = parts[2].toLowerCase();
-            if (q === 'high') qualityOverride = 'High';
-            else if (q === 'medium' || q === 'med') qualityOverride = 'Medium';
-          }
+          qualityOverride = parseQual(parts[2]);
         } else if (Number.isInteger(p1Num) && p1Num >= 1 && p1Num <= 10000 && parts[1]) {
           quantity = p1Num;
           itemQuery = parts[1];
+          qualityOverride = parseQual(parts[2]);
         }
       }
     }
@@ -113,15 +143,25 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
         itemQuery = itemQuery.slice(0, trailQty.index).trim();
       }
     } else {
-      // Leading "3 dress shirts" or "3x dress shirts"
-      const leadQty = /^(\d+)\s*[x×]?\s+(.+)$/i.exec(itemQuery);
+      // Leading "3 dress shirts" or "3x dress shirts" (skip dimension prefixes like "42 inch TV")
+      const leadQty = /^(\d+)\s*([x×])?\s+(.+)$/i.exec(itemQuery);
       if (leadQty) {
         const n = Number(leadQty[1]);
-        if (Number.isInteger(n) && n >= 1 && n <= 10000) {
+        const rest = leadQty[3].trim();
+        const firstWord = rest.split(/\s+/)[0]?.toLowerCase().replace(/[^a-z]/g, '') || '';
+        const isDimension = !leadQty[2] && UNIT_WORDS.has(firstWord);
+        if (!isDimension && Number.isInteger(n) && n >= 1 && n <= 10000) {
           quantity = n;
-          itemQuery = leadQty[2].trim();
+          itemQuery = rest;
         }
       }
+    }
+
+    // Check quality suffix again in case "(medium) (2)" had qty after quality
+    const qualAfter = /\((high|medium|med)\)\s*$/i.exec(itemQuery);
+    if (qualAfter) {
+      qualityOverride = qualAfter[1].toLowerCase().startsWith('h') ? 'High' : 'Medium';
+      itemQuery = itemQuery.slice(0, qualAfter.index).trim();
     }
 
     if (itemQuery) {

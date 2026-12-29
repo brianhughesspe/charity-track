@@ -115,11 +115,9 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
 
         <div class="flex-1 bg-slate-100 dark:bg-slate-950 overflow-auto overscroll-contain flex items-center justify-center min-h-[420px] p-4">
           {loading ? (
-            <div class="text-sm text-slate-500">Loading receipt…</div>
+            <div class={`text-sm ${ui.textMuted}`}>Loading receipt…</div>
           ) : error ? (
-            <div class="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700 max-w-md text-center">
-              {error}
-            </div>
+            <div class={`${ui.alertError} max-w-md text-center`}>{error}</div>
           ) : parsed.kind === 'drive' && blobUrl ? (
             isImageBlob ? (
               <img
@@ -131,16 +129,12 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
               <iframe
                 src={blobUrl}
                 title={filename}
-                class="w-full h-[75vh] rounded-lg border border-slate-200 bg-white"
+                class="w-full h-[75vh] rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
               />
             ) : (
               <div class="text-center space-y-3">
-                <p class="text-sm text-slate-600">Preview unavailable for this file type.</p>
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  class="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-sm font-semibold text-white"
-                >
+                <p class={`text-sm ${ui.textSecondary}`}>Preview unavailable for this file type.</p>
+                <button type="button" onClick={handleDownload} class={ui.btnPrimary}>
                   Download {filename}
                 </button>
               </div>
@@ -156,11 +150,11 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
               <iframe
                 src={embedUrl || parsed.raw}
                 title={filename}
-                class="w-full h-[75vh] rounded-lg border border-slate-200 bg-white"
+                class="w-full h-[75vh] rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
               />
             )
           ) : (
-            <div class="text-sm text-slate-600">No viewable file attached.</div>
+            <div class={`text-sm ${ui.textSecondary}`}>No viewable file attached.</div>
           )}
         </div>
       </div>

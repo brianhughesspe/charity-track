@@ -94,6 +94,11 @@ function charityToRow(c: CharityRecord): unknown[] {
   ];
 }
 
+const MONTH_MAP: Record<string, string> = {
+  jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+  jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
+};
+
 export function formatDateYmd(raw: unknown): string {
   if (raw === null || raw === undefined || raw === '') return '';
   if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
@@ -113,6 +118,13 @@ export function formatDateYmd(raw: unknown): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
   const isoPrefix = /^(\d{4}-\d{2}-\d{2})T/.exec(str);
   if (isoPrefix) return isoPrefix[1];
+  // Parse literal month/day/year from verbose JS Date strings without local TZ shift
+  const verbose = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{4})\b/i.exec(str);
+  if (verbose) {
+    const mm = MONTH_MAP[verbose[1].toLowerCase()];
+    const dd = verbose[2].padStart(2, '0');
+    return `${verbose[3]}-${mm}-${dd}`;
+  }
   const parsed = new Date(str);
   if (!Number.isNaN(parsed.getTime())) {
     const y = parsed.getFullYear();

@@ -1,3 +1,4 @@
+import { ui } from '../ui';
 import { BrandLogo } from './BrandLogo';
 
 interface LoginViewProps {
@@ -9,7 +10,7 @@ interface LoginViewProps {
 
 export function LoginView({ loading, error, loginUrl, onSignIn }: LoginViewProps) {
   const buttonClass =
-    'w-full flex items-center justify-center gap-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-medium py-3 px-4 transition shadow-sm cursor-pointer';
+    'w-full flex items-center justify-center gap-3 rounded-xl bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-700 disabled:opacity-60 text-white font-medium py-3 px-4 transition shadow-sm cursor-pointer';
   const googleIcon = (
     <svg class="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
       <path
@@ -52,11 +53,7 @@ export function LoginView({ loading, error, loginUrl, onSignIn }: LoginViewProps
           stay completely private to your account.
         </p>
 
-        {error && (
-          <div class="mb-5 rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700">
-            {error}
-          </div>
-        )}
+        {error && <div class={`mb-5 ${ui.alertError}`}>{error}</div>}
 
         {loginUrl && !loading ? (
           <a href={loginUrl} target="_top" rel="noopener" class={buttonClass}>

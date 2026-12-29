@@ -41,6 +41,8 @@ export const ui = {
   // Modals (solid translucent backdrop — prevents GPU scroll flicker)
   modalBackdrop:
     'fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4',
+  modalBackdropNested:
+    'fixed inset-0 z-[60] bg-slate-950/60 flex items-center justify-center p-3 sm:p-4',
   modalPanel:
     'w-full bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 max-h-[92vh] overflow-y-auto overscroll-contain',
   modalHeader:

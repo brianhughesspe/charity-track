@@ -89,6 +89,7 @@ export function App() {
     undefined
   );
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkCharityId, setBulkCharityId] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<DonationRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [viewerDonation, setViewerDonation] = useState<DonationRecord | null>(null);
@@ -387,28 +388,43 @@ export function App() {
     }
   };
 
+  // All hooks MUST run unconditionally before any early return (Rules of Hooks)
+  const availableYears = workspace?.availableYears ?? [currentYear];
+  const activeYear = availableYears.includes(taxYear) ? taxYear : availableYears[0];
+  const yearDonations = useMemo(
+    () => (workspace ? workspace.donations.filter((d) => d.taxYear === activeYear) : []),
+    [workspace, activeYear]
+  );
+  const summary = useMemo(() => computeClientSummary(yearDonations), [yearDonations]);
+
   const handleSaveBulk = async (inputs: DonationInput[]) => {
     if (!workspace || inputs.length === 0) return;
-    // Chunk into sequential 50-item batches via writeQueue
     const savedAll: DonationRecord[] = [];
-    for (let i = 0; i < inputs.length; i += 50) {
-      const chunk = inputs.slice(i, i + 50);
-      const res = await api.donationSaveBatch(token, chunk);
-      savedAll.push(...res.saved);
+    setPendingWrites((c) => c + 1);
+    try {
+      for (let i = 0; i < inputs.length; i += 50) {
+        const chunk = inputs.slice(i, i + 50);
+        const res = await api.donationSaveBatch(token, chunk);
+        savedAll.push(...res.saved);
+      }
+    } finally {
+      setPendingWrites((c) => Math.max(0, c - 1));
+      if (savedAll.length > 0) {
+        setWorkspace((cur) => {
+          if (!cur) return cur;
+          const merged = [...savedAll, ...cur.donations].sort((a, b) =>
+            b.donationDate.localeCompare(a.donationDate)
+          );
+          const updated: CachedWorkspace = {
+            ...cur,
+            availableYears: computeAvailableYears(merged),
+            donations: merged,
+          };
+          clientCache.setWorkspace(updated);
+          return updated;
+        });
+      }
     }
-    setWorkspace((cur) => {
-      if (!cur) return cur;
-      const merged = [...savedAll, ...cur.donations].sort((a, b) =>
-        b.donationDate.localeCompare(a.donationDate)
-      );
-      const updated: CachedWorkspace = {
-        ...cur,
-        availableYears: computeAvailableYears(merged),
-        donations: merged,
-      };
-      clientCache.setWorkspace(updated);
-      return updated;
-    });
     showToast(`Added ${savedAll.length} donations.`);
   };
 
@@ -485,13 +501,6 @@ export function App() {
 
   const me: AuthMeResponse = workspace.me;
   const charities = workspace.charities;
-  const availableYears = workspace.availableYears;
-  const activeYear = availableYears.includes(taxYear) ? taxYear : availableYears[0];
-  const yearDonations = useMemo(
-    () => workspace.donations.filter((d) => d.taxYear === activeYear),
-    [workspace.donations, activeYear]
-  );
-  const summary = useMemo(() => computeClientSummary(yearDonations), [yearDonations]);
 
   const navItems = [
     { id: 'donations' as const, label: 'Donations', icon: IconDonations },
@@ -655,10 +664,22 @@ export function App() {
         />
       )}
 
+      {bulkOpen && (
+        <BulkUploadModal
+          charities={charities}
+          catalog={catalog}
+          selectedCharityId={bulkCharityId}
+          onClose={() => setBulkOpen(false)}
+          onRequestNewCharity={() => setCharityModalTarget(null)}
+          onSaveBulk={handleSaveBulk}
+        />
+      )}
+
       {charityModalTarget !== undefined && (
         <CharityModal
           token={token}
           initial={charityModalTarget}
+          nested={Boolean(donationModalForm || bulkOpen)}
           onClose={() => setCharityModalTarget(undefined)}
           onSaved={(saved) => {
             setCharityModalTarget(undefined);
@@ -672,18 +693,11 @@ export function App() {
             if (donationModalForm) {
               setDonationModalForm((prev) => (prev ? { ...prev, charityId: saved.charityId } : prev));
             }
+            if (bulkOpen) {
+              setBulkCharityId(saved.charityId);
+            }
             showToast(`Saved ${saved.name}.`);
           }}
-        />
-      )}
-
-      {bulkOpen && (
-        <BulkUploadModal
-          charities={charities}
-          catalog={catalog}
-          onClose={() => setBulkOpen(false)}
-          onRequestNewCharity={() => setCharityModalTarget(null)}
-          onSaveBulk={handleSaveBulk}
         />
       )}
 
@@ -720,7 +734,7 @@ export function App() {
       )}
 
       {toast && (
-        <div class="fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-24 z-50 rounded-xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-2.5 text-xs font-medium shadow-lg border border-slate-700/60">
+        <div class="fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-24 z-[70] rounded-xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-2.5 text-xs font-medium shadow-lg border border-slate-700/60">
           {toast}
         </div>
       )}
