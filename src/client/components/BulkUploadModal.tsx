@@ -198,10 +198,12 @@ export function BulkUploadModal({
   const mergeSummary = useMemo(() => {
     let newLines = 0;
     let combinedRows = 0;
+    let validRows = 0;
     const updatedLineIds = new Set<string>();
     for (const r of includedRows) {
       const p = mergePreview[r.id];
       if (!p) continue;
+      validRows++;
       if (p.kind === 'update') {
         updatedLineIds.add(p.targetLineId);
       } else if (p.mergedWithEarlierBulkRow) {
@@ -210,7 +212,7 @@ export function BulkUploadModal({
         newLines++;
       }
     }
-    return { newLines, updatedLines: updatedLineIds.size, combinedRows };
+    return { newLines, updatedLines: updatedLineIds.size, combinedRows, validRows };
   }, [mergePreview, includedRows]);
   const batchTotal = useMemo(
     () =>
@@ -495,19 +497,23 @@ export function BulkUploadModal({
                             </span>
                             {r.included && mergePreview[r.id] && (() => {
                               const plan = mergePreview[r.id];
+                              const overflows = plan.unclampedNextQty > 10000;
+                              const badgeCls = overflows
+                                ? 'text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800 tabular-nums'
+                                : 'text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 tabular-nums';
                               if (plan.kind === 'update') {
                                 return (
-                                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 tabular-nums">
+                                  <span class={badgeCls}>
                                     {plan.restoredFromZero
-                                      ? `Restores qty (${plan.previousQty} → ${plan.nextQty})`
-                                      : `Updates qty (${plan.previousQty} → ${plan.nextQty})`}
+                                      ? `Restores qty (${plan.previousQty} → ${plan.unclampedNextQty})`
+                                      : `Updates qty (${plan.previousQty} → ${plan.unclampedNextQty})`}
                                   </span>
                                 );
                               }
                               if (plan.mergedWithEarlierBulkRow) {
                                 return (
-                                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 tabular-nums">
-                                    Combines ({plan.previousQty} → {plan.nextQty})
+                                  <span class={badgeCls}>
+                                    Combines ({plan.previousQty} → {plan.unclampedNextQty})
                                   </span>
                                 );
                               }
@@ -800,9 +806,9 @@ export function BulkUploadModal({
                       `${mergeSummary.updatedLines} existing updated`}
                   </div>
                 )}
-                {!isBasketMode && mergeSummary.combinedRows > 0 && (
+                {!isBasketMode && mergeSummary.combinedRows > 0 && mergeSummary.validRows === includedRows.length && (
                   <div class={`text-[11px] ${ui.textMuted}`}>
-                    {includedRows.length} rows → {mergeSummary.newLines} combined line
+                    {mergeSummary.validRows} rows → {mergeSummary.newLines} combined line
                     {mergeSummary.newLines === 1 ? '' : 's'}
                   </div>
                 )}
@@ -823,7 +829,8 @@ export function BulkUploadModal({
                       ? `Add ${includedRows.length} Item${includedRows.length === 1 ? '' : 's'} to Basket`
                       : (() => {
                           const saveCount =
-                            mergeSummary.combinedRows > 0
+                            mergeSummary.combinedRows > 0 &&
+                            mergeSummary.validRows === includedRows.length
                               ? mergeSummary.newLines
                               : includedRows.length;
                           return `Save ${saveCount} Item${saveCount === 1 ? '' : 's'}`;
