@@ -367,7 +367,7 @@ export function BulkUploadModal({
                                   : r.unitFmv;
                             updateRow(r.id, { quality: q, unitFmv: nextFmv });
                           }}
-                          class={`${ui.select} !py-1.5 !px-2 !text-xs`}
+                          class={`${ui.select} !py-1.5 !pl-2 !pr-8 !text-xs`}
                         >
                           <option value="High">High</option>
                           <option value="Medium">Med</option>

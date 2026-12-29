@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { CharityRecord, DonationRecord, DonationType } from '../../shared/types';
 import { parseReceiptRef } from '../../shared/receiptRef';
-import { formatCurrency, formatDisplayDate } from '../state';
+import { formatCurrency, formatDisplayDate, sortCharitiesAlpha } from '../state';
 import { ui } from '../ui';
+import { CharityMultiSelect } from './CharityMultiSelect';
 import { IconChevronDown, IconEdit, IconReceipt, IconTrash } from './Icons';
 
 interface DonationsTabProps {
@@ -28,10 +29,12 @@ export function DonationsTab({
   onAddFirst,
   onCopyToast,
 }: DonationsTabProps) {
-  const [charityFilter, setCharityFilter] = useState<string>('all');
+  const [selectedCharityIds, setSelectedCharityIds] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const [groupByCharity, setGroupByCharity] = useState(true);
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+
+  const sortedCharities = useMemo(() => sortCharitiesAlpha(charities), [charities]);
 
   const charityMap = useMemo(() => {
     const m = new Map<string, CharityRecord>();
@@ -39,11 +42,19 @@ export function DonationsTab({
     return m;
   }, [charities]);
 
+  // Prune stale charity IDs if a charity is reconciled or removed
+  useEffect(() => {
+    setSelectedCharityIds((prev) => {
+      const pruned = prev.filter((id) => charityMap.has(id));
+      return pruned.length === prev.length ? prev : pruned;
+    });
+  }, [charityMap]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return donations.filter((d) => {
       if (typeFilter !== 'all' && d.type !== typeFilter) return false;
-      if (charityFilter !== 'all' && d.charityId !== charityFilter) return false;
+      if (selectedCharityIds.length > 0 && !selectedCharityIds.includes(d.charityId)) return false;
       if (q) {
         const charityName = charityMap.get(d.charityId)?.name.toLowerCase() || '';
         const hay = `${d.itemName} ${d.category} ${d.paymentType} ${d.receiptRef} ${d.notes} ${charityName}`.toLowerCase();
@@ -51,7 +62,7 @@ export function DonationsTab({
       }
       return true;
     });
-  }, [donations, typeFilter, charityFilter, search, charityMap]);
+  }, [donations, typeFilter, selectedCharityIds, search, charityMap]);
 
   const grouped = useMemo(() => {
     const map = new Map<
@@ -214,19 +225,11 @@ export function DonationsTab({
             </button>
           </div>
 
-          <select
-            aria-label="Filter by charity"
-            value={charityFilter}
-            onChange={(e) => setCharityFilter((e.target as HTMLSelectElement).value)}
-            class={`${ui.select} !py-1.5 !text-xs w-full sm:flex-1 sm:min-w-[160px]`}
-          >
-            <option value="all">All Charities</option>
-            {charities.map((c) => (
-              <option key={c.charityId} value={c.charityId}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          <CharityMultiSelect
+            charities={sortedCharities}
+            selectedIds={selectedCharityIds}
+            onChange={setSelectedCharityIds}
+          />
         </div>
       </div>
 

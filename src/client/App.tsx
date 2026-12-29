@@ -25,6 +25,7 @@ import {
   createInitialDonationForm,
   downloadBase64Pdf,
   normalizeYmdDate,
+  sortCharitiesAlpha,
   type DonationFormState,
 } from './state';
 import { BrandLogo } from './components/BrandLogo';
@@ -292,9 +293,14 @@ export function App() {
     }
   };
 
+  const sortedCharities = useMemo(
+    () => (workspace ? sortCharitiesAlpha(workspace.charities) : []),
+    [workspace?.charities]
+  );
+
   const openAddDonation = (prefill?: Partial<DonationFormState>) => {
     const defaultCharityId =
-      workspace?.charities.find((c) => !c.archived)?.charityId || '';
+      sortedCharities.find((c) => !c.archived)?.charityId || '';
     setDonationModalForm({
       ...createInitialDonationForm(defaultCharityId),
       ...prefill,
@@ -642,7 +648,7 @@ export function App() {
   }
 
   const me: AuthMeResponse = workspace.me;
-  const charities = workspace.charities;
+  const charities = sortedCharities;
 
   const navItems = [
     { id: 'donations' as const, label: 'Donations', icon: IconDonations },
@@ -722,6 +728,19 @@ export function App() {
             charities={charities}
             donations={yearDonations}
             onAddCharity={() => setCharityModalTarget(null)}
+            onDonateCharity={(c) => {
+              if (
+                c.charityId.startsWith('temp-charity-') &&
+                !pendingCharityIdsRef.current.has(c.charityId)
+              ) {
+                showToast('Still saving this charity—try again in a moment.');
+                return;
+              }
+              openAddDonation({
+                charityId: c.charityId,
+                type: c.defaultType === 'cash' ? 'cash' : 'goods',
+              });
+            }}
             onEditCharity={(c) => {
               if (c.charityId.startsWith('temp-charity-')) {
                 showToast('Still saving this charity—try again in a moment.');

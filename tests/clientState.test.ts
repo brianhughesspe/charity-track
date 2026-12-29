@@ -6,9 +6,10 @@ import {
   isHttpUrl,
   launchOAuthFlow,
   resetForSaveAndAddAnother,
+  sortCharitiesAlpha,
 } from '../src/client/state';
 import { buildCatalogTree } from '../src/shared/catalogTree';
-import type { CatalogItem, DonationRecord } from '../src/shared/types';
+import type { CatalogItem, CharityRecord, DonationRecord } from '../src/shared/types';
 
 describe('client state helpers', () => {
   it('recomputes KPI totals accurately on add/edit/delete', () => {
@@ -85,5 +86,16 @@ describe('client state helpers', () => {
     expect(node.items[0].item).toBe('End Table');
     expect(isHttpUrl('https://drive.google.com/file/d/abc')).toBe(true);
     expect(isHttpUrl('20260217_DAFGiving360.pdf')).toBe(false);
+  });
+
+  it('sorts charities alphabetically case-insensitively without mutating input', () => {
+    const raw: CharityRecord[] = [
+      { charityId: '3', userId: 'u1', name: 'Salvation Army', address: '', ein: '', defaultType: 'goods', archived: false, createdAt: '' },
+      { charityId: '1', userId: 'u1', name: 'american Red Cross', address: '', ein: '', defaultType: 'cash', archived: false, createdAt: '' },
+      { charityId: '2', userId: 'u1', name: 'Goodwill', address: '', ein: '', defaultType: 'both', archived: false, createdAt: '' },
+    ];
+    const sorted = sortCharitiesAlpha(raw);
+    expect(sorted.map((c) => c.name)).toEqual(['american Red Cross', 'Goodwill', 'Salvation Army']);
+    expect(raw.map((c) => c.name)).toEqual(['Salvation Army', 'american Red Cross', 'Goodwill']);
   });
 });
