@@ -64,23 +64,29 @@ export function AdminPanel({
   };
 
   const handleResolve = async (s: CatalogSuggestion, action: 'promote' | 'dismiss') => {
-    const prev = suggestions;
-    const next = suggestions.filter((x) => x.suggestionId !== s.suggestionId);
-    setSuggestions(next);
-    onSuggestionsCountChanged(next.length);
+    setSuggestions((cur) => {
+      const next = cur.filter((x) => x.suggestionId !== s.suggestionId);
+      onSuggestionsCountChanged(next.length);
+      return next;
+    });
     setStatusMsg(
       action === 'promote'
-        ? `Promoted "${s.itemName}" to Valuation Guide.`
+        ? `Promoting "${s.itemName}" to Valuation Guide…`
         : `Dismissed "${s.itemName}".`
     );
     try {
       await api.adminResolveSuggestion(token, s.suggestionId, action);
       if (action === 'promote') {
         onCatalogMutated();
+        setStatusMsg(`Promoted "${s.itemName}" to Valuation Guide.`);
       }
     } catch (err) {
-      setSuggestions(prev);
-      onSuggestionsCountChanged(prev.length);
+      setSuggestions((cur) => {
+        if (cur.some((x) => x.suggestionId === s.suggestionId)) return cur;
+        const restored = [s, ...cur];
+        onSuggestionsCountChanged(restored.length);
+        return restored;
+      });
       setStatusMsg(err instanceof Error ? err.message : 'Failed to update suggestion.');
     }
   };

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type {
   CatalogItem,
   CharityRecord,
@@ -132,10 +132,17 @@ export function DonationModal({
     }
   };
 
-  // Sync newly created charity selected from CharityModal while DonationModal is open
+  // Sync newly created charity selected from CharityModal without clobbering manual dropdown changes
+  const prevInitialCharityIdRef = useRef(initialForm.charityId);
   useEffect(() => {
-    if (initialForm.charityId && initialForm.charityId !== form.charityId) {
-      setForm((prev) => ({ ...prev, charityId: initialForm.charityId }));
+    const prevPropId = prevInitialCharityIdRef.current;
+    prevInitialCharityIdRef.current = initialForm.charityId;
+    if (initialForm.charityId !== prevPropId) {
+      setForm((prev) =>
+        !prev.charityId || prev.charityId === prevPropId
+          ? { ...prev, charityId: initialForm.charityId }
+          : prev
+      );
     }
   }, [initialForm.charityId]);
 
@@ -496,7 +503,7 @@ export function DonationModal({
               {formatCurrency(liveTotal)}
             </span>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center justify-end gap-2">
             <button type="button" onClick={onClose} class={ui.btnSecondary}>
               Cancel
             </button>

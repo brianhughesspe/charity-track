@@ -188,13 +188,13 @@ export function DonationsTab({
 
         <div class="flex flex-col sm:flex-row sm:items-center gap-2">
           <div class="flex items-center gap-2 w-full sm:w-auto">
-            <div class="grid grid-cols-3 sm:inline-flex flex-1 sm:flex-none rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+            <div class="grid grid-cols-3 sm:inline-flex flex-1 min-w-0 sm:flex-none rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
               {(['all', 'goods', 'cash'] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => onTypeFilterChange(t)}
-                  class={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-semibold capitalize transition text-center ${
+                  class={`px-1.5 sm:px-3 py-1 rounded-lg text-xs font-semibold capitalize transition text-center whitespace-nowrap ${
                     typeFilter === t
                       ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -208,7 +208,7 @@ export function DonationsTab({
             <button
               type="button"
               onClick={() => setGroupByCharity((v) => !v)}
-              class={`${ui.btnSecondary} !py-1.5 !px-3 !text-xs flex-1 sm:flex-none whitespace-nowrap`}
+              class={`${ui.btnSecondary} !py-1.5 !px-3 !text-xs shrink-0 whitespace-nowrap`}
             >
               {groupByCharity ? 'By Charity' : 'Chronological'}
             </button>

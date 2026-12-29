@@ -6,6 +6,7 @@ interface KpiStripProps {
   taxYear: number;
   summary: YearSummary;
   typeFilter: 'all' | DonationType;
+  isOnDonationsTab: boolean;
   onSelectTypeFilter: (type: 'all' | DonationType) => void;
 }
 
@@ -13,13 +14,16 @@ export function KpiStrip({
   taxYear,
   summary,
   typeFilter,
+  isOnDonationsTab,
   onSelectTypeFilter,
 }: KpiStripProps) {
   const handlePick = (target: 'all' | DonationType) => {
     if (target === 'all') {
       onSelectTypeFilter('all');
+    } else if (isOnDonationsTab && typeFilter === target) {
+      onSelectTypeFilter('all');
     } else {
-      onSelectTypeFilter(typeFilter === target ? 'all' : target);
+      onSelectTypeFilter(target);
     }
   };
 
@@ -30,6 +34,7 @@ export function KpiStrip({
         <button
           type="button"
           onClick={() => handlePick('all')}
+          aria-pressed={typeFilter === 'all'}
           class="w-full text-left block"
         >
           <div class="flex items-center justify-between">

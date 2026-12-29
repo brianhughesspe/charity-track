@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import type { CharityDefaultType, CharityInput, CharityRecord, IrsCharitySummary } from '../../shared/types';
+import { validateCharityInput } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
 import { api } from '../api';
 import { ui } from '../ui';
@@ -80,19 +81,19 @@ export function CharityModal({
   const handleSubmit = (e: Event) => {
     e.preventDefault();
     setError('');
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      setError('Charity name is required.');
-      return;
-    }
-    const payload: CharityInput = {
+    const rawPayload: CharityInput = {
       ...(initial?.charityId ? { charityId: initial.charityId } : {}),
-      name: trimmedName,
+      name: name.trim(),
       address: address.trim(),
       ein: ein.trim(),
       defaultType,
     };
-    onSubmitCharity(payload);
+    const validated = validateCharityInput(rawPayload);
+    if (!validated.valid) {
+      setError(validated.errors.join(' '));
+      return;
+    }
+    onSubmitCharity(validated.sanitized);
   };
 
   return (

@@ -85,7 +85,9 @@ export function App() {
   const [catalog, setCatalog] = useState<CatalogItem[]>(cachedCat?.items ?? []);
   const [catalogHash, setCatalogHash] = useState<string>(cachedCat?.hash ?? '');
   const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
-  const [pendingWrites, setPendingWrites] = useState<number>(0);
+  const [queuePendingWrites, setQueuePendingWrites] = useState<number>(0);
+  const [manualPendingWrites, setManualPendingWrites] = useState<number>(0);
+  const pendingWrites = queuePendingWrites + manualPendingWrites;
   const pendingCharityIdsRef = useRef<Map<string, Promise<CharityRecord>>>(new Map());
 
   const [donationModalForm, setDonationModalForm] = useState<DonationFormState | null>(null);
@@ -129,7 +131,7 @@ export function App() {
           return res.saved;
         },
         50,
-        (count) => setPendingWrites(count)
+        (count) => setQueuePendingWrites(count)
       ),
     [token]
   );
@@ -351,16 +353,23 @@ export function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    const previousWs = workspace;
-    const exists = workspace.donations.some((d) => d.donationId === tempId);
-    const nextDonations = exists
-      ? workspace.donations.map((d) => (d.donationId === tempId ? optimisticRecord : d))
-      : [optimisticRecord, ...workspace.donations];
-    nextDonations.sort((a, b) => b.donationDate.localeCompare(a.donationDate));
-    saveWorkspace({
-      ...workspace,
-      availableYears: computeAvailableYears(nextDonations),
-      donations: nextDonations,
+    const existingDonation = payload.donationId
+      ? workspace.donations.find((d) => d.donationId === payload.donationId)
+      : undefined;
+    setWorkspace((cur) => {
+      if (!cur) return cur;
+      const exists = cur.donations.some((d) => d.donationId === tempId);
+      const nextDonations = exists
+        ? cur.donations.map((d) => (d.donationId === tempId ? optimisticRecord : d))
+        : [optimisticRecord, ...cur.donations];
+      nextDonations.sort((a, b) => b.donationDate.localeCompare(a.donationDate));
+      const updated: CachedWorkspace = {
+        ...cur,
+        availableYears: computeAvailableYears(nextDonations),
+        donations: nextDonations,
+      };
+      clientCache.setWorkspace(updated);
+      return updated;
     });
 
     if (!keepOpen) setDonationModalForm(null);
@@ -388,7 +397,19 @@ export function App() {
       });
       showToast('Donation saved.');
     } catch (err) {
-      saveWorkspace(previousWs);
+      setWorkspace((cur) => {
+        if (!cur) return cur;
+        const rolledBackDonations = existingDonation
+          ? cur.donations.map((d) => (d.donationId === tempId ? existingDonation : d))
+          : cur.donations.filter((d) => d.donationId !== tempId);
+        const rolledBack: CachedWorkspace = {
+          ...cur,
+          availableYears: computeAvailableYears(rolledBackDonations),
+          donations: rolledBackDonations,
+        };
+        clientCache.setWorkspace(rolledBack);
+        return rolledBack;
+      });
       const msg = err instanceof Error ? err.message : 'Failed to save donation.';
       showToast(msg);
       if (msg.includes('CONFLICT')) {
@@ -410,7 +431,7 @@ export function App() {
   const handleSaveBulk = async (inputs: DonationInput[]) => {
     if (!workspace || inputs.length === 0) return;
     const savedAll: DonationRecord[] = [];
-    setPendingWrites((c) => c + 1);
+    setManualPendingWrites((c) => c + 1);
     try {
       const resolvedInputs: DonationInput[] = [];
       for (const inp of inputs) {
@@ -428,7 +449,7 @@ export function App() {
         savedAll.push(...res.saved);
       }
     } finally {
-      setPendingWrites((c) => Math.max(0, c - 1));
+      setManualPendingWrites((c) => Math.max(0, c - 1));
       if (savedAll.length > 0) {
         setWorkspace((cur) => {
           if (!cur) return cur;
@@ -478,6 +499,10 @@ export function App() {
 
   const handleSubmitCharity = (payload: CharityInput) => {
     if (!workspace) return;
+    if (payload.charityId && payload.charityId.startsWith('temp-charity-')) {
+      showToast('Still saving this charity—try again in a moment.');
+      return;
+    }
     setCharityModalTarget(undefined);
     const isEdit = Boolean(payload.charityId);
     const tempId =
@@ -494,11 +519,15 @@ export function App() {
       createdAt: existing?.createdAt || new Date().toISOString(),
     };
 
-    const prevCharities = workspace.charities;
-    const nextCharities = isEdit
-      ? workspace.charities.map((c) => (c.charityId === tempId ? optimisticCharity : c))
-      : [...workspace.charities, optimisticCharity];
-    saveWorkspace({ ...workspace, charities: nextCharities });
+    setWorkspace((cur) => {
+      if (!cur) return cur;
+      const nextCharities = isEdit
+        ? cur.charities.map((c) => (c.charityId === tempId ? optimisticCharity : c))
+        : [...cur.charities, optimisticCharity];
+      const updated: CachedWorkspace = { ...cur, charities: nextCharities };
+      clientCache.setWorkspace(updated);
+      return updated;
+    });
 
     if (donationModalForm) {
       setDonationModalForm((prev) => (prev ? { ...prev, charityId: tempId } : prev));
@@ -508,7 +537,7 @@ export function App() {
     }
     showToast(`Saved ${optimisticCharity.name}.`);
 
-    setPendingWrites((c) => c + 1);
+    setManualPendingWrites((c) => c + 1);
     const reqPromise = api.charitySave(token, payload);
     if (!isEdit) {
       pendingCharityIdsRef.current.set(tempId, reqPromise);
@@ -518,11 +547,19 @@ export function App() {
       .then((saved) => {
         setWorkspace((cur) => {
           if (!cur) return cur;
+          const seen = new Set<string>();
+          const dedupedCharities: CharityRecord[] = [];
+          for (const c of cur.charities) {
+            const next =
+              c.charityId === tempId || c.charityId === saved.charityId ? saved : c;
+            if (!seen.has(next.charityId)) {
+              seen.add(next.charityId);
+              dedupedCharities.push(next);
+            }
+          }
           const reconciled: CachedWorkspace = {
             ...cur,
-            charities: cur.charities.map((c) =>
-              c.charityId === tempId || c.charityId === saved.charityId ? saved : c
-            ),
+            charities: dedupedCharities,
             donations: cur.donations.map((d) =>
               d.charityId === tempId ? { ...d, charityId: saved.charityId } : d
             ),
@@ -538,15 +575,24 @@ export function App() {
       .catch((err) => {
         setWorkspace((cur) => {
           if (!cur) return cur;
-          const rolledBack: CachedWorkspace = { ...cur, charities: prevCharities };
+          const rolledBackCharities = isEdit
+            ? cur.charities.map((c) => (c.charityId === tempId && existing ? existing : c))
+            : cur.charities.filter((c) => c.charityId !== tempId);
+          const rolledBack: CachedWorkspace = { ...cur, charities: rolledBackCharities };
           clientCache.setWorkspace(rolledBack);
           return rolledBack;
         });
+        if (!isEdit) {
+          setDonationModalForm((prev) =>
+            prev && prev.charityId === tempId ? { ...prev, charityId: '' } : prev
+          );
+          setBulkCharityId((prev) => (prev === tempId ? '' : prev));
+        }
         showToast(err instanceof Error ? err.message : 'Failed to save charity.');
       })
       .finally(() => {
         pendingCharityIdsRef.current.delete(tempId);
-        setPendingWrites((c) => Math.max(0, c - 1));
+        setManualPendingWrites((c) => Math.max(0, c - 1));
       });
   };
 
@@ -632,6 +678,7 @@ export function App() {
           taxYear={activeYear}
           summary={summary}
           typeFilter={typeFilter}
+          isOnDonationsTab={activeTab === 'donations'}
           onSelectTypeFilter={(next) => {
             setTypeFilter(next);
             if (activeTab !== 'donations') setActiveTab('donations');
@@ -675,22 +722,33 @@ export function App() {
             charities={charities}
             donations={yearDonations}
             onAddCharity={() => setCharityModalTarget(null)}
-            onEditCharity={(c) => setCharityModalTarget(c)}
+            onEditCharity={(c) => {
+              if (c.charityId.startsWith('temp-charity-')) {
+                showToast('Still saving this charity—try again in a moment.');
+                return;
+              }
+              setCharityModalTarget(c);
+            }}
             onToggleArchive={async (c) => {
               if (c.charityId.startsWith('temp-charity-')) {
                 showToast('Still saving this charity—try again in a moment.');
                 return;
               }
-              const nextArchived = !c.archived;
-              const prevCharities = workspace.charities;
-              saveWorkspace({
-                ...workspace,
-                charities: workspace.charities.map((x) =>
-                  x.charityId === c.charityId ? { ...x, archived: nextArchived } : x
-                ),
+              const prevArchived = c.archived;
+              const nextArchived = !prevArchived;
+              setWorkspace((cur) => {
+                if (!cur) return cur;
+                const nextWs: CachedWorkspace = {
+                  ...cur,
+                  charities: cur.charities.map((x) =>
+                    x.charityId === c.charityId ? { ...x, archived: nextArchived } : x
+                  ),
+                };
+                clientCache.setWorkspace(nextWs);
+                return nextWs;
               });
               showToast(nextArchived ? 'Charity archived.' : 'Charity restored.');
-              setPendingWrites((n) => n + 1);
+              setManualPendingWrites((n) => n + 1);
               try {
                 const updated = await api.charityArchive(token, c.charityId, nextArchived);
                 setWorkspace((cur) => {
@@ -707,13 +765,18 @@ export function App() {
               } catch (err) {
                 setWorkspace((cur) => {
                   if (!cur) return cur;
-                  const rolledBack: CachedWorkspace = { ...cur, charities: prevCharities };
+                  const rolledBack: CachedWorkspace = {
+                    ...cur,
+                    charities: cur.charities.map((x) =>
+                      x.charityId === c.charityId ? { ...x, archived: prevArchived } : x
+                    ),
+                  };
                   clientCache.setWorkspace(rolledBack);
                   return rolledBack;
                 });
                 showToast(err instanceof Error ? err.message : 'Failed to update charity.');
               } finally {
-                setPendingWrites((n) => Math.max(0, n - 1));
+                setManualPendingWrites((n) => Math.max(0, n - 1));
               }
             }}
           />
@@ -735,23 +798,31 @@ export function App() {
               })
             }
             onToggleActive={async (item) => {
-              const prevCatalog = catalog;
-              const nextActive = !item.active;
-              const next = catalog.map((x) =>
-                x.rowIndex === item.rowIndex ? { ...x, active: nextActive } : x
-              );
-              setCatalog(next);
-              clientCache.setCatalog({ hash: '', items: next });
+              const prevActive = item.active;
+              const nextActive = !prevActive;
+              setCatalog((cur) => {
+                const next = cur.map((x) =>
+                  x.rowIndex === item.rowIndex ? { ...x, active: nextActive } : x
+                );
+                clientCache.setCatalog({ hash: '', items: next });
+                return next;
+              });
+              setCatalogHash('');
               showToast(nextActive ? `Restored "${item.item}".` : `Hidden "${item.item}".`);
-              setPendingWrites((n) => n + 1);
+              setManualPendingWrites((n) => n + 1);
               try {
                 await api.adminToggleCatalogItemActive(token, item.rowIndex, nextActive);
               } catch (err) {
-                setCatalog(prevCatalog);
-                clientCache.setCatalog({ hash: '', items: prevCatalog });
+                setCatalog((cur) => {
+                  const rolledBack = cur.map((x) =>
+                    x.rowIndex === item.rowIndex ? { ...x, active: prevActive } : x
+                  );
+                  clientCache.setCatalog({ hash: '', items: rolledBack });
+                  return rolledBack;
+                });
                 showToast(err instanceof Error ? err.message : 'Failed to update catalog item.');
               } finally {
-                setPendingWrites((n) => Math.max(0, n - 1));
+                setManualPendingWrites((n) => Math.max(0, n - 1));
               }
             }}
           />
@@ -839,11 +910,24 @@ export function App() {
           allowSignups={me.allowSignups ?? true}
           onClose={() => setAdminOpen(false)}
           onAllowSignupsChanged={(allowSignups) =>
-            saveWorkspace({ ...workspace, me: { ...workspace.me, allowSignups } })
+            setWorkspace((cur) => {
+              if (!cur) return cur;
+              const nextWs: CachedWorkspace = { ...cur, me: { ...cur.me, allowSignups } };
+              clientCache.setWorkspace(nextWs);
+              return nextWs;
+            })
           }
           onCatalogMutated={() => reloadCatalog(token)}
           onSuggestionsCountChanged={(pendingSuggestionsCount) =>
-            saveWorkspace({ ...workspace, me: { ...workspace.me, pendingSuggestionsCount } })
+            setWorkspace((cur) => {
+              if (!cur) return cur;
+              const nextWs: CachedWorkspace = {
+                ...cur,
+                me: { ...cur.me, pendingSuggestionsCount },
+              };
+              clientCache.setWorkspace(nextWs);
+              return nextWs;
+            })
           }
         />
       )}

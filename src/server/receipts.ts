@@ -2,6 +2,7 @@ import type {
   ReceiptFileDownloadResult,
   ReceiptFileUploadInput,
   ReceiptFileUploadResult,
+  UserRole,
 } from '../shared/types';
 import {
   ALLOWED_RECEIPT_MIMES,
@@ -11,18 +12,21 @@ import {
   parseReceiptRef,
 } from '../shared/receiptRef';
 
+export interface DriveFolderLike {
+  getName(): string;
+  getParents(): { hasNext(): boolean; next(): DriveFolderLike };
+  getFoldersByName(name: string): { hasNext(): boolean; next(): DriveFolderLike };
+  createFolder(name: string): DriveFolderLike;
+  createFile(blob: unknown): DriveFileLike;
+}
+
 export interface DriveFileLike {
   getId(): string;
   getName(): string;
   getMimeType(): string;
+  getParents(): { hasNext(): boolean; next(): DriveFolderLike };
   getBlob(): { getBytes(): number[]; getContentType(): string };
   setTrashed(trashed: boolean): void;
-}
-
-export interface DriveFolderLike {
-  getFoldersByName(name: string): { hasNext(): boolean; next(): DriveFolderLike };
-  createFolder(name: string): DriveFolderLike;
-  createFile(blob: unknown): DriveFileLike;
 }
 
 export interface DriveServiceLike {
@@ -37,6 +41,14 @@ export interface DriveServiceLike {
 }
 
 const ROOT_FOLDER_NAME = 'CharityTrack Receipts';
+const MAX_STREAM_BYTES = 15 * 1024 * 1024; // 15 MB cap for streaming pre-existing receipts
+const BLOCKED_STREAM_MIMES = new Set([
+  'text/html',
+  'application/xhtml+xml',
+  'image/svg+xml',
+  'application/javascript',
+  'text/javascript',
+]);
 
 function defaultDriveService(): DriveServiceLike {
   return {
@@ -59,6 +71,26 @@ function getOrCreateUserFolder(userId: string, drive: DriveServiceLike): DriveFo
   const root = rootIter.hasNext() ? rootIter.next() : drive.createRootFolder(ROOT_FOLDER_NAME);
   const userIter = root.getFoldersByName(userId);
   return userIter.hasNext() ? userIter.next() : root.createFolder(userId);
+}
+
+/**
+ * Verifies a Drive file is a direct child of `CharityTrack Receipts/<userId>`.
+ * Prevents cross-user exfiltration or trashing of arbitrary Drive files when
+ * the Apps Script runs as USER_DEPLOYING.
+ */
+function isFileInUserReceiptFolder(file: DriveFileLike, userId: string): boolean {
+  const parents = file.getParents();
+  while (parents.hasNext()) {
+    const parent = parents.next();
+    if (parent.getName() !== userId) continue;
+    const grandParents = parent.getParents();
+    while (grandParents.hasNext()) {
+      if (grandParents.next().getName() === ROOT_FOLDER_NAME) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function uploadReceiptToDrive(
@@ -107,33 +139,72 @@ export function uploadReceiptToDrive(
 
 export function downloadReceiptFromDrive(
   receiptRef: string,
+  user: { userId: string; role: UserRole },
   drive: DriveServiceLike = defaultDriveService()
 ): ReceiptFileDownloadResult {
   const parsed = parseReceiptRef(receiptRef);
-  let fileId = parsed.kind === 'drive' ? parsed.fileId : undefined;
-  if (!fileId && parsed.kind === 'url') {
-    fileId = extractDriveFileIdFromUrl(parsed.raw) || undefined;
+  let fileId: string | undefined;
+
+  if (parsed.kind === 'drive' && parsed.fileId) {
+    fileId = parsed.fileId;
+  } else if (parsed.kind === 'url') {
+    const extracted = extractDriveFileIdFromUrl(parsed.raw);
+    if (extracted) {
+      // Only the deploying admin/owner may stream linked Google Drive URLs
+      // via the script's drive.readonly privilege; non-admins open links directly.
+      if (user.role !== 'admin') {
+        throw new Error(
+          'FORBIDDEN: Linked Drive URLs must be opened directly in Google Drive.'
+        );
+      }
+      fileId = extracted;
+    }
   }
+
   if (!fileId) {
     throw new Error('NOT_FOUND: This donation does not have a Google Drive receipt.');
   }
+
   const file = drive.getFileById(fileId);
+  if (parsed.kind === 'drive' && !isFileInUserReceiptFolder(file, user.userId)) {
+    throw new Error('FORBIDDEN: You do not have access to this receipt file.');
+  }
+
+  const rawFileMime = String(file.getMimeType() || '').trim().toLowerCase();
   const blob = file.getBlob();
+  const bytes = blob.getBytes();
+  if (bytes.length > MAX_STREAM_BYTES) {
+    throw new Error('VALIDATION_ERROR: Receipt file is too large for inline preview.');
+  }
+
+  const resolvedMime = (
+    rawFileMime.startsWith('application/vnd.google-apps.')
+      ? blob.getContentType() || 'application/pdf'
+      : rawFileMime || blob.getContentType() || 'application/octet-stream'
+  ).toLowerCase();
+
+  if (BLOCKED_STREAM_MIMES.has(resolvedMime)) {
+    throw new Error('VALIDATION_ERROR: Inline preview is not supported for this file type.');
+  }
+
   return {
     filename: (parsed.kind === 'drive' ? parsed.label : file.getName()) || 'receipt',
-    mimeType: file.getMimeType() || blob.getContentType() || 'application/octet-stream',
-    base64Data: drive.encodeBytesToBase64(blob.getBytes()),
+    mimeType: resolvedMime,
+    base64Data: drive.encodeBytesToBase64(bytes),
   };
 }
 
 export function trashDriveReceiptBestEffort(
   receiptRef: string,
+  userId: string,
   drive: DriveServiceLike = defaultDriveService()
 ): void {
   const parsed = parseReceiptRef(receiptRef);
   if (parsed.kind !== 'drive' || !parsed.fileId) return;
   try {
-    drive.getFileById(parsed.fileId).setTrashed(true);
+    const file = drive.getFileById(parsed.fileId);
+    if (!isFileInUserReceiptFolder(file, userId)) return;
+    file.setTrashed(true);
   } catch {
     // Best-effort cleanup; never block donation update/delete
   }

@@ -43,11 +43,23 @@ export function parseReceiptRef(raw: string | undefined | null): ParsedReceiptRe
 }
 
 export function extractDriveFileIdFromUrl(url: string): string | null {
-  const m1 = /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i.exec(url);
-  if (m1) return m1[1];
-  const m2 = /drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i.exec(url);
-  if (m2) return m2[1];
-  return null;
+  try {
+    const parsed = new URL(String(url || '').trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'drive.google.com' && host !== 'www.drive.google.com') return null;
+
+    const m1 = /^\/file\/d\/([a-zA-Z0-9_-]+)/.exec(parsed.pathname);
+    if (m1) return m1[1];
+
+    if (parsed.pathname === '/open' || parsed.pathname === '/uc') {
+      const id = parsed.searchParams.get('id');
+      if (id && /^[a-zA-Z0-9_-]+$/.test(id)) return id;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function toDriveEmbedUrl(url: string): string | null {

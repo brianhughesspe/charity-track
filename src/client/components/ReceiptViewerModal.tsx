@@ -31,7 +31,14 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
   const [filename, setFilename] = useState(parsed.label || 'receipt');
 
   useEffect(() => {
-    if (!shouldStreamViaApi) return;
+    if (!shouldStreamViaApi) {
+      setLoading(false);
+      setError('');
+      setBlobUrl('');
+      setMimeType('');
+      setFilename(parsed.label || 'receipt');
+      return;
+    }
     let active = true;
     let createdUrl = '';
 
@@ -161,12 +168,14 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
                 {/* Mobile fallback: avoid third-party cookie Google Sign-In iframe */}
                 <div class={`${ui.card} sm:hidden p-5 max-w-sm w-full text-center space-y-3`}>
                   <div class="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Open Receipt in Google Drive
+                    {isDriveUrl ? 'Open Receipt in Google Drive' : 'Open Receipt Link'}
                   </div>
                   <p class={`text-xs ${ui.textMuted}`}>
-                    {error
+                    {error && isDriveUrl
                       ? 'Inline preview was unavailable for this linked Drive file.'
-                      : 'Tap below to view this receipt in Google Drive.'}
+                      : isDriveUrl
+                        ? 'Tap below to view this receipt in Google Drive.'
+                        : 'Tap below to open this receipt in a new browser tab.'}
                   </p>
                   <a
                     href={parsed.raw}
@@ -174,7 +183,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
                     rel="noopener noreferrer"
                     class={`${ui.btnPrimary} w-full`}
                   >
-                    Open in Google Drive ↗
+                    {isDriveUrl ? 'Open in Google Drive ↗' : 'Open Receipt Link ↗'}
                   </a>
                 </div>
                 {/* Desktop iframe fallback */}
