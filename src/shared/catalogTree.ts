@@ -29,6 +29,19 @@ export function normalizeCatalogPath(
   return collapseSegments([category, sub1, sub2, sub3]);
 }
 
+/**
+ * Formats a CatalogItem's normalized category/subcategory hierarchy as "Category › Sub1 › Sub2".
+ */
+export function formatCatalogPath(
+  item: Pick<CatalogItem, 'category' | 'sub1' | 'sub2' | 'sub3' | 'path'>
+): string {
+  const segments =
+    Array.isArray(item.path) && item.path.length > 0
+      ? collapseSegments(item.path)
+      : normalizeCatalogPath(item.category, item.sub1, item.sub2, item.sub3);
+  return segments.join(' › ');
+}
+
 function finalizeNode(node: CatalogTreeNode): number {
   node.children.sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })

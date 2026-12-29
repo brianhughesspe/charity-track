@@ -6,6 +6,7 @@ import type {
   GoodsQuality,
 } from '../../shared/types';
 import { matchBulkListToCatalog, type BulkMatchedRow } from '../../shared/bulkMatcher';
+import { formatCatalogPath } from '../../shared/catalogTree';
 import { round2 } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
 import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
@@ -350,7 +351,7 @@ export function BulkUploadModal({
                                   confidence: 'matched',
                                   quality: q,
                                   itemName: picked.item,
-                                  category: picked.category,
+                                  category: formatCatalogPath(picked),
                                   unitFmv: nextFmv,
                                 });
                                 setFmvDrafts((prev) => ({

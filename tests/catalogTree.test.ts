@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  formatCatalogPath,
   normalizeCatalogPath,
   buildCatalogTree,
   searchCatalogItems,
@@ -48,6 +49,20 @@ describe('normalizeCatalogPath', () => {
       'Kitchen',
       'Home',
     ]);
+  });
+
+  it('formatCatalogPath joins normalized segments with " › "', () => {
+    expect(
+      formatCatalogPath(
+        makeItem({
+          category: 'Housekeeping',
+          sub1: 'Fans',
+          sub2: 'Fans',
+          sub3: 'Fans',
+          item: 'Ceiling',
+        })
+      )
+    ).toBe('Housekeeping › Fans');
   });
 });
 

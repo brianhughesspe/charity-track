@@ -256,7 +256,9 @@ export function CatalogExplorer({
 
       {isSearching ? (
         <div
-          class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider} max-h-[460px] overflow-y-auto overscroll-contain`}
+          class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider}${
+            compact ? ' max-h-[320px] overflow-y-auto overscroll-contain' : ''
+          }`}
         >
           {searchResults.length === 0 ? (
             <div class="p-6 text-center space-y-2.5">
@@ -351,7 +353,9 @@ export function CatalogExplorer({
 
           {activeNode.items.length > 0 && (
             <div
-              class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider} max-h-[420px] overflow-y-auto overscroll-contain`}
+              class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider}${
+                compact ? ' max-h-[300px] overflow-y-auto overscroll-contain' : ''
+              }`}
             >
               {activeNode.items.map((item) => renderItemRow(item, false))}
             </div>

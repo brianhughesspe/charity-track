@@ -259,4 +259,51 @@ describe('guideBasket state logic', () => {
     expect(sync.inputs).toEqual([]);
     expect(sync.deleteIds).toEqual(['d-k', 'd-custom']);
   });
+
+  it('stores full normalized catalog path in basket items and disambiguates subcategories sharing leaf item names on reopen', () => {
+    const mensDress: CatalogItem = {
+      ...SHIRT,
+      rowIndex: 31,
+      category: 'Clothing',
+      sub1: "Men's",
+      sub2: 'Shirts',
+      sub3: 'Shirts',
+      path: ['Clothing', "Men's", 'Shirts'],
+      item: 'Dress Shirt',
+      effectiveHigh: 18,
+      effectiveMedium: 12,
+    };
+    const womensDress: CatalogItem = {
+      ...SHIRT,
+      rowIndex: 32,
+      category: 'Clothing',
+      sub1: "Women's",
+      sub2: 'Shirts',
+      sub3: 'Shirts',
+      path: ['Clothing', "Women's", 'Shirts'],
+      item: 'Dress Shirt',
+      effectiveHigh: 15,
+      effectiveMedium: 9,
+    };
+
+    let b = createEmptyBasket('2026-12-28');
+    b = stepGuideCatalogTier(b, womensDress, 'High', 1);
+    expect(b.items[0].category).toBe("Clothing › Women's › Shirts");
+
+    const reopened = loadBasketFromExistingDropOff(
+      [
+        {
+          donationId: 'd-w', userId: 'u1', taxYear: 2026, charityId: 'c1',
+          donationDate: '2026-12-28', type: 'goods', itemName: 'Dress Shirt',
+          category: "Clothing › Women's › Shirts", quality: 'High', quantity: 1, unitFmv: 15,
+          paymentType: '', receiptRef: '', totalValue: 15, notes: '', sourceKey: '',
+          batchId: 'b-w', createdAt: '', updatedAt: '',
+        },
+      ],
+      [mensDress, womensDress],
+      'fb'
+    );
+    expect(reopened.items[0].catalogItem?.rowIndex).toBe(32);
+    expect(reopened.items[0].category).toBe("Clothing › Women's › Shirts");
+  });
 });

@@ -80,6 +80,7 @@ Vintage Synthesizer`);
     );
 
     expect(rows[0].selectedItem?.item).toBe('Dress Shirt');
+    expect(rows[0].category).toBe("Clothing, Footwear & Accessories › Men's Clothing › Shirts");
     expect(rows[0].quantity).toBe(3);
     expect(rows[0].unitFmv).toBe(18);
     expect(rows[0].confidence).toBe('matched');

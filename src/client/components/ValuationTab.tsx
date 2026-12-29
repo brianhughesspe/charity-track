@@ -92,7 +92,7 @@ export function ValuationTab({
 
   return (
     <>
-      <div class={`${ui.card} p-4 sm:p-5 space-y-4 ${showStickyBar ? 'mb-20 sm:mb-16' : ''}`}>
+      <div class={`${ui.card} p-4 sm:p-5 space-y-4 ${showStickyBar ? 'mb-24 sm:mb-20' : ''}`}>
         <div>
           <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">
             Fair Market Value Guide

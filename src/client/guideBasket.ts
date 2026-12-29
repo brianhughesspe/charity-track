@@ -4,6 +4,7 @@ import type {
   DonationRecord,
   GoodsQuality,
 } from '../shared/types';
+import { formatCatalogPath } from '../shared/catalogTree';
 import { round2 } from '../shared/validation';
 import { normalizeYmdDate, todayIsoDate } from './state';
 
@@ -70,19 +71,29 @@ export function loadBasketFromExistingDropOff(
   const first = rows[0];
   const existingBatch = (first.batchId || '').trim();
   const batchId = existingBatch || fallbackBatchId;
+  const catalogByPathAndName = new Map<string, CatalogItem>();
   const catalogByCatAndName = new Map<string, CatalogItem>();
   const catalogByLowerName = new Map<string, CatalogItem>();
   for (const c of catalog) {
     const nameKey = c.item.trim().toLowerCase();
+    const fullPathKey = `${formatCatalogPath(c).toLowerCase()}|${nameKey}`;
     const catKey = `${c.category.trim().toLowerCase()}|${nameKey}`;
+    if (!catalogByPathAndName.has(fullPathKey)) catalogByPathAndName.set(fullPathKey, c);
     if (!catalogByCatAndName.has(catKey)) catalogByCatAndName.set(catKey, c);
     if (!catalogByLowerName.has(nameKey)) catalogByLowerName.set(nameKey, c);
   }
 
   const items: BasketItem[] = rows.map((r) => {
     const nameKey = r.itemName.trim().toLowerCase();
-    const catKey = `${(r.category || '').trim().toLowerCase()}|${nameKey}`;
-    const matched = catalogByCatAndName.get(catKey) ?? catalogByLowerName.get(nameKey) ?? null;
+    const rawCat = (r.category || '').trim();
+    const fullPathKey = `${rawCat.toLowerCase()}|${nameKey}`;
+    const topCat = rawCat.split('›')[0].trim().toLowerCase();
+    const catKey = `${topCat}|${nameKey}`;
+    const matched =
+      catalogByPathAndName.get(fullPathKey) ??
+      catalogByCatAndName.get(catKey) ??
+      catalogByLowerName.get(nameKey) ??
+      null;
     const fmv = r.unitFmv ?? 0;
     const quality: GoodsQuality = matched
       ? deriveQualityForCatalogFmv(matched, fmv)
@@ -93,7 +104,7 @@ export function loadBasketFromExistingDropOff(
       expectedUpdatedAt: r.updatedAt,
       catalogItem: matched,
       itemName: r.itemName,
-      category: r.category || matched?.category || '',
+      category: matched ? formatCatalogPath(matched) : rawCat,
       quality,
       quantity: r.quantity ?? 1,
       unitFmv: fmv,
@@ -208,7 +219,7 @@ export function stepGuideCatalogTier(
     lineId,
     catalogItem,
     itemName: catalogItem.item,
-    category: catalogItem.category,
+    category: formatCatalogPath(catalogItem),
     quality: tier,
     quantity: 1,
     unitFmv: fmv,

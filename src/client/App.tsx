@@ -1050,6 +1050,7 @@ export function App() {
           <DonationsTab
             charities={charities}
             donations={yearDonations}
+            catalog={catalog}
             typeFilter={typeFilter}
             onTypeFilterChange={setTypeFilter}
             onDonateCharity={handleDonateForCharity}

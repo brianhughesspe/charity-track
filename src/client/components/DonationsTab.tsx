@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import type { CharityRecord, DonationRecord, DonationType } from '../../shared/types';
+import type { CatalogItem, CharityRecord, DonationRecord, DonationType } from '../../shared/types';
 import { parseReceiptRefs } from '../../shared/receiptRef';
 import {
+  buildDonationCatalogLookup,
   formatBasketPreview,
   groupDonationsForView,
+  resolveDonationCategoryPath,
   type DonationTimelineEntry,
   type GoodsBasketEntry,
 } from '../donationGroups';
@@ -15,6 +17,7 @@ import { IconChevronDown, IconEdit, IconPlus, IconReceipt, IconTrash } from './I
 interface DonationsTabProps {
   charities: CharityRecord[];
   donations: DonationRecord[];
+  catalog: CatalogItem[];
   typeFilter: 'all' | DonationType;
   onTypeFilterChange: (type: 'all' | DonationType) => void;
   onDonateCharity: (charity: CharityRecord) => void;
@@ -30,6 +33,7 @@ interface DonationsTabProps {
 export function DonationsTab({
   charities,
   donations,
+  catalog,
   typeFilter,
   onTypeFilterChange,
   onDonateCharity,
@@ -55,6 +59,8 @@ export function DonationsTab({
     return m;
   }, [charities]);
 
+  const catalogLookup = useMemo(() => buildDonationCatalogLookup(catalog), [catalog]);
+
   useEffect(() => {
     setSelectedCharityIds((prev) => {
       const pruned = prev.filter((id) => charityMap.has(id));
@@ -71,12 +77,14 @@ export function DonationsTab({
       if (selectedCharityIds.length > 0 && !selectedCharityIds.includes(d.charityId)) return false;
       if (q) {
         const charityName = charityMap.get(d.charityId)?.name.toLowerCase() || '';
-        const hay = `${d.itemName} ${d.category} ${d.paymentType} ${d.receiptRef} ${d.notes} ${charityName}`.toLowerCase();
+        const resolvedPath =
+          d.type === 'goods' ? resolveDonationCategoryPath(d, catalogLookup) : '';
+        const hay = `${d.itemName} ${d.category} ${resolvedPath} ${d.paymentType} ${d.receiptRef} ${d.notes} ${charityName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [donations, typeFilter, selectedCharityIds, trimmedSearch, charityMap]);
+  }, [donations, typeFilter, selectedCharityIds, trimmedSearch, charityMap, catalogLookup]);
 
   const groupedByCharity = useMemo(() => {
     const map = new Map<
@@ -255,7 +263,9 @@ export function DonationsTab({
                   )}
                 </div>
                 <div class="mt-0.5 text-xs text-slate-600 dark:text-slate-300 truncate">
-                  {formatBasketPreview(entry.items)}
+                  {formatBasketPreview(entry.items, (item) =>
+                    resolveDonationCategoryPath(item, catalogLookup)
+                  )}
                 </div>
               </div>
             </button>
@@ -292,44 +302,52 @@ export function DonationsTab({
         {/* Layer 3: Expanded Item Breakdown */}
         {isExpanded && (
           <div class={`bg-slate-50/80 dark:bg-slate-800/35 border-t border-slate-100 dark:border-slate-800 pl-8 pr-4 ${ui.divider}`}>
-            {entry.items.map((item) => (
-              <div
-                key={item.donationId}
-                class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5"
-              >
-                <div class="min-w-0 flex-1">
-                  <div class="flex flex-wrap items-center gap-1.5 text-sm font-medium text-slate-900 dark:text-slate-100">
-                    <span>{item.itemName}</span>
-                    {item.quality === 'Custom' && (
-                      <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800">
-                        Custom price
-                      </span>
+            {entry.items.map((item) => {
+              const itemPath = resolveDonationCategoryPath(item, catalogLookup);
+              return (
+                <div
+                  key={item.donationId}
+                  class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5"
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap items-center gap-1.5 text-sm font-medium text-slate-900 dark:text-slate-100">
+                      <span>{item.itemName}</span>
+                      {item.quality === 'Custom' && (
+                        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800">
+                          Custom price
+                        </span>
+                      )}
+                    </div>
+                    {itemPath && (
+                      <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {itemPath}
+                      </div>
                     )}
+                    <div class="text-xs text-slate-500 dark:text-slate-400">
+                      {item.quality || 'High'} · Qty {item.quantity ?? 1} ×{' '}
+                      {formatCurrency(item.unitFmv ?? 0)}
+                      {item.notes ? ` · ${item.notes}` : ''}
+                    </div>
                   </div>
-                  <div class="text-xs text-slate-500 dark:text-slate-400">
-                    {item.quality || 'High'} · Qty {item.quantity ?? 1} ×{' '}
-                    {formatCurrency(item.unitFmv ?? 0)}
-                    {item.notes ? ` · ${item.notes}` : ''}
-                  </div>
-                </div>
 
-                <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-                  <span class="text-xs font-bold text-slate-800 dark:text-slate-200 tabular-nums">
-                    {formatCurrency(item.totalValue)}
-                  </span>
-                  <div class="flex items-center gap-1">
-                    <button type="button" onClick={() => onEdit(item)} class={ui.btnGhost}>
-                      <IconEdit />
-                      <span>Edit</span>
-                    </button>
-                    <button type="button" onClick={() => onDelete(item)} class={ui.btnGhostDanger}>
-                      <IconTrash />
-                      <span>Delete</span>
-                    </button>
+                  <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                    <span class="text-xs font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+                      {formatCurrency(item.totalValue)}
+                    </span>
+                    <div class="flex items-center gap-1">
+                      <button type="button" onClick={() => onEdit(item)} class={ui.btnGhost}>
+                        <IconEdit />
+                        <span>Edit</span>
+                      </button>
+                      <button type="button" onClick={() => onDelete(item)} class={ui.btnGhostDanger}>
+                        <IconTrash />
+                        <span>Delete</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

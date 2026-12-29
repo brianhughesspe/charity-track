@@ -6,7 +6,7 @@ import type {
   GoodsQuality,
   PaymentType,
 } from '../../shared/types';
-import { searchCatalogItems } from '../../shared/catalogTree';
+import { formatCatalogPath, searchCatalogItems } from '../../shared/catalogTree';
 import {
   formatReceiptRefs,
   MAX_RECEIPTS_PER_DONATION,
@@ -67,12 +67,27 @@ export function DonationModal({
         ? formatCurrencyValue(parseCurrencyDraft(initialForm.amount))
         : '',
   }));
-  const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(() =>
-    initialForm.itemName
-      ? catalog.find((c) => c.item.toLowerCase() === initialForm.itemName.trim().toLowerCase()) ??
-        null
-      : null
-  );
+  const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(() => {
+    const nameKey = initialForm.itemName.trim().toLowerCase();
+    if (!nameKey) return null;
+    const rawCat = initialForm.category.trim().toLowerCase();
+    const topCat = rawCat.split('›')[0].trim();
+    return (
+      catalog.find(
+        (c) =>
+          c.item.trim().toLowerCase() === nameKey &&
+          formatCatalogPath(c).toLowerCase() === rawCat
+      ) ??
+      catalog.find(
+        (c) =>
+          c.item.trim().toLowerCase() === nameKey &&
+          topCat !== '' &&
+          c.category.trim().toLowerCase() === topCat
+      ) ??
+      catalog.find((c) => c.item.trim().toLowerCase() === nameKey) ??
+      null
+    );
+  });
   const [typeaheadOpen, setTypeaheadOpen] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
   const [pendingReceiptText, setPendingReceiptText] = useState('');
@@ -110,7 +125,7 @@ export function DonationModal({
     setForm((prev) => ({
       ...prev,
       itemName: item.item,
-      category: item.category,
+      category: formatCatalogPath(item),
       quality,
       unitFmv: formatCurrencyValue(fmv),
       isCustomItem: false,

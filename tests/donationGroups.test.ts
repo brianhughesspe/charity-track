@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import type { DonationRecord } from '../src/shared/types';
+import type { CatalogItem, DonationRecord } from '../src/shared/types';
 import {
+  buildDonationCatalogLookup,
   formatBasketPreview,
+  formatDonationPreviewLabel,
   groupDonationsForView,
+  resolveDonationCategoryPath,
   resolveUnfilteredBasketRows,
 } from '../src/client/donationGroups';
 
@@ -110,5 +113,65 @@ describe('donationGroups 3-layer grouping', () => {
 
     const allEntries = groupDonationsForView(allYear);
     expect(allEntries.filter((e) => e.kind === 'basket')).toHaveLength(2);
+  });
+
+  it('resolves legacy top-level categories via unambiguous catalog lookup and enriches Layer 2 preview labels without duplicating words', () => {
+    const catalog: CatalogItem[] = [
+      {
+        rowIndex: 2, category: 'Housekeeping', sub1: 'Fans', sub2: 'Fans', sub3: 'Fans',
+        path: ['Housekeeping', 'Fans'], item: 'Ceiling',
+        highValue: 24.53, mediumValue: 13.44, high2025: 24.53, medium2025: 13.44,
+        effectiveHigh: 24.53, effectiveMedium: 13.44, active: true, lastUpdated: '2026',
+      },
+      {
+        rowIndex: 3, category: 'Housekeeping', sub1: 'Fans', sub2: 'Fans', sub3: 'Fans',
+        path: ['Housekeeping', 'Fans'], item: 'Oscillating',
+        highValue: 20, mediumValue: 13.44, high2025: 20, medium2025: 13.44,
+        effectiveHigh: 20, effectiveMedium: 13.44, active: true, lastUpdated: '2026',
+      },
+      {
+        rowIndex: 4, category: 'Clothing', sub1: "Men's", sub2: 'Shirts', sub3: 'Shirts',
+        path: ['Clothing', "Men's", 'Shirts'], item: 'Dress Shirt',
+        highValue: 18, mediumValue: 12, high2025: 18, medium2025: 12,
+        effectiveHigh: 18, effectiveMedium: 12, active: true, lastUpdated: '2026',
+      },
+      {
+        rowIndex: 5, category: 'Clothing', sub1: "Women's", sub2: 'Shirts', sub3: 'Shirts',
+        path: ['Clothing', "Women's", 'Shirts'], item: 'Dress Shirt',
+        highValue: 18, mediumValue: 12, high2025: 18, medium2025: 12,
+        effectiveHigh: 18, effectiveMedium: 12, active: true, lastUpdated: '2026',
+      },
+    ];
+    const lookup = buildDonationCatalogLookup(catalog);
+
+    // Unambiguous legacy row gets enriched from "Housekeeping" -> "Housekeeping › Fans"
+    expect(resolveDonationCategoryPath({ itemName: 'Ceiling', category: 'Housekeeping' }, lookup)).toBe(
+      'Housekeeping › Fans'
+    );
+    // Already-qualified row keeps its exact saved path even when two subcategories share leaf name
+    expect(
+      resolveDonationCategoryPath(
+        { itemName: 'Dress Shirt', category: "Clothing › Men's › Shirts" },
+        lookup
+      )
+    ).toBe("Clothing › Men's › Shirts");
+    // Ambiguous legacy row ("Clothing" + "Dress Shirt" matches Men's & Women's) does NOT guess
+    expect(resolveDonationCategoryPath({ itemName: 'Dress Shirt', category: 'Clothing' }, lookup)).toBe(
+      'Clothing'
+    );
+
+    // Preview labels append deepest subcategory unless already mentioned (singularized)
+    expect(formatDonationPreviewLabel('Ceiling', 'Housekeeping › Fans')).toBe('Ceiling (Fans)');
+    expect(formatDonationPreviewLabel('Box Fan', 'Housekeeping › Fans')).toBe('Box Fan');
+    expect(formatDonationPreviewLabel('Dress Shirt', "Clothing › Men's › Shirts")).toBe('Dress Shirt');
+
+    const fanRows = [
+      makeDon({ donationId: 'f1', itemName: 'Ceiling', category: 'Housekeeping' }),
+      makeDon({ donationId: 'f2', itemName: 'Oscillating', category: 'Housekeeping' }),
+      makeDon({ donationId: 'f3', itemName: 'Personal/Desk', category: 'Housekeeping › Fans' }),
+    ];
+    expect(
+      formatBasketPreview(fanRows, (d) => resolveDonationCategoryPath(d, lookup))
+    ).toBe('3 items · Ceiling (Fans), Oscillating (Fans) +1');
   });
 });
