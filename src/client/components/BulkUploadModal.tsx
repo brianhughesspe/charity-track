@@ -41,7 +41,11 @@ export function BulkUploadModal({
     const prevProp = prevSelectedCharityIdRef.current;
     prevSelectedCharityIdRef.current = selectedCharityId;
     if (selectedCharityId !== prevProp) {
-      setCharityId((cur) => (!cur || cur === prevProp ? selectedCharityId || '' : cur));
+      setCharityId((cur) =>
+        (selectedCharityId && selectedCharityId.startsWith('temp-')) || !cur || cur === prevProp
+          ? selectedCharityId || ''
+          : cur
+      );
     }
   }, [selectedCharityId]);
   const [donationDate, setDonationDate] = useState(todayIsoDate());

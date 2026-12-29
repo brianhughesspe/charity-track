@@ -244,6 +244,8 @@ export function App() {
     setTypeFilter('all');
     setActiveTab('donations');
     setManualPendingWrites(0);
+    setSyncing(false);
+    setCatalogLoading(false);
   };
 
   const refreshAll = async (t: string, knownHash: string) => {
@@ -583,6 +585,7 @@ export function App() {
       const pendingCharity = pendingCharityIdsRef.current.get(payload.charityId);
       if (pendingCharity) {
         const realCharity = await pendingCharity;
+        if (sessionEpochRef.current !== epoch) return;
         resolvedPayload = { ...payload, charityId: realCharity.charityId };
       }
       const saved = await writeQueue.enqueue(resolvedPayload);
@@ -648,6 +651,7 @@ export function App() {
         const pendingCharity = pendingCharityIdsRef.current.get(inp.charityId);
         if (pendingCharity) {
           const realCharity = await pendingCharity;
+          if (sessionEpochRef.current !== epoch) return;
           resolvedInputs.push({ ...inp, charityId: realCharity.charityId });
         } else {
           resolvedInputs.push(inp);
@@ -728,6 +732,7 @@ export function App() {
         const pendingCharity = pendingCharityIdsRef.current.get(inp.charityId);
         if (pendingCharity) {
           const realCharity = await pendingCharity;
+          if (sessionEpochRef.current !== epoch) return;
           resolvedInputs.push({ ...inp, charityId: realCharity.charityId });
         } else {
           resolvedInputs.push(inp);

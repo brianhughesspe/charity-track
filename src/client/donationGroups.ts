@@ -72,7 +72,7 @@ export function groupDonationsForView(donations: DonationRecord[]): DonationTime
       basket.items.push(d);
       basket.total = round2(basket.total + d.totalValue);
       basket.totalQty += d.quantity ?? 1;
-      if (!basket.receiptRef && (d.receiptRef || '').trim()) {
+      if (!basket.receiptRef.trim() && (d.receiptRef || '').trim()) {
         basket.receiptRef = d.receiptRef;
       }
       if ((d.createdAt || '') > basket.sortCreatedAt) {

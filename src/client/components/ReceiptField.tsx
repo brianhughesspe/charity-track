@@ -92,24 +92,30 @@ export function ReceiptField({
   const refs = parseReceiptRefs(value);
   const atLimit = refs.length >= MAX_RECEIPTS_PER_DONATION;
 
-  const appendRef = (newRef: string) => {
+  const appendRef = (newRef: string): boolean => {
     const latestRefs = parseReceiptRefs(latestValueRef.current);
     const existingRaw = latestRefs.map((r) => r.raw);
-    const incomingLines = String(newRef || '')
-      .split(/\r\n|\r|\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const incomingLines = Array.from(
+      new Set(
+        String(newRef || '')
+          .split(/\r\n|\r|\n/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
     const uniqueIncoming = incomingLines.filter((line) => !existingRaw.includes(line));
     if (incomingLines.length > 0 && uniqueIncoming.length === 0) {
       onError('That receipt is already attached.');
-      return;
+      return false;
     }
     if (existingRaw.length + uniqueIncoming.length > MAX_RECEIPTS_PER_DONATION) {
       onError(`At most ${MAX_RECEIPTS_PER_DONATION} receipts may be attached.`);
+      return false;
     }
-    const next = formatReceiptRefs([...existingRaw, ...incomingLines]);
+    const next = formatReceiptRefs([...existingRaw, ...uniqueIncoming]);
     latestValueRef.current = next;
     onChange(next);
+    return true;
   };
 
   const removeAt = (idx: number) => {
@@ -163,8 +169,9 @@ export function ReceiptField({
       return;
     }
     onError('');
-    appendRef(trimmed);
-    setManualText('');
+    if (appendRef(trimmed)) {
+      setManualText('');
+    }
   };
 
   return (

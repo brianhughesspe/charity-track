@@ -141,16 +141,20 @@ export function BasketCheckoutModal({
     let effectiveBasket = basket;
     if (trimmedPending) {
       const existingRaw = parseReceiptRefs(basket.receiptRef).map((r) => r.raw);
-      const pendingLines = trimmedPending
-        .split(/\r\n|\r|\n/)
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const pendingLines = Array.from(
+        new Set(
+          trimmedPending
+            .split(/\r\n|\r|\n/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      );
       const uniqueNew = pendingLines.filter((l) => !existingRaw.includes(l));
       if (existingRaw.length + uniqueNew.length > MAX_RECEIPTS_PER_DONATION) {
         setError(`At most ${MAX_RECEIPTS_PER_DONATION} receipts may be attached.`);
         return;
       }
-      const mergedReceiptRef = formatReceiptRefs([...existingRaw, ...pendingLines]);
+      const mergedReceiptRef = formatReceiptRefs([...existingRaw, ...uniqueNew]);
       effectiveBasket = { ...basket, receiptRef: mergedReceiptRef };
       onUpdateBasket((prev) => ({ ...prev, receiptRef: mergedReceiptRef }));
       setPendingReceiptText('');

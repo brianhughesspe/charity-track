@@ -146,9 +146,11 @@ const RPC_DISPATCH: Record<string, (...args: unknown[]) => unknown> = {
       String(donationId || ''),
       receiptIndex === undefined || receiptIndex === null
         ? 0
-        : typeof receiptIndex === 'string' && receiptIndex.trim() === ''
-          ? Number.NaN
-          : Number(receiptIndex)
+        : typeof receiptIndex === 'number'
+          ? receiptIndex
+          : typeof receiptIndex === 'string' && receiptIndex.trim() !== ''
+            ? Number(receiptIndex)
+            : Number.NaN
     ),
   adminSetSignupsEnabled: (token, enabled) =>
     adminSetSignupsEnabled(String(token || ''), Boolean(enabled)),

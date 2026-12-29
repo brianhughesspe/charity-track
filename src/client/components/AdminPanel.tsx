@@ -93,6 +93,7 @@ export function AdminPanel({
   };
 
   const openPromoteEditor = (s: CatalogSuggestion) => {
+    if (promotingBusy) return;
     const draft = inferDefaultCatalogPlacement(catalog, s);
     setPromotingId(s.suggestionId);
     setPromoteDraft(draft);
@@ -101,6 +102,7 @@ export function AdminPanel({
   };
 
   const closePromoteEditor = () => {
+    if (promotingBusy) return;
     setPromotingId(null);
     setPromoteDraft(null);
     setPromoteError('');
@@ -122,7 +124,10 @@ export function AdminPanel({
           onSuggestionsCountChanged(next.length);
           return next;
         });
-        if (promotingId === s.suggestionId) closePromoteEditor();
+        setPromotingId(null);
+        setPromoteDraft(null);
+        setPromoteError('');
+        setShowLevel4(false);
         onCatalogMutated();
         setStatus(`Promoted "${payload?.itemName || s.itemName}" to Valuation Guide.`, 'success');
       } catch (err) {
@@ -553,6 +558,7 @@ export function AdminPanel({
                         <div class="flex items-center gap-2 shrink-0">
                           <button
                             type="button"
+                            disabled={promotingBusy}
                             onClick={() => handleResolve(s, 'dismiss')}
                             class={`${ui.btnSecondary} !px-2.5 !py-1 !text-xs`}
                           >
@@ -560,6 +566,7 @@ export function AdminPanel({
                           </button>
                           <button
                             type="button"
+                            disabled={promotingBusy}
                             onClick={() =>
                               isPromoting ? closePromoteEditor() : openPromoteEditor(s)
                             }
