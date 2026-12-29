@@ -179,6 +179,31 @@ export function getGuideTierQuantity(
   return total;
 }
 
+export interface GuideItemSummary {
+  totalQuantity: number;
+  totalValue: number;
+}
+
+/**
+ * Computes combined active quantity and dollar total for a single Valuation Guide catalog item
+ * across all High, Medium, and custom-price lines currently in the basket.
+ */
+export function getGuideItemSummary(
+  items: BasketItem[],
+  rowIndex: number
+): GuideItemSummary {
+  let totalQuantity = 0;
+  let totalValue = 0;
+  for (const item of items) {
+    if (item.catalogItem?.rowIndex === rowIndex && item.quantity > 0) {
+      totalQuantity += item.quantity;
+      const fmv = Number.isFinite(item.unitFmv) && item.unitFmv > 0 ? item.unitFmv : 0;
+      totalValue = round2(totalValue + round2(item.quantity * fmv));
+    }
+  }
+  return { totalQuantity, totalValue: round2(totalValue) };
+}
+
 export function stepGuideCatalogTier(
   state: BasketState,
   catalogItem: CatalogItem,

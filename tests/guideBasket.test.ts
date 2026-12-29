@@ -5,6 +5,7 @@ import {
   buildBasketSyncPayload,
   computeBasketTotals,
   createEmptyBasket,
+  getGuideItemSummary,
   getGuideTierQuantity,
   hasBasketConflict,
   loadBasketFromExistingDropOff,
@@ -373,5 +374,42 @@ describe('guideBasket state logic', () => {
       'fb'
     );
     expect(activeWins.items[0].catalogItem?.rowIndex).toBe(31);
+  });
+
+  it('getGuideItemSummary sums quantity and totalValue across High, Med, and custom-price lines while ignoring 0-qty lines', () => {
+    let b = createEmptyBasket('2026-12-28');
+    expect(getGuideItemSummary(b.items, SHIRT.rowIndex)).toEqual({
+      totalQuantity: 0,
+      totalValue: 0,
+    });
+
+    b = stepGuideCatalogTier(b, SHIRT, 'High', 1);
+    b = stepGuideCatalogTier(b, SHIRT, 'High', 1);
+    b = stepGuideCatalogTier(b, SHIRT, 'Medium', 1);
+    b = stepGuideCatalogTier(b, TABLE, 'High', 1);
+
+    // 2 * $12 + 1 * $6 = $30 for SHIRT; TABLE ($50) is separate
+    expect(getGuideItemSummary(b.items, SHIRT.rowIndex)).toEqual({
+      totalQuantity: 3,
+      totalValue: 30,
+    });
+    expect(getGuideItemSummary(b.items, TABLE.rowIndex)).toEqual({
+      totalQuantity: 1,
+      totalValue: 50,
+    });
+
+    // Overriding one line to a custom FMV still rolls into the item summary; 0-qty lines excluded
+    const medLineId = b.items.find((i) => i.catalogItem?.rowIndex === SHIRT.rowIndex && i.quality === 'Medium')!.lineId;
+    b = setBasketLineFmv(b, medLineId, 9.5);
+    expect(getGuideItemSummary(b.items, SHIRT.rowIndex)).toEqual({
+      totalQuantity: 3,
+      totalValue: 33.5,
+    });
+
+    b = stepCheckoutItemQty(b, medLineId, -1); // qty -> 0
+    expect(getGuideItemSummary(b.items, SHIRT.rowIndex)).toEqual({
+      totalQuantity: 2,
+      totalValue: 24,
+    });
   });
 });

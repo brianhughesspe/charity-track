@@ -1,7 +1,11 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { CatalogItem } from '../../shared/types';
 import { buildCatalogTree, formatCatalogPath, searchCatalogItems } from '../../shared/catalogTree';
-import { getGuideTierQuantity, type BasketItem } from '../guideBasket';
+import {
+  getGuideItemSummary,
+  getGuideTierQuantity,
+  type BasketItem,
+} from '../guideBasket';
 import { findTreeNodeByPath, formatCurrency } from '../state';
 import { ui } from '../ui';
 import { IconClose, IconPlus } from './Icons';
@@ -64,53 +68,73 @@ export function CatalogExplorer({
     const price = tier === 'Medium' ? item.effectiveMedium : item.effectiveHigh;
     const shortLabel = tier === 'Medium' ? 'Med' : 'High';
 
-    if (qty > 0) {
-      return (
-        <div class="flex items-center justify-between gap-1 rounded-xl border border-emerald-500 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/70 px-1.5 py-1 sm:w-[128px] sm:py-0.5">
-          <button
-            type="button"
-            aria-label={`Decrease ${item.item} ${tier}`}
-            onClick={() => onStepTier?.(item, tier, -1)}
-            class="w-6 h-6 rounded-lg bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 font-bold text-sm flex items-center justify-center hover:bg-emerald-100 dark:hover:bg-slate-700 transition"
-          >
-            −
-          </button>
-          <span class="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 tabular-nums text-center truncate">
-            {shortLabel} · {qty}
-          </span>
-          <button
-            type="button"
-            aria-label={`Increase ${item.item} ${tier}`}
-            onClick={() => onStepTier?.(item, tier, 1)}
-            class="w-6 h-6 rounded-lg bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 font-bold text-sm flex items-center justify-center hover:bg-emerald-100 dark:hover:bg-slate-700 transition"
-          >
-            +
-          </button>
-        </div>
-      );
-    }
-
     return (
-      <button
-        type="button"
-        onClick={() => onStepTier?.(item, tier, 1)}
-        class="flex items-center justify-between gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-emerald-500 dark:hover:border-emerald-500 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/50 px-2 py-1.5 sm:w-[128px] sm:py-1 text-xs font-semibold whitespace-nowrap transition"
+      <div
+        class={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1 md:w-[208px] md:shrink-0 transition ${
+          qty > 0
+            ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800'
+            : 'bg-slate-50/80 dark:bg-slate-800/55 border-slate-200 dark:border-slate-800'
+        }`}
       >
-        <span class="text-slate-600 dark:text-slate-300">+ {shortLabel}</span>
-        <span class={`${ui.textAccent} tabular-nums`}>{formatCurrency(price)}</span>
-      </button>
+        <div class="flex items-baseline gap-2 min-w-0">
+          <span class="w-8 shrink-0 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            {shortLabel}
+          </span>
+          <span
+            class={`text-[13px] font-bold tabular-nums whitespace-nowrap ${
+              qty > 0 ? ui.textAccent : 'text-slate-900 dark:text-slate-100'
+            }`}
+          >
+            {formatCurrency(price)}
+          </span>
+        </div>
+
+        <div class="w-[82px] flex justify-end shrink-0">
+          {qty > 0 ? (
+            <div class="inline-flex items-center gap-0.5 h-[30px] p-0.5 rounded-full bg-emerald-600 text-white shadow-sm tabular-nums">
+              <button
+                type="button"
+                aria-label={`Decrease ${item.item} ${tier}`}
+                onClick={() => onStepTier?.(item, tier, -1)}
+                class="w-[26px] h-[26px] rounded-full bg-white/15 hover:bg-white/30 text-white font-bold text-sm leading-none flex items-center justify-center transition"
+              >
+                −
+              </button>
+              <span class="min-w-[22px] text-center text-xs font-extrabold text-white">
+                {qty}
+              </span>
+              <button
+                type="button"
+                aria-label={`Increase ${item.item} ${tier}`}
+                onClick={() => onStepTier?.(item, tier, 1)}
+                class="w-[26px] h-[26px] rounded-full bg-white/15 hover:bg-white/30 text-white font-bold text-sm leading-none flex items-center justify-center transition"
+              >
+                +
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              aria-label={`Add ${item.item} ${tier} (${formatCurrency(price)})`}
+              onClick={() => onStepTier?.(item, tier, 1)}
+              class="w-[30px] h-[30px] rounded-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:border-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center transition"
+            >
+              <IconPlus class="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
     );
   };
 
   const renderItemRow = (item: CatalogItem, showPath: boolean) => {
     if (mode === 'storefront' && onStepTier) {
-      const hasAny =
-        getGuideTierQuantity(basketItems, item.rowIndex, 'High') > 0 ||
-        getGuideTierQuantity(basketItems, item.rowIndex, 'Medium') > 0;
+      const itemSummary = getGuideItemSummary(basketItems, item.rowIndex);
+      const hasAny = itemSummary.totalQuantity > 0;
       return (
         <div
           key={item.rowIndex}
-          class={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 px-3.5 sm:px-4 py-2.5 sm:py-2 transition ${
+          class={`flex flex-col md:flex-row md:items-center md:justify-between gap-2 md:gap-3 px-3.5 sm:px-4 py-2.5 md:py-2 transition ${
             hasAny
               ? 'bg-emerald-50/40 dark:bg-emerald-950/25'
               : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
@@ -127,32 +151,49 @@ export function CatalogExplorer({
                 )}
               </div>
               {showPath && (
-                <div class="text-xs text-slate-500 dark:text-slate-400 truncate">
+                <div class={`text-xs ${ui.textMuted} truncate`}>
                   {formatCatalogPath(item)}
                 </div>
               )}
             </div>
-            {isAdmin && onToggleActive && !compact && (
-              <button
-                type="button"
-                onClick={() => onToggleActive(item)}
-                class={`${ui.btnSecondary} !px-2 !py-1 !text-xs shrink-0 sm:hidden`}
-              >
-                {item.active ? 'Hide' : 'Restore'}
-              </button>
+
+            <div class="flex items-center gap-2 shrink-0">
+              {hasAny && (
+                <div class="md:hidden inline-flex items-center gap-1.5 tabular-nums">
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">
+                    {itemSummary.totalQuantity}
+                  </span>
+                  <span class={`text-[13px] font-extrabold ${ui.textAccent}`}>
+                    {formatCurrency(itemSummary.totalValue)}
+                  </span>
+                </div>
+              )}
+              {isAdmin && onToggleActive && !compact && (
+                <button
+                  type="button"
+                  onClick={() => onToggleActive(item)}
+                  class={`${ui.btnSecondary} !px-2 !py-1 !text-xs shrink-0`}
+                >
+                  {item.active ? 'Hide' : 'Restore'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div class="hidden md:flex items-center justify-end gap-1.5 w-[108px] shrink-0 tabular-nums">
+            {hasAny && (
+              <>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">
+                  {itemSummary.totalQuantity}
+                </span>
+                <span class={`text-[13px] font-extrabold ${ui.textAccent}`}>
+                  {formatCurrency(itemSummary.totalValue)}
+                </span>
+              </>
             )}
           </div>
 
-          <div class="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
-            {isAdmin && onToggleActive && !compact && (
-              <button
-                type="button"
-                onClick={() => onToggleActive(item)}
-                class={`hidden sm:inline-flex ${ui.btnSecondary} !px-2 !py-1 !text-xs shrink-0`}
-              >
-                {item.active ? 'Hide' : 'Restore'}
-              </button>
-            )}
+          <div class="flex flex-col md:flex-row gap-1.5 md:gap-2 shrink-0">
             {renderTierControl(item, 'High')}
             {renderTierControl(item, 'Medium')}
           </div>
