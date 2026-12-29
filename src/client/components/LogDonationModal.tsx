@@ -1,3 +1,4 @@
+import { useEffect } from 'preact/hooks';
 import { useScrollLock } from '../hooks';
 import { ui } from '../ui';
 import { IconBasket, IconClose, IconDonations } from './Icons';
@@ -14,6 +15,14 @@ export function LogDonationModal({
   onChooseCash,
 }: LogDonationModalProps) {
   useScrollLock(true);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   return (
     <div

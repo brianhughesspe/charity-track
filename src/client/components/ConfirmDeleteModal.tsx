@@ -1,3 +1,4 @@
+import { useEffect } from 'preact/hooks';
 import type { DonationRecord } from '../../shared/types';
 import { round2 } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
@@ -28,9 +29,19 @@ export function ConfirmDeleteModal({
   onCancel,
   onConfirm,
 }: ConfirmDeleteModalProps) {
-  useScrollLock(true);
+  const isOpen = Boolean(donation || basketTarget);
+  useScrollLock(isOpen);
 
-  if (!donation && !basketTarget) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deleting) onCancel();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, deleting, onCancel]);
+
+  if (!isOpen) return null;
 
   const isBasket = Boolean(basketTarget);
   const heading = isBasket ? 'Delete Drop-Off?' : 'Delete Donation?';
@@ -58,13 +69,22 @@ export function ConfirmDeleteModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="delete-modal-title"
+      onClick={(e) => {
+        if (!deleting && e.target === e.currentTarget) onCancel();
+      }}
     >
       <div class={`${ui.modalPanelDialog} max-w-md`}>
         <div class={ui.modalHeader}>
           <h2 id="delete-modal-title" class="text-base font-bold text-slate-900 dark:text-slate-100">
             {heading}
           </h2>
-          <button type="button" onClick={onCancel} aria-label="Close" class={ui.btnGhost}>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={onCancel}
+            aria-label="Close"
+            class={ui.btnGhost}
+          >
             <IconClose />
           </button>
         </div>

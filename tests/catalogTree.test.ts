@@ -245,6 +245,26 @@ describe('searchCatalogItems', () => {
     expect(searchCatalogItems(catalog, 'kids coat').map((i) => i.rowIndex)).toEqual([35]);
     // Whole-token synonym safety: "top" MUST NOT match "Laptop (Standard)"
     expect(searchCatalogItems(catalog, 'top').map((i) => i.rowIndex)).not.toContain(34);
+
+    // Hyphenated queries against space-separated and joined items, singular/plural & short plurals, punctuation-only
+    const edgeCatalog: CatalogItem[] = [
+      makeItem({ rowIndex: 40, category: 'Clothing & Accessories', sub1: "Men's", displayCategory: "Men's Clothing", item: 'Long Sleeve Shirt' }),
+      makeItem({ rowIndex: 41, category: 'Furniture & Home Decor', displayCategory: 'Furniture & Decor', item: 'End Table' }),
+      makeItem({ rowIndex: 42, category: 'Luggage & Bags', displayCategory: 'Luggage & Bags', item: 'Backpack' }),
+      makeItem({ rowIndex: 43, category: 'Kitchen & Dining', displayCategory: 'Kitchen & Dining', item: 'Wine Glass' }),
+      makeItem({ rowIndex: 44, category: 'Electronics', displayCategory: 'Electronics', item: 'Flat-Screen TV (55"+)' }),
+      makeItem({ rowIndex: 45, category: 'Baby & Kids Gear', displayCategory: 'Baby Gear', item: 'Child Car Seat' }),
+      makeItem({ rowIndex: 46, category: 'Clothing & Accessories', sub1: 'Accessories', displayCategory: 'Clothing Accessories', item: 'Belt' }),
+    ];
+    expect(searchCatalogItems(edgeCatalog, 'long-sleeve').map((i) => i.rowIndex)).toEqual([40]);
+    expect(searchCatalogItems(edgeCatalog, 'end-table').map((i) => i.rowIndex)).toEqual([41]);
+    expect(searchCatalogItems(edgeCatalog, 'back-pack').map((i) => i.rowIndex)).toEqual([42]);
+    expect(searchCatalogItems(edgeCatalog, 'wine glasses').map((i) => i.rowIndex)).toEqual([43]);
+    expect(searchCatalogItems(edgeCatalog, 'tvs').map((i) => i.rowIndex)).toEqual([44]);
+    expect(searchCatalogItems(edgeCatalog, 'kids car seat').map((i) => i.rowIndex)).toEqual([45]);
+    expect(searchCatalogItems(edgeCatalog, 'accessory')[0]?.rowIndex).toBe(46);
+    expect(searchCatalogItems(edgeCatalog, '---')).toEqual([]);
+    expect(searchCatalogItems(edgeCatalog, '???')).toEqual([]);
   });
 });
 

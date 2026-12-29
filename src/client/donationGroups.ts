@@ -285,8 +285,9 @@ export function formatBasketPreview(
     })
     .filter(Boolean)
     .join(', ');
-  const extra = remainingQty > 0 ? `, +${remainingQty} more` : '';
-  return `${totalQty} item${totalQty === 1 ? '' : 's'} · ${names}${extra}`;
+  const detailParts = [names, remainingQty > 0 ? `+${remainingQty} more` : ''].filter(Boolean);
+  const prefix = `${totalQty} item${totalQty === 1 ? '' : 's'}`;
+  return detailParts.length > 0 ? `${prefix} · ${detailParts.join(', ')}` : prefix;
 }
 
 export function resolveUnfilteredBasketRows(

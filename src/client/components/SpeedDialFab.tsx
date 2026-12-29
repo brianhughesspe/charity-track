@@ -29,6 +29,15 @@ export function SpeedDialFab({
     if (hidden) setOpen(false);
   }, [hidden]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
+
   if (hidden) return null;
 
   const run = (fn: () => void) => {

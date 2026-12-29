@@ -57,15 +57,18 @@ export function CatalogExplorer({
   const searchResults = useMemo(() => {
     const q = query.trim();
     if (hideSearch || !q) return [];
-    return searchCatalogItems(visibleItems, q, 60);
+    return searchCatalogItems(visibleItems, q, 61);
   }, [visibleItems, query, hideSearch]);
+
+  const hasMoreSearchResults = searchResults.length > 60;
+  const displayedSearchResults = hasMoreSearchResults ? searchResults.slice(0, 60) : searchResults;
 
   const isSearching = !hideSearch && query.trim().length > 0;
   const hasExactMatch = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
-    return searchResults.some((i) => i.item.trim().toLowerCase() === q);
-  }, [searchResults, query]);
+    return displayedSearchResults.some((i) => i.item.trim().toLowerCase() === q);
+  }, [displayedSearchResults, query]);
 
   const renderTierControl = (item: CatalogItem, tier: 'High' | 'Medium') => {
     const qty = getGuideTierQuantity(basketItems, item.rowIndex, tier);
@@ -300,16 +303,21 @@ export function CatalogExplorer({
           <div class="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => setQuery('')}
+              onClick={() => {
+                setQuery('');
+                setCurrentPath([]);
+              }}
               class={`${ui.btnSecondary} !py-1.5 !px-3 !text-xs`}
             >
               <IconArrowLeft class="w-3.5 h-3.5" />
               <span>Back to all categories</span>
             </button>
             <span class={`text-xs font-medium ${ui.textMuted} tabular-nums`}>
-              {searchResults.length === 0
+              {displayedSearchResults.length === 0
                 ? 'No matches'
-                : `${searchResults.length} item${searchResults.length === 1 ? '' : 's'} found`}
+                : hasMoreSearchResults
+                  ? 'Showing top 60 matches'
+                  : `${displayedSearchResults.length} item${displayedSearchResults.length === 1 ? '' : 's'} found`}
             </span>
           </div>
 
@@ -318,7 +326,7 @@ export function CatalogExplorer({
               compact ? ' max-h-[320px] overflow-y-auto overscroll-contain' : ' overflow-hidden'
             }`}
           >
-            {searchResults.length === 0 ? (
+            {displayedSearchResults.length === 0 ? (
               <div class="p-6 text-center space-y-3">
                 <div class="text-sm text-slate-600 dark:text-slate-300">
                   No Valuation Guide items match &ldquo;{query.trim()}&rdquo;.
@@ -326,7 +334,10 @@ export function CatalogExplorer({
                 <div class="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setQuery('')}
+                    onClick={() => {
+                      setQuery('');
+                      setCurrentPath([]);
+                    }}
                     class={`${ui.btnSecondary} !py-1.5 !px-3.5 !text-xs`}
                   >
                     <IconArrowLeft class="w-3.5 h-3.5" />
@@ -346,7 +357,7 @@ export function CatalogExplorer({
               </div>
             ) : (
               <>
-                {searchResults.map((item) => renderItemRow(item, true))}
+                {displayedSearchResults.map((item) => renderItemRow(item, true))}
                 {onRequestCustomItem && !hasExactMatch && (
                   <button
                     type="button"

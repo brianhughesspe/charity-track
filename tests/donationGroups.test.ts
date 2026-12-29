@@ -309,5 +309,13 @@ describe('donationGroups 3-layer grouping', () => {
         lookup.ambiguousItemNames
       )
     ).toBe("10 items · Dress Shirt (Men's Clothing) × 3, Fitted Sheet (Queen) × 2, +5 more");
+
+    // Blank item names never produce dangling punctuation
+    const blankRows = [
+      makeDon({ donationId: 'b1', itemName: '', quantity: 2 }),
+      makeDon({ donationId: 'b2', itemName: '', quantity: 1 }),
+      makeDon({ donationId: 'b3', itemName: 'Lamp', quantity: 3 }),
+    ];
+    expect(formatBasketPreview(blankRows)).toBe('6 items · +3 more');
   });
 });
