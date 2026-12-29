@@ -44,11 +44,75 @@ export function formatCatalogPath(
   return segments.join(' › ');
 }
 
+/**
+ * Returns the concise display category (Col N) when populated, falling back to
+ * the normalized browse path so legacy/untagged rows never render blank.
+ */
+export function formatCatalogDisplayCategory(
+  item: Pick<CatalogItem, 'category' | 'sub1' | 'sub2' | 'sub3' | 'path'> & {
+    displayCategory?: string;
+  }
+): string {
+  const explicit = typeof item.displayCategory === 'string' ? item.displayCategory.trim() : '';
+  if (explicit) return explicit;
+  return formatCatalogPath(item);
+}
+
+/**
+ * Suggests a concise Display Category from browse levels (Category, Sub1, Sub2).
+ */
+export function suggestDisplayCategory(category: string, sub1 = '', _sub2 = ''): string {
+  const cat = (category || '').trim();
+  const s1 = (sub1 || '').trim();
+  const catLower = cat.toLowerCase();
+  const s1Lower = s1.toLowerCase();
+
+  if (
+    catLower === 'clothing & accessories' ||
+    catLower === 'clothing, footwear & accessories' ||
+    catLower === 'clothing'
+  ) {
+    if (s1Lower === "men's" || s1Lower === "men's clothing") return "Men's Clothing";
+    if (s1Lower === "women's" || s1Lower === "women's clothing") return "Women's Clothing";
+    if (s1Lower === "boys'" || s1Lower === "boy's" || s1Lower === "boy's clothing" || s1Lower === "boys' clothing") {
+      return "Boys' Clothing";
+    }
+    if (s1Lower === "girls'" || s1Lower === "girl's" || s1Lower === "girl's clothing" || s1Lower === "girls' clothing") {
+      return "Girls' Clothing";
+    }
+    if (
+      s1Lower === 'baby & toddler' ||
+      s1Lower === 'baby & toddler clothing' ||
+      s1Lower === "toddler's clothing" ||
+      s1Lower === "infant's clothing"
+    ) {
+      return 'Baby & Toddler Clothing';
+    }
+    if (s1Lower === 'maternity' || s1Lower === 'maternity clothing') return 'Maternity Clothing';
+    if (s1Lower === 'footwear') return 'Footwear';
+    if (s1Lower === 'accessories' || s1Lower === 'accessories & bags') return 'Clothing Accessories';
+    if (s1) return s1;
+    return 'Clothing';
+  }
+
+  if (catLower === 'toys, hobbies & gaming') {
+    if (s1Lower === 'video gaming') return 'Video Gaming';
+    return 'Toys & Hobbies';
+  }
+  if (catLower === 'furniture & home decor' || catLower === 'furniture, lighting & home decor') {
+    return 'Furniture & Decor';
+  }
+  if (catLower === 'baby & kids gear') return 'Baby Gear';
+  if (catLower === 'lawn, garden & patio') return 'Lawn & Patio';
+  return cat;
+}
+
 export function stripFormulaEscape(value: string): string {
   return String(value ?? '').trim().replace(/^'(?=[=+\-@\t\r])/, '').trim();
 }
 
 interface CatalogLookupLayer {
+  byDisplayCatAndName: Map<string, CatalogItem[]>;
   byPathAndName: Map<string, CatalogItem[]>;
   byCatAndName: Map<string, CatalogItem[]>;
   byName: Map<string, CatalogItem[]>;
@@ -61,6 +125,7 @@ export interface CatalogMatchIndex {
 
 function makeEmptyLayer(): CatalogLookupLayer {
   return {
+    byDisplayCatAndName: new Map(),
     byPathAndName: new Map(),
     byCatAndName: new Map(),
     byName: new Map(),
@@ -70,6 +135,7 @@ function makeEmptyLayer(): CatalogLookupLayer {
 function pushToLayer(layer: CatalogLookupLayer, item: CatalogItem): void {
   const nameKey = item.item.trim().toLowerCase();
   if (!nameKey) return;
+  const displayCat = formatCatalogDisplayCategory(item).toLowerCase();
   const fullPath = formatCatalogPath(item).toLowerCase();
   const topCat = item.category.trim().toLowerCase();
 
@@ -79,6 +145,7 @@ function pushToLayer(layer: CatalogLookupLayer, item: CatalogItem): void {
     else map.set(key, [item]);
   };
 
+  if (displayCat) add(layer.byDisplayCatAndName, `${displayCat}|${nameKey}`);
   if (fullPath) add(layer.byPathAndName, `${fullPath}|${nameKey}`);
   if (topCat) add(layer.byCatAndName, `${topCat}|${nameKey}`);
   add(layer.byName, nameKey);
@@ -144,8 +211,12 @@ export function findCatalogMatchForDonation(
   }
 
   if (rawCatLower) {
-    // Legacy top-level category (or single-segment category): prefer active exact-path or active
-    // category match before falling back to inactive entries.
+    // Concise displayCategory or legacy top-level category: prefer active exact displayCategory
+    // or active exact path match before active top-level category or inactive fallbacks.
+    const activeDisplay = index.active.byDisplayCatAndName.get(`${rawCatLower}|${nameKey}`);
+    if (activeDisplay && activeDisplay.length > 0) {
+      return pickUnambiguousCandidate(activeDisplay, query.unitFmv);
+    }
     const activeExact = index.active.byPathAndName.get(`${rawCatLower}|${nameKey}`);
     if (activeExact && activeExact.length > 0) {
       return pickUnambiguousCandidate(activeExact, query.unitFmv);
@@ -153,6 +224,10 @@ export function findCatalogMatchForDonation(
     const activeCat = index.active.byCatAndName.get(`${rawCatLower}|${nameKey}`);
     if (activeCat && activeCat.length > 0) {
       return pickUnambiguousCandidate(activeCat, query.unitFmv);
+    }
+    const inactiveDisplay = index.inactive.byDisplayCatAndName.get(`${rawCatLower}|${nameKey}`);
+    if (inactiveDisplay && inactiveDisplay.length > 0) {
+      return pickUnambiguousCandidate(inactiveDisplay, query.unitFmv);
     }
     const inactiveExact = index.inactive.byPathAndName.get(`${rawCatLower}|${nameKey}`);
     if (inactiveExact && inactiveExact.length > 0) {
@@ -230,16 +305,23 @@ export function buildCatalogTree(items: CatalogItem[]): CatalogTreeNode {
 function scoreCatalogMatch(item: CatalogItem, queryLower: string, tokens: string[]): number {
   const itemLower = item.item.toLowerCase();
   if (itemLower === queryLower) {
-    return 4;
+    return 5;
   }
   if (itemLower.startsWith(queryLower)) {
-    return 3;
+    return 4;
   }
   if (itemLower.includes(queryLower)) {
-    return 2;
+    return 3;
   }
   if (tokens.every((t) => itemLower.includes(t))) {
-    return 1;
+    return 2;
+  }
+  const displayLower = (item.displayCategory || '').trim().toLowerCase();
+  if (displayLower) {
+    const combined = `${displayLower} ${itemLower}`;
+    if (tokens.every((t) => combined.includes(t))) {
+      return 1;
+    }
   }
   return 0;
 }
@@ -270,7 +352,7 @@ export function searchCatalogItems(
       Array.isArray(item.path) && item.path.length > 0
         ? item.path
         : [item.sub1, item.sub2, item.sub3];
-    const haystack = [item.item, item.category, ...pathParts]
+    const haystack = [item.item, item.displayCategory, item.category, ...pathParts]
       .filter(Boolean)
       .join(' ')
       .toLowerCase();

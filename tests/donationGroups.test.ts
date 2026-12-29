@@ -119,25 +119,25 @@ describe('donationGroups 3-layer grouping', () => {
     const catalog: CatalogItem[] = [
       {
         rowIndex: 2, category: 'Housekeeping', sub1: 'Fans', sub2: 'Fans', sub3: 'Fans',
-        path: ['Housekeeping', 'Fans'], item: 'Ceiling',
+        path: ['Housekeeping', 'Fans'], displayCategory: '', item: 'Ceiling',
         highValue: 24.53, mediumValue: 13.44, high2025: 24.53, medium2025: 13.44,
         effectiveHigh: 24.53, effectiveMedium: 13.44, active: true, lastUpdated: '2026',
       },
       {
         rowIndex: 3, category: 'Housekeeping', sub1: 'Fans', sub2: 'Fans', sub3: 'Fans',
-        path: ['Housekeeping', 'Fans'], item: 'Oscillating',
+        path: ['Housekeeping', 'Fans'], displayCategory: '', item: 'Oscillating',
         highValue: 20, mediumValue: 13.44, high2025: 20, medium2025: 13.44,
         effectiveHigh: 20, effectiveMedium: 13.44, active: true, lastUpdated: '2026',
       },
       {
         rowIndex: 4, category: 'Clothing', sub1: "Men's", sub2: 'Shirts', sub3: 'Shirts',
-        path: ['Clothing', "Men's", 'Shirts'], item: 'Dress Shirt',
+        path: ['Clothing', "Men's", 'Shirts'], displayCategory: '', item: 'Dress Shirt',
         highValue: 18, mediumValue: 12, high2025: 18, medium2025: 12,
         effectiveHigh: 18, effectiveMedium: 12, active: true, lastUpdated: '2026',
       },
       {
         rowIndex: 5, category: 'Clothing', sub1: "Women's", sub2: 'Shirts', sub3: 'Shirts',
-        path: ['Clothing', "Women's", 'Shirts'], item: 'Dress Shirt',
+        path: ['Clothing', "Women's", 'Shirts'], displayCategory: '', item: 'Dress Shirt',
         highValue: 18, mediumValue: 12, high2025: 18, medium2025: 12,
         effectiveHigh: 18, effectiveMedium: 12, active: true, lastUpdated: '2026',
       },
@@ -164,7 +164,7 @@ describe('donationGroups 3-layer grouping', () => {
       ...catalog,
       {
         rowIndex: 99, category: 'Housekeeping', sub1: 'Old Fans', sub2: '', sub3: '',
-        path: ['Housekeeping', 'Old Fans'], item: 'Ceiling',
+        path: ['Housekeeping', 'Old Fans'], displayCategory: '', item: 'Ceiling',
         highValue: 10, mediumValue: 5, high2025: 10, medium2025: 5,
         effectiveHigh: 10, effectiveMedium: 5, active: false, lastUpdated: '2024',
       },

@@ -99,6 +99,7 @@ function buildCatalogItems(rows: unknown[][]): CatalogItem[] {
     const activeRaw = String(row[11] ?? '').trim().toUpperCase();
     const active = activeRaw === 'FALSE' ? false : true;
     const lastUpdated = String(row[12] ?? '').trim();
+    const displayCategory = String(row[13] ?? '').trim();
 
     const pathSegments = [category, sub1, sub2, sub3].filter(
       (seg, idx, arr) => seg.length > 0 && (idx === 0 || seg !== arr[idx - 1])
@@ -111,6 +112,7 @@ function buildCatalogItems(rows: unknown[][]): CatalogItem[] {
       sub2,
       sub3,
       path: pathSegments,
+      displayCategory,
       item,
       highValue,
       mediumValue,
@@ -171,7 +173,7 @@ async function applyDiffFile(diffPath: string): Promise<void> {
   }
 
   // Verify rowIndex & item name against live Valuation Guide before writing (prevents row drift)
-  const liveRows = readSheetJson("'Valuation Guide'!A1:M");
+  const liveRows = readSheetJson("'Valuation Guide'!A1:N");
   const today = new Date().toISOString().slice(0, 10);
   const tag = `ai-comp-${today}`;
   const ops: BatchOp[] = [];
@@ -213,7 +215,7 @@ async function researchComps(args: CliArgs): Promise<void> {
   }
 
   console.log('Reading Valuation Guide...');
-  const rows = readSheetJson("'Valuation Guide'!A1:M");
+  const rows = readSheetJson("'Valuation Guide'!A1:N");
   let items = buildCatalogItems(rows).filter((it) => it.active);
 
   if (args.category) {

@@ -11,13 +11,13 @@ import {
 const CATALOG: CatalogItem[] = [
   {
     rowIndex: 2, category: 'Clothing', sub1: "Men's", sub2: 'Shirts', sub3: 'Shirts',
-    path: ['Clothing', "Men's", 'Shirts'], item: "Men's Dress Shirt",
+    path: ['Clothing', "Men's", 'Shirts'], displayCategory: '', item: "Men's Dress Shirt",
     highValue: 12, mediumValue: 6, high2025: 12, medium2025: 6,
     effectiveHigh: 12, effectiveMedium: 6, active: true, lastUpdated: '2025',
   },
   {
     rowIndex: 3, category: 'Furniture', sub1: 'Office', sub2: 'Desks', sub3: 'Desks',
-    path: ['Furniture', 'Office', 'Desks'], item: 'Office Desk',
+    path: ['Furniture', 'Office', 'Desks'], displayCategory: '', item: 'Office Desk',
     highValue: 80, mediumValue: 45, high2025: 80, medium2025: 45,
     effectiveHigh: 80, effectiveMedium: 45, active: true, lastUpdated: '2025',
   },

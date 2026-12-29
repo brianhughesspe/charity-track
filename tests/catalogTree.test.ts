@@ -1,9 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildCatalogMatchIndex,
+  findCatalogMatchForDonation,
+  formatCatalogDisplayCategory,
   formatCatalogPath,
   normalizeCatalogPath,
   buildCatalogTree,
   searchCatalogItems,
+  suggestDisplayCategory,
 } from '../src/shared/catalogTree';
 import type { CatalogItem } from '../src/shared/types';
 
@@ -19,6 +23,7 @@ function makeItem(overrides: Partial<CatalogItem>): CatalogItem {
     sub2,
     sub3,
     path: overrides.path ?? normalizeCatalogPath(category, sub1, sub2, sub3),
+    displayCategory: overrides.displayCategory ?? '',
     item: overrides.item ?? 'Shirt',
     highValue: 10,
     mediumValue: 5,
@@ -137,5 +142,157 @@ describe('searchCatalogItems', () => {
     );
     expect(searchCatalogItems(many, 'shirt')).toHaveLength(50);
     expect(searchCatalogItems(many, 'shirt', 10)).toHaveLength(10);
+  });
+
+  it('matches multi-token queries spanning displayCategory and item name', () => {
+    const withDisplay: CatalogItem[] = [
+      makeItem({
+        rowIndex: 10,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Shirts & Tops',
+        displayCategory: "Men's Clothing",
+        item: 'Dress Shirt',
+      }),
+      makeItem({
+        rowIndex: 11,
+        category: 'Clothing & Accessories',
+        sub1: "Boys'",
+        sub2: 'Shirts & Tops',
+        displayCategory: "Boys' Clothing",
+        item: 'Dress Shirt',
+      }),
+      makeItem({
+        rowIndex: 12,
+        category: 'Bedding & Linens',
+        sub1: 'Sheets & Pillowcases',
+        displayCategory: 'Bedding & Linens',
+        item: 'Fitted Sheet (Queen)',
+      }),
+    ];
+    const res = searchCatalogItems(withDisplay, "men's dress shirt");
+    expect(res.map((i) => i.rowIndex)).toEqual([10]);
+
+    const bedding = searchCatalogItems(withDisplay, 'bedding queen');
+    expect(bedding.map((i) => i.rowIndex)).toEqual([12]);
+  });
+});
+
+describe('displayCategory helpers and matching', () => {
+  it('formatCatalogDisplayCategory prefers explicit displayCategory and falls back to normalized path', () => {
+    expect(
+      formatCatalogDisplayCategory(
+        makeItem({
+          category: 'Clothing & Accessories',
+          sub1: "Men's",
+          sub2: 'Shirts & Tops',
+          displayCategory: "Men's Clothing",
+          item: 'Flannel Shirt',
+        })
+      )
+    ).toBe("Men's Clothing");
+
+    expect(
+      formatCatalogDisplayCategory(
+        makeItem({
+          category: 'Housekeeping',
+          sub1: 'Fans',
+          displayCategory: '   ',
+          item: 'Box Fan',
+        })
+      )
+    ).toBe('Housekeeping › Fans');
+  });
+
+  it('suggestDisplayCategory maps clothing, gaming, decor, and default categories cleanly', () => {
+    expect(suggestDisplayCategory('Clothing & Accessories', "Men's", 'Shirts & Tops')).toBe(
+      "Men's Clothing"
+    );
+    expect(suggestDisplayCategory('Clothing & Accessories', "Women's", 'Outerwear')).toBe(
+      "Women's Clothing"
+    );
+    expect(suggestDisplayCategory('Clothing & Accessories', "Boys'", 'Pants & Shorts')).toBe(
+      "Boys' Clothing"
+    );
+    expect(suggestDisplayCategory('Clothing & Accessories', "Girls'")).toBe("Girls' Clothing");
+    expect(suggestDisplayCategory('Clothing & Accessories', 'Baby & Toddler')).toBe(
+      'Baby & Toddler Clothing'
+    );
+    expect(suggestDisplayCategory('Clothing & Accessories', 'Maternity')).toBe(
+      'Maternity Clothing'
+    );
+    expect(suggestDisplayCategory('Clothing & Accessories', 'Footwear')).toBe('Footwear');
+    expect(suggestDisplayCategory('Clothing & Accessories', 'Accessories')).toBe(
+      'Clothing Accessories'
+    );
+    expect(suggestDisplayCategory('Toys, Hobbies & Gaming', 'Video Gaming')).toBe('Video Gaming');
+    expect(suggestDisplayCategory('Furniture & Home Decor', 'Lighting')).toBe('Furniture & Decor');
+    expect(suggestDisplayCategory('Baby & Kids Gear', 'Strollers')).toBe('Baby Gear');
+    expect(suggestDisplayCategory('Lawn, Garden & Patio', 'Grills')).toBe('Lawn & Patio');
+    expect(suggestDisplayCategory('Toys, Hobbies & Gaming', 'Board Games')).toBe('Toys & Hobbies');
+    expect(suggestDisplayCategory('Kitchen & Dining', 'Small Appliances')).toBe('Kitchen & Dining');
+  });
+
+  it('findCatalogMatchForDonation matches displayCategory|itemName active-first without ambiguity', () => {
+    const mens = makeItem({
+      rowIndex: 20,
+      category: 'Clothing & Accessories',
+      sub1: "Men's",
+      sub2: 'Shirts & Tops',
+      displayCategory: "Men's Clothing",
+      item: 'Dress Shirt',
+      effectiveHigh: 18,
+    });
+    const boys = makeItem({
+      rowIndex: 21,
+      category: 'Clothing & Accessories',
+      sub1: "Boys'",
+      sub2: 'Shirts & Tops',
+      displayCategory: "Boys' Clothing",
+      item: 'Dress Shirt',
+      effectiveHigh: 10,
+    });
+    const inactiveMens = makeItem({
+      rowIndex: 22,
+      category: 'Clothing',
+      sub1: "Men's",
+      displayCategory: "Men's Clothing",
+      item: 'Dress Shirt',
+      active: false,
+      effectiveHigh: 15,
+    });
+
+    const index = buildCatalogMatchIndex([inactiveMens, mens, boys]);
+
+    expect(
+      findCatalogMatchForDonation(index, {
+        itemName: 'Dress Shirt',
+        category: "Men's Clothing",
+      })?.rowIndex
+    ).toBe(20);
+
+    expect(
+      findCatalogMatchForDonation(index, {
+        itemName: 'Dress Shirt',
+        category: "Boys' Clothing",
+      })?.rowIndex
+    ).toBe(21);
+
+    // Ambiguous top-level category without FMV still returns null
+    expect(
+      findCatalogMatchForDonation(index, {
+        itemName: 'Dress Shirt',
+        category: 'Clothing & Accessories',
+      })
+    ).toBeNull();
+
+    // Custom blank-category item is not hijacked
+    expect(
+      findCatalogMatchForDonation(index, {
+        itemName: 'Dress Shirt',
+        category: '',
+        isCustom: true,
+      })
+    ).toBeNull();
   });
 });
