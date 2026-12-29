@@ -377,6 +377,7 @@ export function BasketCheckoutModal({
                       disabled={saving}
                       onClick={() => {
                         setAddPickerOpen(false);
+                        closeItemChanger();
                         if (basket.items.length > 1) setConfirmClear(true);
                         else handleClearAll();
                       }}
@@ -535,6 +536,11 @@ export function BasketCheckoutModal({
                           <button
                             type="button"
                             disabled={saving}
+                            aria-label={
+                              isChangingItem
+                                ? `Close item changer for ${item.itemName}`
+                                : `Change ${item.itemName}`
+                            }
                             aria-expanded={isChangingItem}
                             aria-controls={
                               isChangingItem ? `basket-change-item-${item.lineId}` : undefined
@@ -565,6 +571,12 @@ export function BasketCheckoutModal({
                       {isChangingItem && (
                         <div
                           id={`basket-change-item-${item.lineId}`}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              closeItemChanger();
+                            }
+                          }}
                           class={`${ui.surfaceSubtle} p-3 space-y-2.5`}
                         >
                           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -596,9 +608,6 @@ export function BasketCheckoutModal({
                               type="text"
                               aria-label="Search Valuation Guide to replace item"
                               value={itemSearchQuery}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Escape') closeItemChanger();
-                              }}
                               onInput={(e) => {
                                 setItemSearchQuery((e.target as HTMLInputElement).value);
                                 if (itemShowCategories) setItemShowCategories(false);
@@ -610,7 +619,10 @@ export function BasketCheckoutModal({
                               <button
                                 type="button"
                                 aria-label="Clear replacement search"
-                                onClick={() => setItemSearchQuery('')}
+                                onClick={() => {
+                                  setItemSearchQuery('');
+                                  itemSearchInputRef.current?.focus();
+                                }}
                                 class="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1"
                               >
                                 <IconClose class="w-3.5 h-3.5" />

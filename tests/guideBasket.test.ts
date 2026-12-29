@@ -796,10 +796,14 @@ describe('guideBasket state logic', () => {
     // Blank custom name is a no-op
     expect(replaceBasketLineCustomName(asCustom, lineId, '   ')).toBe(asCustom);
 
-    // Replacing a Custom line with a catalog item defaults to High FMV
+    // Replacing a Custom line with a catalog item defaults to High FMV and preserves donationId on sync
     const backToCatalog = replaceBasketLineCatalogItem(asCustom, lineId, SHIRT);
     expect(backToCatalog.items[0].quality).toBe('High');
     expect(backToCatalog.items[0].unitFmv).toBe(SHIRT.effectiveHigh);
     expect(backToCatalog.items[0].isCustomItem).toBe(false);
+    const sync = buildBasketSyncPayload(backToCatalog, 'unused');
+    expect(sync.deleteIds).toEqual([]);
+    expect(sync.inputs[0].donationId).toBe('d-edit-1');
+    expect(sync.inputs[0].itemName).toBe(SHIRT.item);
   });
 });
