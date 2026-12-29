@@ -176,12 +176,8 @@ export const api = {
   catalogGetItems: (token: string) => runRpc<CatalogItem[]>('catalogGetItems', token),
   donationsGetYear: (token: string, taxYear: number) =>
     runRpc<YearDonationsResponse>('donationsGetYear', token, taxYear),
-  donationSave: (token: string, input: DonationInput) =>
-    runRpc<DonationRecord>('donationSave', token, input),
   donationSaveBatch: (token: string, inputs: DonationInput[], deleteIds: string[] = []) =>
     runRpc<DonationBatchSaveResult>('donationSaveBatch', token, inputs, deleteIds),
-  donationDelete: (token: string, donationId: string) =>
-    runRpc<{ deleted: boolean }>('donationDelete', token, donationId),
   charitySave: (token: string, input: CharityInput) =>
     runRpc<CharityRecord>('charitySave', token, input),
   charityArchive: (token: string, charityId: string, archived: boolean) =>

@@ -87,6 +87,7 @@ export function DonationModal({
   const [showCategories, setShowCategories] = useState(false);
   const [pendingReceiptText, setPendingReceiptText] = useState('');
   const [saving, setSaving] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState('');
 
   // Sync newly created charity selected from CharityModal without clobbering manual dropdown changes
@@ -162,6 +163,7 @@ export function DonationModal({
     : round2(numericAmount);
 
   const submit = async (addAnother: boolean) => {
+    if (submittingRef.current) return;
     setError('');
     let effectiveReceiptRef = form.receiptRef;
     if (!isGoodsEdit && pendingReceiptText.trim()) {
@@ -182,6 +184,7 @@ export function DonationModal({
       setForm((prev) => ({ ...prev, receiptRef: effectiveReceiptRef }));
       setPendingReceiptText('');
     }
+    submittingRef.current = true;
     setSaving(true);
     try {
       const payload: DonationInput = isGoodsEdit
@@ -217,8 +220,10 @@ export function DonationModal({
       if (addAnother) {
         setForm((prev) => resetForSaveAndAddAnother(prev));
         setPendingReceiptText('');
+        submittingRef.current = false;
       }
     } catch (err) {
+      submittingRef.current = false;
       setError(err instanceof Error ? err.message : 'Could not save donation.');
     } finally {
       setSaving(false);
