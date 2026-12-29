@@ -1,6 +1,9 @@
 import { useState } from 'preact/hooks';
 import type { CharityDefaultType, CharityInput, CharityRecord, IrsCharitySummary } from '../../shared/types';
+import { useScrollLock } from '../hooks';
 import { api } from '../api';
+import { ui } from '../ui';
+import { IconClose } from './Icons';
 
 interface CharityModalProps {
   token: string;
@@ -10,6 +13,7 @@ interface CharityModalProps {
 }
 
 export function CharityModal({ token, initial, onClose, onSaved }: CharityModalProps) {
+  useScrollLock(true);
   const [name, setName] = useState(initial?.name || '');
   const [address, setAddress] = useState(initial?.address || '');
   const [ein, setEin] = useState(initial?.ein || '');
@@ -89,20 +93,20 @@ export function CharityModal({ token, initial, onClose, onSaved }: CharityModalP
   };
 
   return (
-    <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="w-full max-w-lg bg-white rounded-2xl shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-        <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <h2 class="text-base font-bold text-slate-900">
+    <div class={ui.modalBackdrop}>
+      <div class={`${ui.modalPanel} max-w-lg`}>
+        <div class={ui.modalHeader}>
+          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">
             {initial ? 'Edit Charity' : 'Add Charity'}
           </h2>
-          <button type="button" onClick={onClose} class="text-slate-400 hover:text-slate-700 text-lg">
-            ✕
+          <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
+            <IconClose />
           </button>
         </div>
 
-        <div class="p-6 space-y-5">
+        <div class="p-5 sm:p-6 space-y-5">
           {/* ProPublica IRS 501(c)(3) lookup */}
-          <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+          <div class={`${ui.surfaceSubtle} p-3.5 space-y-2.5`}>
             <div class="text-xs font-semibold text-slate-700">
               Search US 501(c)(3) Database (ProPublica / IRS)
             </div>

@@ -32,17 +32,21 @@ export function LoginView({ loading, error, loginUrl, onSignIn }: LoginViewProps
   );
 
   return (
-    <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 p-4">
-      <div class="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
+    <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 p-4">
+      <div class="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 p-8">
         <div class="flex items-center gap-3.5 mb-6">
           <BrandLogo size="md" />
           <div>
-            <h1 class="text-2xl font-bold tracking-tight text-slate-900">CharityTrack</h1>
-            <p class="text-sm text-slate-500">Annual Charitable Donation Tracker</p>
+            <h1 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              CharityTrack
+            </h1>
+            <p class="text-sm text-slate-500 dark:text-slate-400">
+              Annual Charitable Donation Tracker
+            </p>
           </div>
         </div>
 
-        <p class="text-sm text-slate-600 leading-relaxed mb-6">
+        <p class="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mb-6">
           Track cash and itemized goods donations using Fair Market Values, look up IRS 501(c)(3)
           charities, attach receipts, and export a tax-ready annual PDF summary. Your donations
           stay completely private to your account.

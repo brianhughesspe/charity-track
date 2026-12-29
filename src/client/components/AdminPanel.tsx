@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { CatalogSuggestion, CpiPreviewResult } from '../../shared/types';
+import { useScrollLock } from '../hooks';
 import { api } from '../api';
 import { formatCurrency } from '../state';
+import { ui } from '../ui';
+import { IconClose } from './Icons';
+import { Switch } from './Switch';
 
 interface AdminPanelProps {
   token: string;
@@ -20,6 +24,7 @@ export function AdminPanel({
   onCatalogMutated,
   onSuggestionsCountChanged,
 }: AdminPanelProps) {
+  useScrollLock(true);
   const [signups, setSignups] = useState(allowSignups);
   const [suggestions, setSuggestions] = useState<CatalogSuggestion[]>([]);
   const [loadingSugs, setLoadingSugs] = useState(true);
@@ -108,39 +113,34 @@ export function AdminPanel({
   };
 
   return (
-    <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="w-full max-w-3xl bg-white rounded-2xl shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-        <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <h2 class="text-base font-bold text-slate-900">Admin Panel</h2>
-          <button type="button" onClick={onClose} class="text-slate-400 hover:text-slate-700 text-lg">
-            ✕
+    <div class={ui.modalBackdrop}>
+      <div class={`${ui.modalPanel} max-w-3xl`}>
+        <div class={ui.modalHeader}>
+          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">Admin Panel</h2>
+          <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
+            <IconClose />
           </button>
         </div>
 
-        <div class="p-6 space-y-6">
-          {statusMsg && (
-            <div class="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-800">
-              {statusMsg}
-            </div>
-          )}
+        <div class="p-5 sm:p-6 space-y-6">
+          {statusMsg && <div class={ui.alertSuccess}>{statusMsg}</div>}
 
           {/* Access control */}
-          <section class="rounded-xl border border-slate-200 p-4 flex items-center justify-between gap-4">
+          <section class={`${ui.surfaceSubtle} p-4 flex items-center justify-between gap-4`}>
             <div>
-              <h3 class="text-sm font-bold text-slate-900">Allow New Sign-ups</h3>
-              <p class="text-xs text-slate-500">
+              <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Allow New Sign-ups
+              </h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400">
                 Master kill-switch. When off, existing users can still sign in, but new Google
                 accounts are blocked.
               </p>
             </div>
-            <label class="inline-flex items-center cursor-pointer">
-              <input
-                type="checkbox"
-                checked={signups}
-                onChange={(e) => handleToggleSignups((e.target as HTMLInputElement).checked)}
-                class="w-5 h-5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-              />
-            </label>
+            <Switch
+              checked={signups}
+              onChange={handleToggleSignups}
+              label="Allow new sign-ups"
+            />
           </section>
 
           {/* Suggested items */}

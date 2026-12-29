@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { DonationRecord } from '../../shared/types';
 import { parseReceiptRef, toDriveEmbedUrl } from '../../shared/receiptRef';
+import { useScrollLock } from '../hooks';
 import { api } from '../api';
+import { formatDisplayDate } from '../state';
+import { ui } from '../ui';
+import { IconClose } from './Icons';
 
 interface ReceiptViewerModalProps {
   token: string;
@@ -10,6 +14,7 @@ interface ReceiptViewerModalProps {
 }
 
 export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerModalProps) {
+  useScrollLock(true);
   const parsed = parseReceiptRef(donation.receiptRef);
   const [loading, setLoading] = useState(parsed.kind === 'drive');
   const [error, setError] = useState('');
@@ -68,13 +73,18 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
   const isPdfBlob = mimeType === 'application/pdf';
 
   return (
-    <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="w-full max-w-4xl bg-white rounded-2xl shadow-xl border border-slate-200 flex flex-col max-h-[92vh] overflow-hidden">
-        <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200">
+    <div class={ui.modalBackdrop}>
+      <div class="w-full max-w-4xl bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92vh] overflow-hidden">
+        <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
           <div class="min-w-0">
-            <h2 class="text-sm font-bold text-slate-900 truncate">{filename}</h2>
-            <p class="text-xs text-slate-500 truncate">
-              {donation.donationDate} · {donation.type === 'goods' ? donation.itemName : `${donation.paymentType || 'Cash'} Donation`}
+            <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+              {filename}
+            </h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400 truncate">
+              {formatDisplayDate(donation.donationDate)} ·{' '}
+              {donation.type === 'goods'
+                ? donation.itemName
+                : `${donation.paymentType || 'Cash'} Donation`}
             </p>
           </div>
           <div class="flex items-center gap-2 shrink-0">
@@ -82,7 +92,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
               <button
                 type="button"
                 onClick={handleDownload}
-                class="rounded-lg border border-slate-200 hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                class={`${ui.btnSecondary} !px-3 !py-1.5 !text-xs`}
               >
                 Download
               </button>
@@ -92,22 +102,18 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
                 href={parsed.raw}
                 target="_blank"
                 rel="noopener noreferrer"
-                class="rounded-lg border border-slate-200 hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-emerald-700"
+                class={`${ui.btnSecondary} !px-3 !py-1.5 !text-xs !text-emerald-700 dark:!text-emerald-400`}
               >
                 Open in New Tab ↗
               </a>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              class="text-slate-400 hover:text-slate-700 text-lg px-1"
-            >
-              ✕
+            <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
+              <IconClose />
             </button>
           </div>
         </div>
 
-        <div class="flex-1 bg-slate-100 overflow-auto flex items-center justify-center min-h-[420px] p-4">
+        <div class="flex-1 bg-slate-100 dark:bg-slate-950 overflow-auto overscroll-contain flex items-center justify-center min-h-[420px] p-4">
           {loading ? (
             <div class="text-sm text-slate-500">Loading receipt…</div>
           ) : error ? (

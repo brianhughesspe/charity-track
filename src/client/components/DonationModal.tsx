@@ -13,13 +13,16 @@ import {
   MAX_RECEIPT_BYTES,
   parseReceiptRef,
 } from '../../shared/receiptRef';
+import { useScrollLock } from '../hooks';
 import { api } from '../api';
 import {
   formatCurrency,
   resetForSaveAndAddAnother,
   type DonationFormState,
 } from '../state';
+import { ui } from '../ui';
 import { CatalogExplorer } from './CatalogExplorer';
+import { IconClose } from './Icons';
 
 interface DonationModalProps {
   token: string;
@@ -42,6 +45,7 @@ export function DonationModal({
   onSubmitDonation,
   onRequestNewCharity,
 }: DonationModalProps) {
+  useScrollLock(true);
   const [form, setForm] = useState<DonationFormState>(initialForm);
   const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(() =>
     initialForm.itemName
@@ -212,20 +216,20 @@ export function DonationModal({
   };
 
   return (
-    <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="w-full max-w-2xl bg-white rounded-2xl shadow-xl border border-slate-200 max-h-[92vh] overflow-y-auto">
-        <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <h2 class="text-base font-bold text-slate-900">
+    <div class={ui.modalBackdrop}>
+      <div class={`${ui.modalPanel} max-w-2xl`}>
+        <div class={ui.modalHeader}>
+          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">
             {form.donationId ? 'Edit Donation' : 'Add Donation'}
           </h2>
-          <button type="button" onClick={onClose} class="text-slate-400 hover:text-slate-700 text-lg">
-            ✕
+          <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
+            <IconClose />
           </button>
         </div>
 
-        <div class="p-6 space-y-5">
+        <div class="p-5 sm:p-6 space-y-5">
           {/* Segmented Goods | Cash switch */}
-          <div class="grid grid-cols-2 rounded-xl bg-slate-100 p-1">
+          <div class="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
             {(['goods', 'cash'] as const).map((t) => (
               <button
                 key={t}
@@ -233,8 +237,8 @@ export function DonationModal({
                 onClick={() => setForm((prev) => ({ ...prev, type: t }))}
                 class={`py-2 rounded-lg text-sm font-semibold transition ${
                   form.type === t
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {t === 'goods' ? 'Goods (Non-Cash)' : 'Cash Donation'}
@@ -242,11 +246,7 @@ export function DonationModal({
             ))}
           </div>
 
-          {error && (
-            <div class="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700">
-              {error}
-            </div>
-          )}
+          {error && <div class={ui.alertError}>{error}</div>}
 
           {/* Charity + Date */}
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import crypto from 'node:crypto';
 import { signSessionToken } from '../src/shared/authToken';
 import {
+  formatDateYmd,
   handleAdminListSuggestions,
   handleAdminResolveSuggestion,
   handleAppBootstrap,
@@ -301,5 +302,14 @@ describe('CharityTrack API handlers', () => {
     const userB = handleAppBootstrap(userBToken, '', deps);
     expect(userB.donations).toHaveLength(0);
     expect(userB.charities).toHaveLength(0);
+  });
+
+  it('normalizes Google Sheets JS Date objects and GMT strings into clean YYYY-MM-DD', () => {
+    expect(formatDateYmd(new Date(2026, 1, 17))).toBe('2026-02-17');
+    expect(formatDateYmd('Tue Feb 17 2026 00:00:00 GMT-0600 (Central Standard Time)')).toBe(
+      '2026-02-17'
+    );
+    expect(formatDateYmd('2026-02-17')).toBe('2026-02-17');
+    expect(formatDateYmd('2026-02-17T06:00:00.000Z')).toBe('2026-02-17');
   });
 });

@@ -114,6 +114,29 @@ export function formatCurrency(amount: number): string {
   }).format(amount || 0);
 }
 
+export function normalizeYmdDate(raw: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export function formatDisplayDate(raw: string): string {
+  const ymd = normalizeYmdDate(raw);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+  if (!m) return raw || '';
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(dt);
+}
+
 export function launchOAuthFlow(
   authUrl: string,
   openPopup: (url: string) => Window | null = (u) =>
