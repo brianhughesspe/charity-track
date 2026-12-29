@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CharityRecord, DonationInput } from '../../shared/types';
 import { formatCatalogDisplayCategory } from '../../shared/catalogTree';
 import { formatReceiptRefs, MAX_RECEIPTS_PER_DONATION, parseReceiptRefs } from '../../shared/receiptRef';
@@ -56,6 +56,7 @@ export function BasketCheckoutModal({
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDeleteDropOff, setConfirmDeleteDropOff] = useState(false);
   const [addPickerOpen, setAddPickerOpen] = useState(false);
+  const addItemsBtnRef = useRef<HTMLButtonElement>(null);
   const [fmvDrafts, setFmvDrafts] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
     for (const it of basket.items) {
@@ -300,6 +301,7 @@ export function BasketCheckoutModal({
                     <div class="inline-flex items-center gap-1.5">
                       <button
                         type="button"
+                        disabled={saving}
                         onClick={() => setConfirmClear(false)}
                         class={`${ui.btnGhost} !text-xs`}
                       >
@@ -307,6 +309,7 @@ export function BasketCheckoutModal({
                       </button>
                       <button
                         type="button"
+                        disabled={saving}
                         onClick={handleClearAll}
                         class={`${ui.btnGhostDanger} !text-xs font-semibold`}
                       >
@@ -316,9 +319,12 @@ export function BasketCheckoutModal({
                   ) : (
                     <button
                       type="button"
-                      onClick={() =>
-                        basket.items.length > 1 ? setConfirmClear(true) : handleClearAll()
-                      }
+                      disabled={saving}
+                      onClick={() => {
+                        setAddPickerOpen(false);
+                        if (basket.items.length > 1) setConfirmClear(true);
+                        else handleClearAll();
+                      }}
                       class={ui.btnGhostDanger}
                     >
                       Clear all
@@ -326,11 +332,15 @@ export function BasketCheckoutModal({
                   )
                 )}
                 <button
+                  ref={addItemsBtnRef}
                   type="button"
                   disabled={saving}
                   aria-expanded={addPickerOpen}
                   aria-controls={addPickerOpen ? 'basket-add-items-chooser' : undefined}
-                  onClick={() => setAddPickerOpen((v) => !v)}
+                  onClick={() => {
+                    setConfirmClear(false);
+                    setAddPickerOpen((v) => !v);
+                  }}
                   class="inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 px-2.5 py-1 text-xs font-semibold transition disabled:opacity-50"
                 >
                   <IconPlus class="w-3.5 h-3.5" />
@@ -348,9 +358,12 @@ export function BasketCheckoutModal({
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => setAddPickerOpen(false)}
+                    onClick={() => {
+                      setAddPickerOpen(false);
+                      addItemsBtnRef.current?.focus();
+                    }}
                     aria-label="Close add items options"
-                    class="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5 transition"
+                    class="p-1.5 -m-1 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition disabled:opacity-50"
                   >
                     <IconClose class="w-3.5 h-3.5" />
                   </button>
@@ -372,7 +385,7 @@ export function BasketCheckoutModal({
                       <span class="block text-xs font-bold text-slate-900 dark:text-slate-100">
                         Pick from Valuation Guide
                       </span>
-                      <span class="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      <span class={`block text-[11px] ${ui.textMuted} mt-0.5`}>
                         Browse or search and add items one by one
                       </span>
                     </span>
@@ -393,7 +406,7 @@ export function BasketCheckoutModal({
                       <span class="block text-xs font-bold text-slate-900 dark:text-slate-100">
                         Paste a List
                       </span>
-                      <span class="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      <span class={`block text-[11px] ${ui.textMuted} mt-0.5`}>
                         Add multiple items at once from a list or file
                       </span>
                     </span>
