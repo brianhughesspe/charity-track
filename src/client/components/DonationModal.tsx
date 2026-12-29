@@ -1,136 +1,77 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type {
   CatalogItem,
   CharityRecord,
   DonationInput,
-  DonationRecord,
   GoodsQuality,
   PaymentType,
 } from '../../shared/types';
+import { searchCatalogItems } from '../../shared/catalogTree';
 import { round2 } from '../../shared/validation';
-import {
-  ALLOWED_RECEIPT_MIMES,
-  MAX_RECEIPT_BYTES,
-  parseReceiptRef,
-} from '../../shared/receiptRef';
+import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
+import { deriveQualityForCatalogFmv } from '../guideBasket';
 import { useScrollLock } from '../hooks';
-import { api } from '../api';
 import {
   formatCurrency,
+  formatDisplayDate,
   resetForSaveAndAddAnother,
   type DonationFormState,
 } from '../state';
 import { ui } from '../ui';
 import { CatalogExplorer } from './CatalogExplorer';
+import { CurrencyInput } from './CurrencyInput';
 import { IconClose } from './Icons';
+import { ReceiptField } from './ReceiptField';
 
 interface DonationModalProps {
+  mode: 'add-cash' | 'edit';
   token: string;
   initialForm: DonationFormState;
   charities: CharityRecord[];
   catalog: CatalogItem[];
+  charityName?: string;
   onClose: () => void;
   onSubmitDonation: (payload: DonationInput, keepOpen: boolean) => Promise<void>;
   onRequestNewCharity: () => void;
+  onEditFullBasket?: () => void;
 }
 
 const PAYMENT_TYPES: PaymentType[] = ['Cash', 'Card', 'Check', 'DAF', 'Payroll', 'Other'];
 
 export function DonationModal({
+  mode,
   token,
   initialForm,
   charities,
   catalog,
+  charityName,
   onClose,
   onSubmitDonation,
   onRequestNewCharity,
+  onEditFullBasket,
 }: DonationModalProps) {
   useScrollLock(true);
-  const [form, setForm] = useState<DonationFormState>(initialForm);
+  const [form, setForm] = useState<DonationFormState>(() => ({
+    ...initialForm,
+    unitFmv:
+      initialForm.unitFmv !== ''
+        ? formatCurrencyValue(parseCurrencyDraft(initialForm.unitFmv))
+        : '',
+    amount:
+      initialForm.amount !== ''
+        ? formatCurrencyValue(parseCurrencyDraft(initialForm.amount))
+        : '',
+  }));
   const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(() =>
     initialForm.itemName
-      ? catalog.find((c) => c.item.toLowerCase() === initialForm.itemName.trim().toLowerCase()) ?? null
+      ? catalog.find((c) => c.item.toLowerCase() === initialForm.itemName.trim().toLowerCase()) ??
+        null
       : null
   );
-  const [showExplorer, setShowExplorer] = useState(false);
+  const [typeaheadOpen, setTypeaheadOpen] = useState(false);
+  const [showCategories, setShowCategories] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [error, setError] = useState('');
-
-  const fileToBase64 = (file: Blob): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const str = String(reader.result || '');
-        const idx = str.indexOf(',');
-        resolve(idx >= 0 ? str.slice(idx + 1) : str);
-      };
-      reader.onerror = () => reject(new Error('Could not read file.'));
-      reader.readAsDataURL(file);
-    });
-
-  const maybeCompressImage = async (file: File): Promise<{ blob: Blob; mimeType: string }> => {
-    if (!file.type.startsWith('image/') || file.size <= 2 * 1024 * 1024) {
-      return { blob: file, mimeType: file.type };
-    }
-    const imgUrl = URL.createObjectURL(file);
-    try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('Failed to decode image.'));
-        el.src = imgUrl;
-      });
-      const maxDim = 2000;
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return { blob: file, mimeType: file.type };
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const compressed = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.82)
-      );
-      if (compressed && compressed.size < file.size) {
-        return { blob: compressed, mimeType: 'image/jpeg' };
-      }
-      return { blob: file, mimeType: file.type };
-    } finally {
-      URL.revokeObjectURL(imgUrl);
-    }
-  };
-
-  const handleReceiptFileChange = async (e: Event) => {
-    const input = e.target as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
-    setError('');
-    if (!(ALLOWED_RECEIPT_MIMES as readonly string[]).includes(file.type)) {
-      setError('Unsupported file type. Upload a PDF, JPG, PNG, or WebP receipt.');
-      return;
-    }
-    setUploadingReceipt(true);
-    try {
-      const { blob, mimeType } = await maybeCompressImage(file);
-      if (blob.size > MAX_RECEIPT_BYTES) {
-        setError('Receipt file exceeds the 5 MB limit even after compression.');
-        return;
-      }
-      const base64Data = await fileToBase64(blob);
-      const res = await api.receiptUpload(token, {
-        filename: file.name,
-        mimeType,
-        base64Data,
-      });
-      setForm((prev) => ({ ...prev, receiptRef: res.receiptRef }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to upload receipt.');
-    } finally {
-      setUploadingReceipt(false);
-    }
-  };
 
   // Sync newly created charity selected from CharityModal without clobbering manual dropdown changes
   const prevInitialCharityIdRef = useRef(initialForm.charityId);
@@ -147,6 +88,14 @@ export function DonationModal({
   }, [initialForm.charityId]);
 
   const activeCharities = charities.filter((c) => !c.archived || c.charityId === form.charityId);
+  const isGoodsEdit = mode === 'edit' && form.type === 'goods';
+
+  const typeaheadMatches = useMemo(() => {
+    if (!isGoodsEdit || !typeaheadOpen) return [];
+    const q = form.itemName.trim();
+    if (!q) return [];
+    return searchCatalogItems(catalog, q, 12);
+  }, [isGoodsEdit, typeaheadOpen, form.itemName, catalog]);
 
   const handleSelectCatalog = (item: CatalogItem) => {
     setSelectedCatalogItem(item);
@@ -157,63 +106,81 @@ export function DonationModal({
       itemName: item.item,
       category: item.category,
       quality,
-      unitFmv: String(fmv),
+      unitFmv: formatCurrencyValue(fmv),
       isCustomItem: false,
     }));
-    setShowExplorer(false);
+    setTypeaheadOpen(false);
+    setShowCategories(false);
   };
 
-  const handleQualityChange = (q: GoodsQuality) => {
-    setForm((prev) => {
-      let unitFmv = prev.unitFmv;
-      if (selectedCatalogItem && q === 'High') unitFmv = String(selectedCatalogItem.effectiveHigh);
-      if (selectedCatalogItem && q === 'Medium') unitFmv = String(selectedCatalogItem.effectiveMedium);
-      return { ...prev, quality: q, unitFmv };
-    });
+  const handleConditionPick = (cond: 'High' | 'Medium') => {
+    if (!selectedCatalogItem) return;
+    const fmv =
+      cond === 'Medium' ? selectedCatalogItem.effectiveMedium : selectedCatalogItem.effectiveHigh;
+    setForm((prev) => ({
+      ...prev,
+      quality: cond,
+      unitFmv: formatCurrencyValue(fmv),
+    }));
   };
 
-  const liveTotal =
-    form.type === 'goods'
-      ? round2((Number(form.quantity) || 0) * (Number(form.unitFmv) || 0))
-      : round2(Number(form.amount) || 0);
+  const handleGoodsFmvChange = (nextStr: string) => {
+    const parsed = parseCurrencyDraft(nextStr);
+    const nextQuality =
+      parsed !== null ? deriveQualityForCatalogFmv(selectedCatalogItem, parsed) : 'Custom';
+    setForm((prev) => ({
+      ...prev,
+      unitFmv: nextStr,
+      quality: nextQuality,
+    }));
+  };
+
+  const numericFmv = parseCurrencyDraft(form.unitFmv) ?? 0;
+  const numericAmount = parseCurrencyDraft(form.amount) ?? 0;
+  const activeQuality = selectedCatalogItem
+    ? deriveQualityForCatalogFmv(selectedCatalogItem, numericFmv)
+    : 'Custom';
+
+  const liveTotal = isGoodsEdit
+    ? round2((Number(form.quantity) || 0) * numericFmv)
+    : round2(numericAmount);
 
   const submit = async (addAnother: boolean) => {
     setError('');
     setSaving(true);
     try {
-      const payload: DonationInput =
-        form.type === 'goods'
-          ? {
-              ...(form.donationId ? { donationId: form.donationId } : {}),
-              ...(form.expectedUpdatedAt ? { expectedUpdatedAt: form.expectedUpdatedAt } : {}),
-              charityId: form.charityId,
-              donationDate: form.donationDate,
-              type: 'goods',
-              itemName: form.itemName,
-              category: form.category,
-              quality: form.quality,
-              quantity: form.quantity,
-              unitFmv: form.unitFmv,
-              receiptRef: form.receiptRef,
-              notes: form.notes,
-              isCustomItem: form.isCustomItem,
-            }
-          : {
-              ...(form.donationId ? { donationId: form.donationId } : {}),
-              ...(form.expectedUpdatedAt ? { expectedUpdatedAt: form.expectedUpdatedAt } : {}),
-              charityId: form.charityId,
-              donationDate: form.donationDate,
-              type: 'cash',
-              paymentType: form.paymentType,
-              amount: form.amount,
-              receiptRef: form.receiptRef,
-              notes: form.notes,
-            };
+      const payload: DonationInput = isGoodsEdit
+        ? {
+            ...(form.donationId ? { donationId: form.donationId } : {}),
+            ...(form.expectedUpdatedAt ? { expectedUpdatedAt: form.expectedUpdatedAt } : {}),
+            ...(form.batchId !== undefined ? { batchId: form.batchId } : {}),
+            charityId: form.charityId,
+            donationDate: form.donationDate,
+            type: 'goods',
+            itemName: form.itemName,
+            category: form.category,
+            quality: activeQuality,
+            quantity: form.quantity,
+            unitFmv: form.unitFmv,
+            receiptRef: form.receiptRef,
+            notes: form.notes,
+            isCustomItem: form.isCustomItem,
+          }
+        : {
+            ...(form.donationId ? { donationId: form.donationId } : {}),
+            ...(form.expectedUpdatedAt ? { expectedUpdatedAt: form.expectedUpdatedAt } : {}),
+            charityId: form.charityId,
+            donationDate: form.donationDate,
+            type: 'cash',
+            paymentType: form.paymentType,
+            amount: form.amount,
+            receiptRef: form.receiptRef,
+            notes: form.notes,
+          };
 
       await onSubmitDonation(payload, addAnother);
       if (addAnother) {
         setForm((prev) => resetForSaveAndAddAnother(prev));
-        setSelectedCatalogItem(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save donation.');
@@ -222,12 +189,19 @@ export function DonationModal({
     }
   };
 
+  const title =
+    mode === 'add-cash'
+      ? 'Add Cash Donation'
+      : isGoodsEdit
+        ? 'Edit Item'
+        : 'Edit Cash Donation';
+
   return (
-    <div class={ui.modalBackdrop}>
+    <div class={ui.modalBackdrop} role="dialog" aria-modal="true" aria-labelledby="donation-modal-title">
       <div class={`${ui.modalPanel} max-w-2xl`}>
         <div class={ui.modalHeader}>
-          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">
-            {form.donationId ? 'Edit Donation' : 'Add Donation'}
+          <h2 id="donation-modal-title" class="text-base font-bold text-slate-900 dark:text-slate-100">
+            {title}
           </h2>
           <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
             <IconClose />
@@ -235,70 +209,33 @@ export function DonationModal({
         </div>
 
         <div class={`${ui.modalBody} space-y-5`}>
-          {/* Segmented Goods | Cash switch */}
-          <div class="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
-            {(['goods', 'cash'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setForm((prev) => ({ ...prev, type: t }))}
-                class={`py-2 rounded-lg text-sm font-semibold transition ${
-                  form.type === t
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {t === 'goods' ? 'Goods (Non-Cash)' : 'Cash Donation'}
-              </button>
-            ))}
-          </div>
-
           {error && <div class={ui.alertError}>{error}</div>}
 
-          {/* Charity + Date */}
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <div class="flex items-center justify-between mb-1">
-                <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">Charity *</label>
-                <button
-                  type="button"
-                  onClick={onRequestNewCharity}
-                  class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-                >
-                  + New Charity
-                </button>
-              </div>
-              <select
-                value={form.charityId}
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, charityId: (e.target as HTMLSelectElement).value }))
-                }
-                class={`${ui.select} w-full`}
-              >
-                <option value="">Select a charity…</option>
-                {activeCharities.map((c) => (
-                  <option key={c.charityId} value={c.charityId}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label class={ui.label}>Donation Date *</label>
-              <input
-                type="date"
-                value={form.donationDate}
-                onInput={(e) =>
-                  setForm((prev) => ({ ...prev, donationDate: (e.target as HTMLInputElement).value }))
-                }
-                class={ui.input}
-              />
-            </div>
-          </div>
-
-          {form.type === 'goods' ? (
+          {isGoodsEdit ? (
             <div class="space-y-4">
+              {/* Quiet read-only Drop-Off header with jump to unified Basket edit */}
+              <div class={`${ui.surfaceSubtle} px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2`}>
+                <div class="text-xs text-slate-600 dark:text-slate-300">
+                  <span class={ui.textMuted}>Drop-Off: </span>
+                  <strong class="text-slate-900 dark:text-slate-100">
+                    {charityName ||
+                      charities.find((c) => c.charityId === form.charityId)?.name ||
+                      'Charity'}
+                  </strong>{' '}
+                  · {formatDisplayDate(form.donationDate)}
+                </div>
+                {onEditFullBasket && (
+                  <button
+                    type="button"
+                    onClick={onEditFullBasket}
+                    class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0"
+                  >
+                    Edit full basket →
+                  </button>
+                )}
+              </div>
+
+              {/* Item Description with live Valuation Guide typeahead + category-tree-only browse */}
               <div>
                 <div class="flex items-center justify-between mb-1">
                   <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -306,66 +243,154 @@ export function DonationModal({
                   </label>
                   <button
                     type="button"
-                    onClick={() => setShowExplorer((v) => !v)}
+                    onClick={() => setShowCategories((v) => !v)}
                     class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
                   >
-                    {showExplorer ? 'Hide Valuation Explorer' : 'Search / Browse Valuation Guide'}
+                    {showCategories ? 'Hide categories' : 'Browse categories'}
                   </button>
                 </div>
-                <input
-                  type="text"
-                  value={form.itemName}
-                  onInput={(e) => {
-                    setSelectedCatalogItem(null);
-                    setForm((prev) => ({
-                      ...prev,
-                      itemName: (e.target as HTMLInputElement).value,
-                      category: '',
-                      isCustomItem: true,
-                    }));
-                  }}
-                  placeholder="Pick from Valuation Guide or type any custom item…"
-                  class={ui.input}
-                />
-                {form.isCustomItem && form.itemName.trim() && (
-                  <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                    Custom item — will be saved immediately and suggested for the Valuation Guide.
+
+                <div class="relative">
+                  <input
+                    type="text"
+                    value={form.itemName}
+                    onInput={(e) => {
+                      setSelectedCatalogItem(null);
+                      setTypeaheadOpen(true);
+                      setForm((prev) => ({
+                        ...prev,
+                        itemName: (e.target as HTMLInputElement).value,
+                        category: '',
+                        isCustomItem: true,
+                      }));
+                    }}
+                    placeholder="Type to search Valuation Guide or enter a custom item…"
+                    class={`${ui.input} pr-9`}
+                  />
+                  {form.itemName && (
+                    <button
+                      type="button"
+                      aria-label="Clear item description"
+                      onClick={() => {
+                        setSelectedCatalogItem(null);
+                        setTypeaheadOpen(false);
+                        setForm((prev) => ({
+                          ...prev,
+                          itemName: '',
+                          category: '',
+                          isCustomItem: true,
+                        }));
+                      }}
+                      class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1"
+                    >
+                      <IconClose class="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                {typeaheadMatches.length > 0 && (
+                  <div
+                    class={`mt-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 ${ui.divider} max-h-56 overflow-y-auto overscroll-contain shadow-sm`}
+                  >
+                    {typeaheadMatches.map((item) => (
+                      <button
+                        key={item.rowIndex}
+                        type="button"
+                        onClick={() => handleSelectCatalog(item)}
+                        class="w-full text-left flex items-center justify-between gap-3 px-3.5 py-2 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/40 transition"
+                      >
+                        <div class="min-w-0">
+                          <div class="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {item.item}
+                          </div>
+                          <div class={`text-[11px] ${ui.textMuted} truncate`}>
+                            {item.path.join(' › ')}
+                          </div>
+                        </div>
+                        <div class="text-right tabular-nums shrink-0">
+                          <div class={`text-xs font-semibold ${ui.textAccent}`}>
+                            Hi {formatCurrency(item.effectiveHigh)}
+                          </div>
+                          <div class={`text-[11px] ${ui.textMuted}`}>
+                            Med {formatCurrency(item.effectiveMedium)}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {selectedCatalogItem ? (
+                  <p class={`text-[11px] ${ui.textAccent} mt-1 font-medium`}>
+                    Matched Valuation Guide: {selectedCatalogItem.path.join(' › ')}
                   </p>
+                ) : (
+                  form.isCustomItem &&
+                  form.itemName.trim() && (
+                    <p class={`text-[11px] ${ui.textMuted} mt-1`}>
+                      Custom item — pick a suggestion above to auto-fill FMV, or keep your custom
+                      description.
+                    </p>
+                  )
                 )}
               </div>
 
-              {showExplorer && (
+              {showCategories && (
                 <div class={`${ui.surfaceSubtle} p-3`}>
                   <CatalogExplorer
                     items={catalog}
+                    mode="picker"
                     actionLabel="Select"
                     compact
+                    hideSearch
                     onSelectItem={handleSelectCatalog}
                   />
                 </div>
               )}
 
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* 2-pill High | Medium for catalog items only; Unit FMV always editable */}
+              {selectedCatalogItem && (
                 <div>
-                  <label class={ui.label}>Condition</label>
-                  <div class="grid grid-cols-3 gap-1">
-                    {(['High', 'Medium', 'Custom'] as GoodsQuality[]).map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        onClick={() => handleQualityChange(q)}
-                        class={`py-1.5 rounded-lg text-xs font-semibold border transition ${
-                          form.quality === q
-                            ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-500 text-emerald-800 dark:text-emerald-300'
-                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
-                        }`}
-                      >
-                        {q}
-                      </button>
-                    ))}
+                  <div class="flex items-center justify-between mb-1">
+                    <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Condition
+                    </label>
+                    {activeQuality === 'Custom' ? (
+                      <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800">
+                        Custom price
+                      </span>
+                    ) : (
+                      <span class={`text-[11px] ${ui.textMuted}`}>Guide FMV active</span>
+                    )}
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleConditionPick('High')}
+                      class={`py-2 rounded-xl text-xs font-semibold border transition ${
+                        activeQuality === 'High'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-500 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      High ({formatCurrency(selectedCatalogItem.effectiveHigh)})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConditionPick('Medium')}
+                      class={`py-2 rounded-xl text-xs font-semibold border transition ${
+                        activeQuality === 'Medium'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-500 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      Medium ({formatCurrency(selectedCatalogItem.effectiveMedium)})
+                    </button>
                   </div>
                 </div>
+              )}
 
+              <div class="grid grid-cols-2 gap-3">
                 <div>
                   <label class={ui.label}>Quantity *</label>
                   <input
@@ -377,42 +402,92 @@ export function DonationModal({
                     onInput={(e) =>
                       setForm((prev) => ({ ...prev, quantity: (e.target as HTMLInputElement).value }))
                     }
-                    class={`${ui.input} !py-1.5 tabular-nums`}
+                    class={`${ui.input} tabular-nums`}
                   />
                 </div>
 
                 <div>
-                  <label class={ui.label}>Unit FMV ($) *</label>
-                  <input
-                    type="number"
-                    min={0.01}
-                    max={100000}
-                    step="0.01"
+                  <label class={ui.label}>Unit FMV *</label>
+                  <CurrencyInput
                     value={form.unitFmv}
-                    onInput={(e) =>
-                      setForm((prev) => ({ ...prev, unitFmv: (e.target as HTMLInputElement).value }))
-                    }
-                    class={`${ui.input} !py-1.5 tabular-nums`}
+                    onValueChange={handleGoodsFmvChange}
+                    ariaLabel="Unit FMV"
                   />
                 </div>
               </div>
+
+              <div>
+                <label class={ui.label}>Item Note (optional)</label>
+                <input
+                  type="text"
+                  value={form.notes}
+                  onInput={(e) =>
+                    setForm((prev) => ({ ...prev, notes: (e.target as HTMLInputElement).value }))
+                  }
+                  class={ui.input}
+                />
+              </div>
             </div>
           ) : (
+            /* Add Cash or Edit Cash */
             <div class="space-y-4">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class={ui.label}>Amount ($) *</label>
-                  <input
-                    type="number"
-                    min={0.01}
-                    max={10000000}
-                    step="0.01"
-                    value={form.amount}
-                    onInput={(e) =>
-                      setForm((prev) => ({ ...prev, amount: (e.target as HTMLInputElement).value }))
+                  <div class="flex items-center justify-between mb-1">
+                    <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Charity *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={onRequestNewCharity}
+                      class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                    >
+                      + New Charity
+                    </button>
+                  </div>
+                  <select
+                    value={form.charityId}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        charityId: (e.target as HTMLSelectElement).value,
+                      }))
                     }
+                    class={`${ui.select} w-full`}
+                  >
+                    <option value="">Select a charity…</option>
+                    {activeCharities.map((c) => (
+                      <option key={c.charityId} value={c.charityId}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label class={ui.label}>Donation Date *</label>
+                  <input
+                    type="date"
+                    value={form.donationDate}
+                    onInput={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        donationDate: (e.target as HTMLInputElement).value,
+                      }))
+                    }
+                    class={ui.input}
+                  />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class={ui.label}>Amount *</label>
+                  <CurrencyInput
+                    value={form.amount}
+                    onValueChange={(next) => setForm((prev) => ({ ...prev, amount: next }))}
                     placeholder="150.00"
-                    class={`${ui.input} tabular-nums`}
+                    ariaLabel="Cash donation amount"
                   />
                 </div>
 
@@ -436,66 +511,29 @@ export function DonationModal({
                   </select>
                 </div>
               </div>
+
+              <ReceiptField
+                token={token}
+                value={form.receiptRef}
+                onChange={(nextRef) => setForm((prev) => ({ ...prev, receiptRef: nextRef }))}
+                onError={setError}
+              />
+
+              <div>
+                <label class={ui.label}>Notes (optional)</label>
+                <input
+                  type="text"
+                  value={form.notes}
+                  onInput={(e) =>
+                    setForm((prev) => ({ ...prev, notes: (e.target as HTMLInputElement).value }))
+                  }
+                  class={ui.input}
+                />
+              </div>
             </div>
           )}
-
-          {/* Shared Receipt upload / link / reference (both Goods & Cash) */}
-          <div class={`${ui.surfaceSubtle} p-3.5 space-y-2.5`}>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Receipt (Upload PDF/Photo or paste link/filename)
-              </label>
-              <label class={`${ui.btnSecondary} !py-1 !px-3 !text-xs cursor-pointer`}>
-                <span>{uploadingReceipt ? 'Uploading…' : 'Attach File (PDF/Image)'}</span>
-                <input
-                  type="file"
-                  accept="application/pdf,image/jpeg,image/png,image/webp"
-                  disabled={uploadingReceipt}
-                  onChange={handleReceiptFileChange}
-                  class="hidden"
-                />
-              </label>
-            </div>
-            {parseReceiptRef(form.receiptRef).kind === 'drive' ? (
-              <div class={`${ui.alertSuccess} flex items-center justify-between gap-2`}>
-                <span class="truncate font-medium">
-                  Attached: {parseReceiptRef(form.receiptRef).label}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setForm((prev) => ({ ...prev, receiptRef: '' }))}
-                  class="text-emerald-700 dark:text-emerald-300 hover:text-rose-600 dark:hover:text-rose-400 font-semibold shrink-0"
-                >
-                  Remove
-                </button>
-              </div>
-            ) : (
-              <input
-                type="text"
-                value={form.receiptRef}
-                onInput={(e) =>
-                  setForm((prev) => ({ ...prev, receiptRef: (e.target as HTMLInputElement).value }))
-                }
-                placeholder="Optional: paste a Google Drive URL or filename (e.g. 20260217_receipt.pdf)"
-                class={`${ui.input} !text-xs`}
-              />
-            )}
-          </div>
-
-          <div>
-            <label class={ui.label}>Notes (optional)</label>
-            <input
-              type="text"
-              value={form.notes}
-              onInput={(e) =>
-                setForm((prev) => ({ ...prev, notes: (e.target as HTMLInputElement).value }))
-              }
-              class={ui.input}
-            />
-          </div>
         </div>
 
-        {/* Pinned footer with live total */}
         <div class={`${ui.modalFooter} flex flex-wrap items-center justify-between gap-3`}>
           <div>
             <span class={`text-xs ${ui.textMuted}`}>Total Value: </span>
@@ -507,7 +545,7 @@ export function DonationModal({
             <button type="button" onClick={onClose} class={ui.btnSecondary}>
               Cancel
             </button>
-            {!form.donationId && (
+            {mode === 'add-cash' && (
               <button
                 type="button"
                 disabled={saving}

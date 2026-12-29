@@ -1,15 +1,30 @@
-import { useEffect, useState } from 'preact/hooks';
-import type { CatalogSuggestion, CpiPreviewResult } from '../../shared/types';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import type {
+  CatalogItem,
+  CatalogSuggestion,
+  CpiPreviewResult,
+  PromoteSuggestionPayload,
+} from '../../shared/types';
+import { buildCatalogTree, normalizeCatalogPath } from '../../shared/catalogTree';
+import {
+  buildPromotePayload,
+  getSubOptionsAtPath,
+  inferDefaultCatalogPlacement,
+  NEW_OPTION_SENTINEL,
+  type CatalogPromoteDraft,
+} from '../catalogPromote';
 import { useScrollLock } from '../hooks';
 import { api } from '../api';
 import { formatCurrency } from '../state';
 import { ui } from '../ui';
+import { CurrencyInput } from './CurrencyInput';
 import { IconClose } from './Icons';
 import { Switch } from './Switch';
 
 interface AdminPanelProps {
   token: string;
   allowSignups: boolean;
+  catalog: CatalogItem[];
   onClose: () => void;
   onAllowSignupsChanged: (enabled: boolean) => void;
   onCatalogMutated: () => void;
@@ -19,6 +34,7 @@ interface AdminPanelProps {
 export function AdminPanel({
   token,
   allowSignups,
+  catalog,
   onClose,
   onAllowSignupsChanged,
   onCatalogMutated,
@@ -28,6 +44,10 @@ export function AdminPanel({
   const [signups, setSignups] = useState(allowSignups);
   const [suggestions, setSuggestions] = useState<CatalogSuggestion[]>([]);
   const [loadingSugs, setLoadingSugs] = useState(true);
+  const [promotingId, setPromotingId] = useState<string | null>(null);
+  const [promoteDraft, setPromoteDraft] = useState<CatalogPromoteDraft | null>(null);
+  const [promoteError, setPromoteError] = useState('');
+  const [showLevel4, setShowLevel4] = useState(false);
 
   const [baseYear, setBaseYear] = useState(2025);
   const [targetYear, setTargetYear] = useState(new Date().getFullYear());
@@ -36,6 +56,8 @@ export function AdminPanel({
   const [cpiPreview, setCpiPreview] = useState<CpiPreviewResult | null>(null);
   const [cpiBusy, setCpiBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+
+  const catalogTree = useMemo(() => buildCatalogTree(catalog), [catalog]);
 
   useEffect(() => {
     api
@@ -63,22 +85,42 @@ export function AdminPanel({
     }
   };
 
-  const handleResolve = async (s: CatalogSuggestion, action: 'promote' | 'dismiss') => {
+  const openPromoteEditor = (s: CatalogSuggestion) => {
+    const draft = inferDefaultCatalogPlacement(catalog, s);
+    setPromotingId(s.suggestionId);
+    setPromoteDraft(draft);
+    setPromoteError('');
+    setShowLevel4(Boolean(draft.sub3));
+  };
+
+  const closePromoteEditor = () => {
+    setPromotingId(null);
+    setPromoteDraft(null);
+    setPromoteError('');
+    setShowLevel4(false);
+  };
+
+  const handleResolve = async (
+    s: CatalogSuggestion,
+    action: 'promote' | 'dismiss',
+    payload?: PromoteSuggestionPayload
+  ) => {
     setSuggestions((cur) => {
       const next = cur.filter((x) => x.suggestionId !== s.suggestionId);
       onSuggestionsCountChanged(next.length);
       return next;
     });
+    if (promotingId === s.suggestionId) closePromoteEditor();
     setStatusMsg(
       action === 'promote'
-        ? `Promoting "${s.itemName}" to Valuation Guide…`
+        ? `Promoting "${payload?.itemName || s.itemName}" to Valuation Guide…`
         : `Dismissed "${s.itemName}".`
     );
     try {
-      await api.adminResolveSuggestion(token, s.suggestionId, action);
+      await api.adminResolveSuggestion(token, s.suggestionId, action, payload);
       if (action === 'promote') {
         onCatalogMutated();
-        setStatusMsg(`Promoted "${s.itemName}" to Valuation Guide.`);
+        setStatusMsg(`Promoted "${payload?.itemName || s.itemName}" to Valuation Guide.`);
       }
     } catch (err) {
       setSuggestions((cur) => {
@@ -89,6 +131,17 @@ export function AdminPanel({
       });
       setStatusMsg(err instanceof Error ? err.message : 'Failed to update suggestion.');
     }
+  };
+
+  const handleConfirmPromote = (s: CatalogSuggestion) => {
+    if (!promoteDraft) return;
+    setPromoteError('');
+    const result = buildPromotePayload(promoteDraft);
+    if (!result.valid) {
+      setPromoteError(result.error);
+      return;
+    }
+    void handleResolve(s, 'promote', result.payload);
   };
 
   const handlePreviewCpi = async () => {
@@ -123,6 +176,288 @@ export function AdminPanel({
     } finally {
       setCpiBusy(false);
     }
+  };
+
+  const renderPromoteForm = (s: CatalogSuggestion, draft: CatalogPromoteDraft) => {
+    const topCats = getSubOptionsAtPath(catalogTree, []);
+    const resolvedCat =
+      draft.category === NEW_OPTION_SENTINEL ? draft.newCategory.trim() : draft.category;
+    const sub1Opts =
+      draft.category && draft.category !== NEW_OPTION_SENTINEL
+        ? getSubOptionsAtPath(catalogTree, [draft.category])
+        : [];
+    const resolvedSub1 = draft.sub1 === NEW_OPTION_SENTINEL ? draft.newSub1.trim() : draft.sub1;
+    const sub2Opts =
+      draft.category !== NEW_OPTION_SENTINEL && draft.sub1 && draft.sub1 !== NEW_OPTION_SENTINEL
+        ? getSubOptionsAtPath(catalogTree, [draft.category, draft.sub1])
+        : [];
+    const resolvedSub2 = draft.sub2 === NEW_OPTION_SENTINEL ? draft.newSub2.trim() : draft.sub2;
+    const sub3Opts =
+      draft.category !== NEW_OPTION_SENTINEL &&
+      draft.sub1 !== NEW_OPTION_SENTINEL &&
+      draft.sub2 &&
+      draft.sub2 !== NEW_OPTION_SENTINEL
+        ? getSubOptionsAtPath(catalogTree, [draft.category, draft.sub1, draft.sub2])
+        : [];
+    const resolvedSub3 = draft.sub3 === NEW_OPTION_SENTINEL ? draft.newSub3.trim() : draft.sub3;
+
+    const previewPath = normalizeCatalogPath(
+      resolvedCat,
+      resolvedSub1,
+      resolvedSub1 ? resolvedSub2 : '',
+      resolvedSub1 && resolvedSub2 ? resolvedSub3 : ''
+    );
+
+    return (
+      <div class={`${ui.surfaceSubtle} p-3.5 mt-2.5 space-y-3`}>
+        {promoteError && <div class={ui.alertError}>{promoteError}</div>}
+
+        <div>
+          <label class={ui.label}>Item Name *</label>
+          <input
+            type="text"
+            value={draft.itemName}
+            onInput={(e) =>
+              setPromoteDraft((prev) =>
+                prev ? { ...prev, itemName: (e.target as HTMLInputElement).value } : prev
+              )
+            }
+            class={`${ui.input} !py-1.5 !text-xs`}
+          />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Category */}
+          <div class="space-y-1.5">
+            <label class={ui.label}>Category *</label>
+            <select
+              value={draft.category}
+              onChange={(e) => {
+                const val = (e.target as HTMLSelectElement).value;
+                setPromoteDraft((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        category: val,
+                        sub1: '',
+                        newSub1: '',
+                        sub2: '',
+                        newSub2: '',
+                        sub3: '',
+                        newSub3: '',
+                      }
+                    : prev
+                );
+                setShowLevel4(false);
+              }}
+              class={`${ui.select} w-full !py-1.5 !text-xs`}
+            >
+              <option value="">Select category…</option>
+              {topCats.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+              <option value={NEW_OPTION_SENTINEL}>+ New category…</option>
+            </select>
+            {draft.category === NEW_OPTION_SENTINEL && (
+              <input
+                type="text"
+                value={draft.newCategory}
+                onInput={(e) =>
+                  setPromoteDraft((prev) =>
+                    prev ? { ...prev, newCategory: (e.target as HTMLInputElement).value } : prev
+                  )
+                }
+                placeholder="Enter new category name"
+                class={`${ui.input} !py-1.5 !text-xs`}
+              />
+            )}
+          </div>
+
+          {/* Subcategory 1 */}
+          <div class="space-y-1.5">
+            <label class={ui.label}>Subcategory 1 (optional)</label>
+            <select
+              value={draft.sub1}
+              onChange={(e) => {
+                const val = (e.target as HTMLSelectElement).value;
+                setPromoteDraft((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        sub1: val,
+                        sub2: '',
+                        newSub2: '',
+                        sub3: '',
+                        newSub3: '',
+                      }
+                    : prev
+                );
+                setShowLevel4(false);
+              }}
+              class={`${ui.select} w-full !py-1.5 !text-xs`}
+            >
+              <option value="">(None)</option>
+              {sub1Opts.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+              <option value={NEW_OPTION_SENTINEL}>+ New subcategory…</option>
+            </select>
+            {draft.sub1 === NEW_OPTION_SENTINEL && (
+              <input
+                type="text"
+                value={draft.newSub1}
+                onInput={(e) =>
+                  setPromoteDraft((prev) =>
+                    prev ? { ...prev, newSub1: (e.target as HTMLInputElement).value } : prev
+                  )
+                }
+                placeholder="Enter subcategory 1"
+                class={`${ui.input} !py-1.5 !text-xs`}
+              />
+            )}
+          </div>
+
+          {/* Subcategory 2 (shown when Sub1 is chosen) */}
+          {resolvedSub1 && (
+            <div class="space-y-1.5">
+              <label class={ui.label}>Subcategory 2 (optional)</label>
+              <select
+                value={draft.sub2}
+                onChange={(e) => {
+                  const val = (e.target as HTMLSelectElement).value;
+                  setPromoteDraft((prev) =>
+                    prev ? { ...prev, sub2: val, sub3: '', newSub3: '' } : prev
+                  );
+                }}
+                class={`${ui.select} w-full !py-1.5 !text-xs`}
+              >
+                <option value="">(None)</option>
+                {sub2Opts.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+                <option value={NEW_OPTION_SENTINEL}>+ New subcategory…</option>
+              </select>
+              {draft.sub2 === NEW_OPTION_SENTINEL && (
+                <input
+                  type="text"
+                  value={draft.newSub2}
+                  onInput={(e) =>
+                    setPromoteDraft((prev) =>
+                      prev ? { ...prev, newSub2: (e.target as HTMLInputElement).value } : prev
+                    )
+                  }
+                  placeholder="Enter subcategory 2"
+                  class={`${ui.input} !py-1.5 !text-xs`}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Subcategory 3 (shown when Sub2 is chosen and has children or user adds level 4) */}
+          {resolvedSub1 && resolvedSub2 && (sub3Opts.length > 0 || showLevel4) && (
+            <div class="space-y-1.5">
+              <label class={ui.label}>Subcategory 3 (optional)</label>
+              <select
+                value={draft.sub3}
+                onChange={(e) =>
+                  setPromoteDraft((prev) =>
+                    prev ? { ...prev, sub3: (e.target as HTMLSelectElement).value } : prev
+                  )
+                }
+                class={`${ui.select} w-full !py-1.5 !text-xs`}
+              >
+                <option value="">(None)</option>
+                {sub3Opts.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+                <option value={NEW_OPTION_SENTINEL}>+ New subcategory…</option>
+              </select>
+              {draft.sub3 === NEW_OPTION_SENTINEL && (
+                <input
+                  type="text"
+                  value={draft.newSub3}
+                  onInput={(e) =>
+                    setPromoteDraft((prev) =>
+                      prev ? { ...prev, newSub3: (e.target as HTMLInputElement).value } : prev
+                    )
+                  }
+                  placeholder="Enter subcategory 3"
+                  class={`${ui.input} !py-1.5 !text-xs`}
+                />
+              )}
+            </div>
+          )}
+        </div>
+
+        {resolvedSub1 && resolvedSub2 && sub3Opts.length === 0 && !showLevel4 && (
+          <button
+            type="button"
+            onClick={() => setShowLevel4(true)}
+            class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+          >
+            + Add Subcategory 3 (level 4)
+          </button>
+        )}
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class={ui.label}>High FMV *</label>
+            <CurrencyInput
+              value={draft.highValueStr}
+              onValueChange={(next) =>
+                setPromoteDraft((prev) => (prev ? { ...prev, highValueStr: next } : prev))
+              }
+              ariaLabel="Promoted High FMV"
+              class="!py-1.5 !text-xs"
+            />
+          </div>
+          <div>
+            <label class={ui.label}>Medium FMV *</label>
+            <CurrencyInput
+              value={draft.mediumValueStr}
+              onValueChange={(next) =>
+                setPromoteDraft((prev) => (prev ? { ...prev, mediumValueStr: next } : prev))
+              }
+              ariaLabel="Promoted Medium FMV"
+              class="!py-1.5 !text-xs"
+            />
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div class={`text-xs ${ui.textSecondary}`}>
+            Path:{' '}
+            <strong class="text-slate-900 dark:text-slate-100">
+              {previewPath.length > 0 ? previewPath.join(' › ') : 'Select a category'}
+            </strong>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={closePromoteEditor}
+              class={`${ui.btnSecondary} !px-2.5 !py-1 !text-xs`}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => handleConfirmPromote(s)}
+              class={`${ui.btnPrimary} !px-3 !py-1 !text-xs`}
+            >
+              Confirm & Promote
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -167,35 +502,43 @@ export function AdminPanel({
               <p class={`text-xs ${ui.textMuted}`}>No pending custom item suggestions.</p>
             ) : (
               <div class={`rounded-xl border border-slate-200 dark:border-slate-800 ${ui.divider}`}>
-                {suggestions.map((s) => (
-                  <div key={s.suggestionId} class="flex items-center justify-between gap-3 px-4 py-3">
-                    <div class="min-w-0">
-                      <div class="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {s.itemName}
+                {suggestions.map((s) => {
+                  const isPromoting = promotingId === s.suggestionId && promoteDraft !== null;
+                  return (
+                    <div key={s.suggestionId} class="px-4 py-3">
+                      <div class="flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                          <div class="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            {s.itemName}
+                          </div>
+                          <div class={`text-xs ${ui.textMuted}`}>
+                            {s.suggestedCategory} · High {formatCurrency(s.suggestedHigh)} / Med{' '}
+                            {formatCurrency(s.suggestedMedium)} · Donated {s.timesDonated}×
+                          </div>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleResolve(s, 'dismiss')}
+                            class={`${ui.btnSecondary} !px-2.5 !py-1 !text-xs`}
+                          >
+                            Dismiss
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isPromoting ? closePromoteEditor() : openPromoteEditor(s)
+                            }
+                            class={`${ui.btnPrimary} !px-3 !py-1 !text-xs`}
+                          >
+                            {isPromoting ? 'Close' : 'Promote'}
+                          </button>
+                        </div>
                       </div>
-                      <div class={`text-xs ${ui.textMuted}`}>
-                        {s.suggestedCategory} · High {formatCurrency(s.suggestedHigh)} / Med{' '}
-                        {formatCurrency(s.suggestedMedium)} · Donated {s.timesDonated}×
-                      </div>
+                      {isPromoting && renderPromoteForm(s, promoteDraft)}
                     </div>
-                    <div class="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleResolve(s, 'dismiss')}
-                        class={`${ui.btnSecondary} !px-2.5 !py-1 !text-xs`}
-                      >
-                        Dismiss
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleResolve(s, 'promote')}
-                        class={`${ui.btnPrimary} !px-3 !py-1 !text-xs`}
-                      >
-                        Promote
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

@@ -1,14 +1,35 @@
-import { useState } from 'preact/hooks';
-import { IconCharities, IconClose, IconDonations, IconList, IconPlus } from './Icons';
+import { useEffect, useState } from 'preact/hooks';
+import {
+  IconBasket,
+  IconCharities,
+  IconClose,
+  IconDonations,
+  IconList,
+  IconPlus,
+} from './Icons';
 
 interface SpeedDialFabProps {
-  onAddDonation: () => void;
+  hidden?: boolean;
+  onAddGoods: () => void;
+  onAddCash: () => void;
   onAddCharity: () => void;
   onBulkAdd: () => void;
 }
 
-export function SpeedDialFab({ onAddDonation, onAddCharity, onBulkAdd }: SpeedDialFabProps) {
+export function SpeedDialFab({
+  hidden = false,
+  onAddGoods,
+  onAddCash,
+  onAddCharity,
+  onBulkAdd,
+}: SpeedDialFabProps) {
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (hidden) setOpen(false);
+  }, [hidden]);
+
+  if (hidden) return null;
 
   const run = (fn: () => void) => {
     setOpen(false);
@@ -52,12 +73,23 @@ export function SpeedDialFab({ onAddDonation, onAddCharity, onBulkAdd }: SpeedDi
 
             <button
               type="button"
-              onClick={() => run(onAddDonation)}
+              onClick={() => run(onAddCash)}
+              class="flex items-center gap-2.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+            >
+              <span>Add Cash Gift</span>
+              <span class="w-7 h-7 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
+                <IconDonations class="w-3.5 h-3.5" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => run(onAddGoods)}
               class="flex items-center gap-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition"
             >
-              <span>Add Donation</span>
+              <span>Add Goods (Guide)</span>
               <span class="w-7 h-7 rounded-full bg-white/20 text-white flex items-center justify-center">
-                <IconDonations class="w-3.5 h-3.5" />
+                <IconBasket class="w-3.5 h-3.5" />
               </span>
             </button>
           </div>

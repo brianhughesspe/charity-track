@@ -1,20 +1,29 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { CharityRecord, DonationRecord, DonationType } from '../../shared/types';
-import { parseReceiptRef } from '../../shared/receiptRef';
+import { parseReceiptRefs } from '../../shared/receiptRef';
+import {
+  formatBasketPreview,
+  groupDonationsForView,
+  type DonationTimelineEntry,
+  type GoodsBasketEntry,
+} from '../donationGroups';
 import { formatCurrency, formatDisplayDate, sortCharitiesAlpha } from '../state';
 import { ui } from '../ui';
 import { CharityMultiSelect } from './CharityMultiSelect';
-import { IconChevronDown, IconEdit, IconReceipt, IconTrash } from './Icons';
+import { IconChevronDown, IconEdit, IconPlus, IconReceipt, IconTrash } from './Icons';
 
 interface DonationsTabProps {
   charities: CharityRecord[];
   donations: DonationRecord[];
   typeFilter: 'all' | DonationType;
   onTypeFilterChange: (type: 'all' | DonationType) => void;
+  onDonateCharity: (charity: CharityRecord) => void;
+  onEditBasket: (basket: GoodsBasketEntry) => void;
   onEdit: (donation: DonationRecord) => void;
   onDelete: (donation: DonationRecord) => void;
-  onViewReceipt: (donation: DonationRecord) => void;
-  onAddFirst: () => void;
+  onViewReceipt: (donation: DonationRecord, receiptIndex: number) => void;
+  onAddFirstGoods: () => void;
+  onAddFirstCash: () => void;
   onCopyToast: (msg: string) => void;
 }
 
@@ -23,16 +32,20 @@ export function DonationsTab({
   donations,
   typeFilter,
   onTypeFilterChange,
+  onDonateCharity,
+  onEditBasket,
   onEdit,
   onDelete,
   onViewReceipt,
-  onAddFirst,
+  onAddFirstGoods,
+  onAddFirstCash,
   onCopyToast,
 }: DonationsTabProps) {
   const [selectedCharityIds, setSelectedCharityIds] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const [groupByCharity, setGroupByCharity] = useState(true);
-  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const [collapsedCharities, setCollapsedCharities] = useState<Record<string, boolean>>({});
+  const [expandedBaskets, setExpandedBaskets] = useState<Record<string, boolean>>({});
 
   const sortedCharities = useMemo(() => sortCharitiesAlpha(charities), [charities]);
 
@@ -42,7 +55,6 @@ export function DonationsTab({
     return m;
   }, [charities]);
 
-  // Prune stale charity IDs if a charity is reconciled or removed
   useEffect(() => {
     setSelectedCharityIds((prev) => {
       const pruned = prev.filter((id) => charityMap.has(id));
@@ -50,8 +62,10 @@ export function DonationsTab({
     });
   }, [charityMap]);
 
+  const trimmedSearch = search.trim();
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = trimmedSearch.toLowerCase();
     return donations.filter((d) => {
       if (typeFilter !== 'all' && d.type !== typeFilter) return false;
       if (selectedCharityIds.length > 0 && !selectedCharityIds.includes(d.charityId)) return false;
@@ -62,9 +76,9 @@ export function DonationsTab({
       }
       return true;
     });
-  }, [donations, typeFilter, selectedCharityIds, search, charityMap]);
+  }, [donations, typeFilter, selectedCharityIds, trimmedSearch, charityMap]);
 
-  const grouped = useMemo(() => {
+  const groupedByCharity = useMemo(() => {
     const map = new Map<
       string,
       { charity: CharityRecord | undefined; items: DonationRecord[]; total: number }
@@ -79,11 +93,24 @@ export function DonationsTab({
       existing.total += d.totalValue;
       map.set(d.charityId, existing);
     }
-    return Array.from(map.entries()).sort((a, b) => b[1].total - a[1].total);
+    return Array.from(map.entries())
+      .map(([cid, g]) => ({
+        cid,
+        charity: g.charity,
+        entries: groupDonationsForView(g.items),
+        total: g.total,
+      }))
+      .sort((a, b) => b.total - a.total);
   }, [filtered, charityMap]);
 
+  const chronologicalEntries = useMemo(() => groupDonationsForView(filtered), [filtered]);
+
   const toggleCharityCollapsed = (cid: string) => {
-    setCollapsedIds((prev) => ({ ...prev, [cid]: !prev[cid] }));
+    setCollapsedCharities((prev) => ({ ...prev, [cid]: !prev[cid] }));
+  };
+
+  const toggleBasketExpanded = (key: string) => {
+    setExpandedBaskets((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const handleCopyReceipt = (ref: string) => {
@@ -95,99 +122,220 @@ export function DonationsTab({
     }
   };
 
-  const renderReceiptBadge = (d: DonationRecord) => {
-    const parsed = parseReceiptRef(d.receiptRef);
-    if (parsed.kind === 'none') return null;
-    if (parsed.kind === 'drive' || parsed.kind === 'url') {
+  const renderReceiptPills = (targetDonation: DonationRecord, receiptRef: string) => {
+    const refs = parseReceiptRefs(receiptRef);
+    return refs.map((parsed, idx) => {
+      const pillLabel =
+        refs.length > 1 ? `Receipt ${idx + 1}` : parsed.kind === 'url' ? 'View Receipt' : parsed.label;
+      if (parsed.kind === 'drive' || parsed.kind === 'url') {
+        return (
+          <button
+            key={`${parsed.raw}-${idx}`}
+            type="button"
+            onClick={() => onViewReceipt(targetDonation, idx)}
+            class={ui.badgeReceipt}
+            title={`View receipt: ${parsed.label}`}
+          >
+            <IconReceipt class="w-3 h-3 shrink-0" />
+            <span class="truncate max-w-[140px]">{pillLabel}</span>
+          </button>
+        );
+      }
       return (
         <button
+          key={`${parsed.raw}-${idx}`}
           type="button"
-          onClick={() => onViewReceipt(d)}
-          class={`ml-2 ${ui.badgeReceipt}`}
-          title={`View receipt: ${parsed.label}`}
+          onClick={() => handleCopyReceipt(parsed.raw)}
+          class="inline-flex items-center text-xs font-normal bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded max-w-[160px] truncate"
+          title="Click to copy receipt reference"
         >
-          <IconReceipt class="w-3 h-3" />
-          <span>View Receipt</span>
+          {parsed.label}
         </button>
       );
-    }
-    return (
-      <button
-        type="button"
-        onClick={() => handleCopyReceipt(parsed.raw)}
-        class="ml-2 inline-flex items-center text-xs font-normal bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded"
-        title="Click to copy receipt reference"
-      >
-        {parsed.label}
-      </button>
-    );
+    });
   };
 
-  const renderRow = (d: DonationRecord, showCharityName: boolean) => {
-    const charity = charityMap.get(d.charityId);
-    return (
-      <div
-        key={d.donationId}
-        class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition"
-      >
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class={d.type === 'goods' ? ui.badgeGoods : ui.badgeCash}>
-              {d.type === 'goods' ? 'Goods' : 'Cash'}
-            </span>
-            <span class="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {formatDisplayDate(d.donationDate)}
-            </span>
-            {showCharityName && charity && (
-              <span class="text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
-                · {charity.name}
-              </span>
-            )}
-          </div>
+  const renderTimelineEntry = (entry: DonationTimelineEntry, showCharityName: boolean) => {
+    const charity = charityMap.get(entry.charityId);
 
-          <div class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-            {d.type === 'goods' ? (
-              <span>
-                {d.itemName}
-                <span class="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400">
-                  {d.quality} · Qty {d.quantity ?? 1} × {formatCurrency(d.unitFmv ?? 0)}
+    if (entry.kind === 'cash') {
+      const d = entry.item;
+      const hasReceipts = parseReceiptRefs(d.receiptRef).length > 0;
+      return (
+        <div
+          key={entry.key}
+          class="px-4 py-3 space-y-2 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class={ui.badgeCash}>Cash</span>
+                <span class="text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
+                  {formatDisplayDate(d.donationDate)}
                 </span>
-                {renderReceiptBadge(d)}
-              </span>
-            ) : (
-              <span>
+                {showCharityName && charity && (
+                  <span class="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                    · {charity.name}
+                  </span>
+                )}
+              </div>
+              <div class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
                 {d.paymentType || 'Cash'} Donation
-                {renderReceiptBadge(d)}
-              </span>
-            )}
+                {d.notes && (
+                  <span class="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400">
+                    · {d.notes}
+                  </span>
+                )}
+              </div>
+            </div>
+            <span class="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
+              {formatCurrency(d.totalValue)}
+            </span>
           </div>
-          {d.notes && (
-            <div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{d.notes}</div>
-          )}
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              {renderReceiptPills(d, d.receiptRef)}
+              <button
+                type="button"
+                onClick={() => onEdit(d)}
+                class="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400 bg-slate-100/80 dark:bg-slate-800/80 border border-dashed border-slate-300 dark:border-slate-700 hover:border-emerald-400 px-2 py-0.5 rounded-md transition"
+              >
+                <IconPlus class="w-3 h-3" />
+                <span>{hasReceipts ? 'Receipt' : 'Add Receipt'}</span>
+              </button>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" onClick={() => onEdit(d)} class={ui.btnGhost}>
+                <IconEdit />
+                <span>Edit</span>
+              </button>
+              <button type="button" onClick={() => onDelete(d)} class={ui.btnGhostDanger}>
+                <IconTrash />
+                <span>Delete</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // Layer 2: Expandable Goods Basket Drop-Off
+    const isExpanded = Boolean(trimmedSearch) || Boolean(expandedBaskets[entry.key]);
+    const hasReceipts = parseReceiptRefs(entry.receiptRef).length > 0;
+    const firstItem = entry.items[0];
+
+    return (
+      <div key={entry.key}>
+        <div class="px-4 py-3 space-y-2 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition">
+          <div class="flex items-start justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => toggleBasketExpanded(entry.key)}
+              aria-expanded={isExpanded}
+              class="flex-1 min-w-0 text-left flex items-start gap-2"
+            >
+              <IconChevronDown
+                class={`w-4 h-4 mt-0.5 text-slate-500 dark:text-slate-400 shrink-0 transition-transform duration-200 ${
+                  isExpanded ? 'rotate-0' : '-rotate-90'
+                }`}
+              />
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class={ui.badgeGoods}>Goods</span>
+                  <span class="text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
+                    {formatDisplayDate(entry.donationDate)}
+                  </span>
+                  {showCharityName && charity && (
+                    <span class="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                      · {charity.name}
+                    </span>
+                  )}
+                </div>
+                <div class="mt-0.5 text-xs text-slate-600 dark:text-slate-300 truncate">
+                  {formatBasketPreview(entry.items)}
+                </div>
+              </div>
+            </button>
+
+            <span class={`text-sm font-bold ${ui.textAccent} tabular-nums shrink-0`}>
+              {formatCurrency(entry.total)}
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pl-6">
+            <div class="flex flex-wrap items-center gap-1.5">
+              {firstItem && renderReceiptPills(firstItem, entry.receiptRef)}
+              <button
+                type="button"
+                onClick={() => onEditBasket(entry)}
+                class="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400 bg-slate-100/80 dark:bg-slate-800/80 border border-dashed border-slate-300 dark:border-slate-700 hover:border-emerald-400 px-2 py-0.5 rounded-md transition"
+              >
+                <IconPlus class="w-3 h-3" />
+                <span>{hasReceipts ? 'Receipt' : 'Add Receipt'}</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onEditBasket(entry)}
+              class={`${ui.btnGhost} shrink-0`}
+            >
+              <IconEdit />
+              <span>Edit Basket</span>
+            </button>
+          </div>
         </div>
 
-        <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-          <span class="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-            {formatCurrency(d.totalValue)}
-          </span>
-          <div class="flex items-center gap-1">
-            <button type="button" onClick={() => onEdit(d)} class={ui.btnGhost}>
-              <IconEdit />
-              <span>Edit</span>
-            </button>
-            <button type="button" onClick={() => onDelete(d)} class={ui.btnGhostDanger}>
-              <IconTrash />
-              <span>Delete</span>
-            </button>
+        {/* Layer 3: Expanded Item Breakdown */}
+        {isExpanded && (
+          <div class={`bg-slate-50/80 dark:bg-slate-800/35 border-t border-slate-100 dark:border-slate-800 pl-8 pr-4 ${ui.divider}`}>
+            {entry.items.map((item) => (
+              <div
+                key={item.donationId}
+                class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5"
+              >
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-1.5 text-sm font-medium text-slate-900 dark:text-slate-100">
+                    <span>{item.itemName}</span>
+                    {item.quality === 'Custom' && (
+                      <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800">
+                        Custom price
+                      </span>
+                    )}
+                  </div>
+                  <div class="text-xs text-slate-500 dark:text-slate-400">
+                    {item.quality || 'High'} · Qty {item.quantity ?? 1} ×{' '}
+                    {formatCurrency(item.unitFmv ?? 0)}
+                    {item.notes ? ` · ${item.notes}` : ''}
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                  <span class="text-xs font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+                    {formatCurrency(item.totalValue)}
+                  </span>
+                  <div class="flex items-center gap-1">
+                    <button type="button" onClick={() => onEdit(item)} class={ui.btnGhost}>
+                      <IconEdit />
+                      <span>Edit</span>
+                    </button>
+                    <button type="button" onClick={() => onDelete(item)} class={ui.btnGhostDanger}>
+                      <IconTrash />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
-        </div>
+        )}
       </div>
     );
   };
 
   return (
     <div class="space-y-4">
-      {/* Filter bar — Row 1: full-width Search; Row 2 (mobile): All/Goods/Cash + By Charity/Chronological filling full row; Row 3 (mobile): All Charities dropdown filling full row */}
       <div class={`${ui.card} p-3 space-y-2.5`}>
         <input
           type="text"
@@ -239,27 +387,35 @@ export function DonationsTab({
             No donations recorded for this view.
           </p>
           <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Tap the + button to add a donation, or browse the Valuation Guide.
+            Browse the Valuation Guide to build a goods basket, or log a cash gift.
           </p>
-          <button type="button" onClick={onAddFirst} class={`mt-4 ${ui.btnPrimary}`}>
-            Add Donation
-          </button>
+          <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <button type="button" onClick={onAddFirstGoods} class={ui.btnPrimary}>
+              Browse Valuation Guide
+            </button>
+            <button type="button" onClick={onAddFirstCash} class={ui.btnSecondary}>
+              Add Cash Gift
+            </button>
+          </div>
         </div>
       ) : groupByCharity ? (
         <div class="space-y-3.5">
-          {grouped.map(([cid, group]) => {
-            const isCollapsed = Boolean(collapsedIds[cid]);
+          {groupedByCharity.map((group) => {
+            const isCollapsed = !trimmedSearch && Boolean(collapsedCharities[group.cid]);
             return (
-              <div key={cid} class={`${ui.card} overflow-hidden`}>
-                <button
-                  type="button"
-                  onClick={() => toggleCharityCollapsed(cid)}
-                  aria-expanded={!isCollapsed}
-                  class={`w-full text-left flex items-center justify-between gap-3 px-4 py-3 ${ui.cardHeader} ${
+              <div key={group.cid} class={`${ui.card} overflow-hidden`}>
+                {/* Layer 1: Charity Header (sibling collapse button + Donate button) */}
+                <div
+                  class={`flex items-center justify-between gap-2 px-4 py-3 ${ui.cardHeader} ${
                     isCollapsed ? '!border-b-0' : ''
-                  } hover:bg-slate-100/80 dark:hover:bg-slate-800 transition`}
+                  }`}
                 >
-                  <div class="flex items-start gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => toggleCharityCollapsed(group.cid)}
+                    aria-expanded={!isCollapsed}
+                    class="flex-1 min-w-0 text-left flex items-start gap-2.5 hover:opacity-90 transition"
+                  >
                     <IconChevronDown
                       class={`w-4 h-4 mt-0.5 text-slate-500 dark:text-slate-400 shrink-0 transition-transform duration-200 ${
                         isCollapsed ? '-rotate-90' : 'rotate-0'
@@ -275,24 +431,40 @@ export function DonationsTab({
                         )}
                       </div>
                       <div class="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {group.items.length} donation{group.items.length === 1 ? '' : 's'}
+                        {group.entries.length} donation{group.entries.length === 1 ? '' : 's'} ·{' '}
+                        <span class={`font-bold ${ui.textAccent} tabular-nums`}>
+                          {formatCurrency(group.total)}
+                        </span>
                         {group.charity?.address ? ` · ${group.charity.address}` : ''}
                       </div>
                     </div>
-                  </div>
-                  <div class={`text-sm font-bold ${ui.textAccent} tabular-nums shrink-0`}>
-                    {formatCurrency(group.total)}
-                  </div>
-                </button>
+                  </button>
+
+                  {group.charity && !group.charity.archived && (
+                    <button
+                      type="button"
+                      onClick={() => onDonateCharity(group.charity!)}
+                      class="inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-emerald-700 dark:text-emerald-300 px-2.5 py-1 text-xs font-semibold shrink-0 transition"
+                    >
+                      <IconPlus class="w-3.5 h-3.5" />
+                      <span>Donate</span>
+                    </button>
+                  )}
+                </div>
+
                 {!isCollapsed && (
-                  <div class={ui.divider}>{group.items.map((d) => renderRow(d, false))}</div>
+                  <div class={ui.divider}>
+                    {group.entries.map((entry) => renderTimelineEntry(entry, false))}
+                  </div>
                 )}
               </div>
             );
           })}
         </div>
       ) : (
-        <div class={`${ui.card} ${ui.divider}`}>{filtered.map((d) => renderRow(d, true))}</div>
+        <div class={`${ui.card} ${ui.divider}`}>
+          {chronologicalEntries.map((entry) => renderTimelineEntry(entry, true))}
+        </div>
       )}
     </div>
   );

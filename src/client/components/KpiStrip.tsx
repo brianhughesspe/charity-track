@@ -28,7 +28,7 @@ export function KpiStrip({
   };
 
   return (
-    <section class="mb-5 sm:mb-6">
+    <section class={isOnDonationsTab ? 'mb-5 sm:mb-6' : 'hidden sm:block sm:mb-6'}>
       {/* Option A Mobile Hero Card (< sm) — single compact summary with clickable Goods / Cash filters */}
       <div class="sm:hidden rounded-2xl bg-gradient-to-br from-emerald-600 to-emerald-700 text-white p-4 shadow-sm">
         <button
