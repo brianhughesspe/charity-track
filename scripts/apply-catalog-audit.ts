@@ -7,11 +7,16 @@ import {
   checkApplyReadiness,
   type CatalogAuditPlan,
 } from '../src/shared/catalogAudit';
-import { normalizeCatalogPath } from '../src/shared/catalogTree';
 import type { CatalogItem } from '../src/shared/types';
 import { round2, sanitizeSheetCell } from '../src/shared/validation';
+import {
+  buildCatalogItems,
+  listSheets,
+  parseNumber,
+  PRIMARY_SPREADSHEET_ID,
+  readSheetJson,
+} from './catalog-sheet-io';
 
-const PRIMARY_SPREADSHEET_ID = '16YRNob6N78Hzt0sUuDsBVlVN_DyjfDFDIlqyfupOXG0';
 const CHUNK_ROWS = 250;
 const FORMULA_ERROR_PATTERN = /^#(?:REF!|NAME\?|ERROR!|VALUE!|N\/A|DIV\/0!|NUM!)$/i;
 
@@ -45,34 +50,47 @@ function parseCliArgs(argv: string[]): CliArgs {
   return result;
 }
 
-function readSheetJson(range: string, valueRenderOption?: 'FORMULA'): unknown[][] {
-  const cmdArgs = ['readonly', 'read', PRIMARY_SPREADSHEET_ID, range, '--json'];
-  if (valueRenderOption) {
-    cmdArgs.push('--value-render-option', valueRenderOption);
-  }
-  const out = execFileSync('gsheets', cmdArgs, {
-    encoding: 'utf8',
-    maxBuffer: 50 * 1024 * 1024,
-  });
-  return JSON.parse(out) as unknown[][];
-}
-
-function listSheetNames(): string[] {
-  const out = execFileSync(
-    'gsheets',
-    ['readonly', 'list-sheets', PRIMARY_SPREADSHEET_ID, '--json'],
-    { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 }
-  );
-  const parsed = JSON.parse(out) as Array<{ title?: string; Title?: string }>;
-  return parsed.map((entry) => String(entry.title ?? entry.Title ?? '').trim()).filter(Boolean);
-}
-
 function executeBatch(ops: BatchOp[]): void {
   if (ops.length === 0) return;
   const tmpFile = path.join(os.tmpdir(), `charity-track-catalog-apply-${Date.now()}.json`);
   try {
     fs.writeFileSync(tmpFile, JSON.stringify(ops, null, 2), 'utf8');
     execFileSync('gsheets', ['mutate', 'batch', PRIMARY_SPREADSHEET_ID, '-f', tmpFile], {
+      stdio: 'inherit',
+    });
+  } finally {
+    if (fs.existsSync(tmpFile)) {
+      fs.unlinkSync(tmpFile);
+    }
+  }
+}
+
+function ensureSheetGridSize(sheetTitle: string, minRows: number, minCols: number): void {
+  const sheets = listSheets();
+  const target = sheets.find((s) => s.title.toLowerCase() === sheetTitle.trim().toLowerCase());
+  if (!target) {
+    throw new Error(`Sheet "${sheetTitle}" not found when expanding grid size.`);
+  }
+  const tmpFile = path.join(os.tmpdir(), `charity-track-grid-${Date.now()}.json`);
+  const payload = {
+    requests: [
+      {
+        updateSheetProperties: {
+          properties: {
+            sheetId: target.id,
+            gridProperties: {
+              rowCount: minRows,
+              columnCount: Math.max(26, minCols),
+            },
+          },
+          fields: 'gridProperties.rowCount,gridProperties.columnCount',
+        },
+      },
+    ],
+  };
+  try {
+    fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), 'utf8');
+    execFileSync('gsheets', ['mutate', 'raw-batch', PRIMARY_SPREADSHEET_ID, '-f', tmpFile], {
       stdio: 'inherit',
     });
   } finally {
@@ -98,64 +116,53 @@ function writeRowsChunked(sheetTitle: string, rows: unknown[][], endCol: string)
   }
 }
 
-function parseNumber(raw: unknown): number | null {
-  if (typeof raw === 'number') {
-    return Number.isFinite(raw) ? raw : null;
-  }
-  const cleaned = String(raw ?? '').replace(/[$,\s]/g, '').trim();
-  if (!cleaned) return null;
-  const num = Number(cleaned);
-  return Number.isFinite(num) ? num : null;
-}
-
-function buildCatalogItems(rows: unknown[][]): CatalogItem[] {
-  const items: CatalogItem[] = [];
-  for (let i = 1; i < rows.length; i++) {
-    const row = rows[i] ?? [];
-    const category = String(row[0] ?? '').trim();
-    const sub1 = String(row[1] ?? '').trim();
-    const sub2 = String(row[2] ?? '').trim();
-    const sub3 = String(row[3] ?? '').trim();
-    const item = String(row[4] ?? '').trim();
-    if (!category && !item) continue;
-
-    const highValue = parseNumber(row[5]);
-    const mediumValue = parseNumber(row[6]);
-    const high2025 = parseNumber(row[7]);
-    const medium2025 = parseNumber(row[8]);
-    const effectiveHigh = parseNumber(row[9]) ?? Math.max(highValue ?? 0, high2025 ?? 0);
-    const effectiveMedium = parseNumber(row[10]) ?? Math.max(mediumValue ?? 0, medium2025 ?? 0);
-    const activeRaw = String(row[11] ?? '').trim().toUpperCase();
-    const active = activeRaw === 'FALSE' ? false : true;
-    const lastUpdated = String(row[12] ?? '').trim();
-    const displayCategory = String(row[13] ?? '').trim();
-
-    items.push({
-      rowIndex: i + 1,
-      category,
-      sub1,
-      sub2,
-      sub3,
-      path: normalizeCatalogPath(category, sub1, sub2, sub3),
-      displayCategory,
-      item,
-      highValue,
-      mediumValue,
-      high2025,
-      medium2025,
-      effectiveHigh,
-      effectiveMedium,
-      active,
-      lastUpdated,
-    });
-  }
-  return items;
-}
-
 function padRow(row: unknown[], width: number): unknown[] {
   const padded = row.slice(0, width);
   while (padded.length < width) padded.push('');
   return padded;
+}
+
+function trimCell(val: unknown): string {
+  return String(val ?? '').trim();
+}
+
+function verifyEvaluatedFmvRows(
+  rows: unknown[][],
+  expectedByRowIndex: Map<number, { high: number; medium: number }>
+): void {
+  const formulaErrors: string[] = [];
+  for (const [rowIdx, expected] of expectedByRowIndex.entries()) {
+    const r = rows[rowIdx - 1] ?? [];
+    const effH = r[9];
+    const effM = r[10];
+    if (typeof effH === 'string' && FORMULA_ERROR_PATTERN.test(effH.trim())) {
+      formulaErrors.push(`Row ${rowIdx} Effective High: ${effH}`);
+    } else {
+      const parsedH = parseNumber(effH);
+      if (parsedH === null || round2(parsedH) !== round2(expected.high)) {
+        formulaErrors.push(
+          `Row ${rowIdx} Effective High mismatch: expected ${expected.high}, got ${String(effH)}`
+        );
+      }
+    }
+    if (typeof effM === 'string' && FORMULA_ERROR_PATTERN.test(effM.trim())) {
+      formulaErrors.push(`Row ${rowIdx} Effective Medium: ${effM}`);
+    } else {
+      const parsedM = parseNumber(effM);
+      if (parsedM === null || round2(parsedM) !== round2(expected.medium)) {
+        formulaErrors.push(
+          `Row ${rowIdx} Effective Medium mismatch: expected ${expected.medium}, got ${String(effM)}`
+        );
+      }
+    }
+  }
+  if (formulaErrors.length > 0) {
+    throw new Error(
+      `Post-write formula/FMV check found ${formulaErrors.length} error(s): ${formulaErrors
+        .slice(0, 5)
+        .join('; ')}`
+    );
+  }
 }
 
 function applyRestructure(
@@ -170,14 +177,17 @@ function applyRestructure(
   const endColBackup = maxWidth >= 14 ? 'N' : 'M';
   const normalizedBackupRows = rawOriginalRows.map((r) => padRow(r, maxWidth));
 
-  console.log(`Step 2/4: Creating read-only snapshot tab "${backupTab}" (${normalizedBackupRows.length} rows)...`);
+  console.log(
+    `Step 2/4: Creating read-only snapshot tab "${backupTab}" (${normalizedBackupRows.length} rows)...`
+  );
   execFileSync('gsheets', ['mutate', 'add-sheet', PRIMARY_SPREADSHEET_ID, '--title', backupTab], {
     stdio: 'inherit',
   });
+  ensureSheetGridSize(backupTab, Math.max(1000, normalizedBackupRows.length), Math.max(26, maxWidth));
   writeRowsChunked(backupTab, normalizedBackupRows, endColBackup);
 
   const quotedBackup = `'${backupTab.replace(/'/g, "''")}'`;
-  const backupVerify = readSheetJson(`${quotedBackup}!A1:A`);
+  const backupVerify = readSheetJson(`${quotedBackup}!A1:${endColBackup}`);
   if (backupVerify.length !== normalizedBackupRows.length) {
     throw new Error(
       `ABORTED BEFORE MUTATING VALUATION GUIDE: Backup tab "${backupTab}" read back ${backupVerify.length} rows, expected ${normalizedBackupRows.length}.`
@@ -187,6 +197,11 @@ function applyRestructure(
 
   console.log('Step 3/4: Writing restructured Valuation Guide (A1:N)...');
   const newRows = buildRestructuredSheetRows(liveItems, plan, tag);
+  ensureSheetGridSize(
+    'Valuation Guide',
+    Math.max(rawOriginalRows.length, newRows.length),
+    Math.max(14, maxWidth)
+  );
   writeRowsChunked('Valuation Guide', newRows, 'N');
 
   if (rawOriginalRows.length > newRows.length) {
@@ -206,35 +221,26 @@ function applyRestructure(
   }
   const headerN = String((verifyRows[0] ?? [])[13] ?? '').trim();
   if (headerN !== 'Display Category') {
-    throw new Error(`Post-write header check failed: expected N1="Display Category", got "${headerN}".`);
-  }
-
-  const formulaErrors: string[] = [];
-  for (let i = 1; i < verifyRows.length; i++) {
-    const r = verifyRows[i] ?? [];
-    const effH = r[9];
-    const effM = r[10];
-    if (typeof effH === 'string' && FORMULA_ERROR_PATTERN.test(effH.trim())) {
-      formulaErrors.push(`Row ${i + 1} Effective High: ${effH}`);
-    } else if (parseNumber(effH) === null || (parseNumber(effH) ?? 0) <= 0) {
-      formulaErrors.push(`Row ${i + 1} Effective High invalid: ${String(effH)}`);
-    }
-    if (typeof effM === 'string' && FORMULA_ERROR_PATTERN.test(effM.trim())) {
-      formulaErrors.push(`Row ${i + 1} Effective Medium: ${effM}`);
-    } else if (parseNumber(effM) === null || (parseNumber(effM) ?? 0) <= 0) {
-      formulaErrors.push(`Row ${i + 1} Effective Medium invalid: ${String(effM)}`);
-    }
-  }
-  if (formulaErrors.length > 0) {
     throw new Error(
-      `Post-write formula check found ${formulaErrors.length} error(s): ${formulaErrors.slice(0, 5).join('; ')}`
+      `Post-write header check failed: expected N1="Display Category", got "${headerN}".`
     );
   }
 
+  const expectedByRow = new Map<number, { high: number; medium: number }>();
+  for (let i = 1; i < newRows.length; i++) {
+    expectedByRow.set(i + 1, {
+      high: Number(newRows[i][7]),
+      medium: Number(newRows[i][8]),
+    });
+  }
+  verifyEvaluatedFmvRows(verifyRows, expectedByRow);
+
   console.log(
-    `\nSUCCESS: Valuation Guide restructured to ${newRows.length - 1} active items (${tag}), zero formula errors, full legacy snapshot in "${backupTab}".`
+    `\nSUCCESS: Valuation Guide restructured to ${newRows.length - 1} active items (${tag}), exact FMV & formula readback verified, full legacy snapshot in "${backupTab}".`
   );
-  console.log('Next step: Click "Reload Guide from Sheet" in the Admin Panel to refresh the live cache immediately.');
+  console.log(
+    'Next step: Click "Reload Guide from Sheet" in the Admin Panel to refresh the live cache immediately.'
+  );
 }
 
 function applyAnnual(
@@ -248,6 +254,7 @@ function applyAnnual(
 
   const ops: BatchOp[] = [];
   const appendRows: unknown[][] = [];
+  const expectedByRow = new Map<number, { high: number; medium: number }>();
   let retiredCount = 0;
   let updatedCount = 0;
 
@@ -276,11 +283,11 @@ function applyAnnual(
         range: `'Valuation Guide'!A${r}:E${r}`,
         data: [
           [
-            sanitizeSheetCell(act.category.trim()),
-            sanitizeSheetCell(act.sub1.trim()),
-            sanitizeSheetCell(act.sub2.trim()),
+            sanitizeSheetCell(trimCell(act.category)),
+            sanitizeSheetCell(trimCell(act.sub1)),
+            sanitizeSheetCell(trimCell(act.sub2)),
             '',
-            sanitizeSheetCell(act.item.trim()),
+            sanitizeSheetCell(trimCell(act.item)),
           ],
         ],
       });
@@ -297,25 +304,33 @@ function applyAnnual(
       }
       ops.push({
         op: 'write',
-        range: `'Valuation Guide'!H${r}:I${r}`,
-        data: [[auditedHigh, auditedMed]],
+        range: `'Valuation Guide'!H${r}:K${r}`,
+        data: [
+          [
+            auditedHigh,
+            auditedMed,
+            `=IF(AND(F${r}="",H${r}=""),"",MAX(F${r},H${r}))`,
+            `=IF(AND(G${r}="",I${r}=""),"",MAX(G${r},I${r}))`,
+          ],
+        ],
       });
       ops.push({
         op: 'write',
         range: `'Valuation Guide'!M${r}:N${r}`,
-        data: [[tag, sanitizeSheetCell(act.displayCategory.trim())]],
+        data: [[tag, sanitizeSheetCell(trimCell(act.displayCategory))]],
       });
+      expectedByRow.set(r, { high: auditedHigh, medium: auditedMed });
       updatedCount++;
     } else if (act.action === 'add') {
       const r = liveRowCount + 1 + appendRows.length;
       const auditedHigh = round2(act.highValue);
       const auditedMed = round2(act.mediumValue);
       appendRows.push([
-        sanitizeSheetCell(act.category.trim()),
-        sanitizeSheetCell(act.sub1.trim()),
-        sanitizeSheetCell(act.sub2.trim()),
+        sanitizeSheetCell(trimCell(act.category)),
+        sanitizeSheetCell(trimCell(act.sub1)),
+        sanitizeSheetCell(trimCell(act.sub2)),
         '',
-        sanitizeSheetCell(act.item.trim()),
+        sanitizeSheetCell(trimCell(act.item)),
         '',
         '',
         auditedHigh,
@@ -324,8 +339,9 @@ function applyAnnual(
         `=IF(AND(G${r}="",I${r}=""),"",MAX(G${r},I${r}))`,
         true,
         tag,
-        sanitizeSheetCell(act.displayCategory.trim()),
+        sanitizeSheetCell(trimCell(act.displayCategory)),
       ]);
+      expectedByRow.set(r, { high: auditedHigh, medium: auditedMed });
     } else if (act.action === 'merge') {
       throw new Error(
         'merge actions are only supported in --mode restructure (annual mode performs targeted in-place updates).'
@@ -333,31 +349,46 @@ function applyAnnual(
     }
   }
 
+  // Expand grid to cover Col N and any newly appended rows before writing
+  ensureSheetGridSize('Valuation Guide', Math.max(liveRowCount + appendRows.length, 1000), 14);
+
   for (let i = 0; i < ops.length; i += 100) {
     executeBatch(ops.slice(i, i + 100));
   }
   if (appendRows.length > 0) {
-    const startRow = liveRowCount + 1;
-    const endRow = liveRowCount + appendRows.length;
-    executeBatch([
-      {
-        op: 'write',
-        range: `'Valuation Guide'!A${startRow}:N${endRow}`,
-        data: appendRows,
-      },
-    ]);
+    for (let start = 0; start < appendRows.length; start += CHUNK_ROWS) {
+      const chunk = appendRows.slice(start, start + CHUNK_ROWS);
+      const startRow = liveRowCount + 1 + start;
+      const endRow = startRow + chunk.length - 1;
+      executeBatch([
+        {
+          op: 'write',
+          range: `'Valuation Guide'!A${startRow}:N${endRow}`,
+          data: chunk,
+        },
+      ]);
+    }
+  }
+
+  if (expectedByRow.size > 0) {
+    const verifyRows = readSheetJson("'Valuation Guide'!A1:N");
+    verifyEvaluatedFmvRows(verifyRows, expectedByRow);
   }
 
   console.log(
     `\nSUCCESS: Applied annual catalog updates (${tag}): updated=${updatedCount}, retired=${retiredCount}, added=${appendRows.length}.`
   );
-  console.log('Next step: Click "Reload Guide from Sheet" in the Admin Panel to refresh the live cache immediately.');
+  console.log(
+    'Next step: Click "Reload Guide from Sheet" in the Admin Panel to refresh the live cache immediately.'
+  );
 }
 
 function main(): void {
   const args = parseCliArgs(process.argv.slice(2));
   if (!args.planPath) {
-    console.error('Usage: npm run apply:catalog -- --plan diffs/<file>.json [--backup-tab "<name>"] [--apply]');
+    console.error(
+      'Usage: npm run apply:catalog -- --plan diffs/<file>.json [--backup-tab "<name>"] [--apply]'
+    );
     process.exit(1);
   }
   const resolved = path.resolve(process.cwd(), args.planPath);
@@ -370,7 +401,7 @@ function main(): void {
   console.log('Reading live Valuation Guide and sheet list...');
   const liveRows = readSheetJson("'Valuation Guide'!A1:N");
   const liveItems = buildCatalogItems(liveRows);
-  const existingSheets = listSheetNames();
+  const existingSheets = listSheets().map((s) => s.title);
 
   const readiness = checkApplyReadiness(liveItems, plan, existingSheets, args.backupTab);
   const { stats } = readiness.validation;

@@ -408,7 +408,7 @@ describe('CharityTrack API handlers', () => {
     expect(tripRows.find((d) => d.itemName === 'Shirt')?.quantity).toBe(4);
   });
 
-  it('writes category, sub1, sub2, and sub3 when promoting custom suggestions', () => {
+  it('writes category, sub1, sub2, blank sub3, and Col N Display Category when promoting custom suggestions', () => {
     const { deps, ss, adminToken } = setupTwoUsers();
     const charity = handleCharitySave(adminToken, { name: 'Goodwill' }, deps);
     handleDonationSave(
@@ -436,7 +436,6 @@ describe('CharityTrack API handlers', () => {
         category: 'Furniture',
         sub1: 'Office',
         sub2: 'Desks',
-        sub3: '',
         itemName: 'Standing Desk Converter',
         highValue: 65,
         mediumValue: 40,
@@ -640,6 +639,37 @@ describe('CharityTrack API handlers', () => {
         deps
       )
     ).toThrow(/display category/i);
+
+    expect(() =>
+      handleAdminResolveSuggestion(
+        adminToken,
+        pending[0].suggestionId,
+        'promote',
+        {
+          category: 'Kitchen',
+          sub1: 'Kitchen',
+          itemName: 'Toaster Oven',
+          highValue: 20,
+          mediumValue: 12,
+        },
+        deps
+      )
+    ).toThrow(/repeat category/i);
+
+    expect(() =>
+      handleAdminResolveSuggestion(
+        adminToken,
+        pending[0].suggestionId,
+        'promote',
+        {
+          category: 'Kitchen',
+          itemName: 'Toaster Oven',
+          highValue: 10,
+          mediumValue: 20,
+        },
+        deps
+      )
+    ).toThrow(/greater than or equal/i);
   });
 
   it('appBootstrap v2 catalogHash invalidates on item rename or Display Category change and adminReloadCatalogCache refreshes', () => {

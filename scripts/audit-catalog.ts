@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
@@ -12,10 +11,9 @@ import {
   type CatalogAuditMode,
   type CatalogAuditPlan,
 } from '../src/shared/catalogAudit';
-import { normalizeCatalogPath } from '../src/shared/catalogTree';
 import type { CatalogItem } from '../src/shared/types';
+import { buildCatalogItems, readSheetJson } from './catalog-sheet-io';
 
-const PRIMARY_SPREADSHEET_ID = '16YRNob6N78Hzt0sUuDsBVlVN_DyjfDFDIlqyfupOXG0';
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const MAX_ATTEMPTS = 2;
 
@@ -45,69 +43,6 @@ function parseCliArgs(argv: string[]): CliArgs {
     }
   }
   return result;
-}
-
-function readSheetJson(range: string): unknown[][] {
-  const out = execFileSync(
-    'gsheets',
-    ['readonly', 'read', PRIMARY_SPREADSHEET_ID, range, '--json'],
-    { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 }
-  );
-  return JSON.parse(out) as unknown[][];
-}
-
-function parseNumber(raw: unknown): number | null {
-  if (typeof raw === 'number') {
-    return Number.isFinite(raw) ? raw : null;
-  }
-  const cleaned = String(raw ?? '').replace(/[$,\s]/g, '').trim();
-  if (!cleaned) return null;
-  const num = Number(cleaned);
-  return Number.isFinite(num) ? num : null;
-}
-
-function buildCatalogItems(rows: unknown[][]): CatalogItem[] {
-  const items: CatalogItem[] = [];
-  for (let i = 1; i < rows.length; i++) {
-    const row = rows[i] ?? [];
-    const category = String(row[0] ?? '').trim();
-    const sub1 = String(row[1] ?? '').trim();
-    const sub2 = String(row[2] ?? '').trim();
-    const sub3 = String(row[3] ?? '').trim();
-    const item = String(row[4] ?? '').trim();
-    if (!category && !item) continue;
-
-    const highValue = parseNumber(row[5]);
-    const mediumValue = parseNumber(row[6]);
-    const high2025 = parseNumber(row[7]);
-    const medium2025 = parseNumber(row[8]);
-    const effectiveHigh = parseNumber(row[9]) ?? Math.max(highValue ?? 0, high2025 ?? 0);
-    const effectiveMedium = parseNumber(row[10]) ?? Math.max(mediumValue ?? 0, medium2025 ?? 0);
-    const activeRaw = String(row[11] ?? '').trim().toUpperCase();
-    const active = activeRaw === 'FALSE' ? false : true;
-    const lastUpdated = String(row[12] ?? '').trim();
-    const displayCategory = String(row[13] ?? '').trim();
-
-    items.push({
-      rowIndex: i + 1,
-      category,
-      sub1,
-      sub2,
-      sub3,
-      path: normalizeCatalogPath(category, sub1, sub2, sub3),
-      displayCategory,
-      item,
-      highValue,
-      mediumValue,
-      high2025,
-      medium2025,
-      effectiveHigh,
-      effectiveMedium,
-      active,
-      lastUpdated,
-    });
-  }
-  return items;
 }
 
 function extractActionsJson(text: string): CatalogAuditAction[] {
@@ -153,6 +88,10 @@ function printSummary(
   console.log(`Report Markdown  : ${reportPath}`);
 }
 
+function toReportPath(planPath: string): string {
+  return /\.json$/i.test(planPath) ? planPath.replace(/\.json$/i, '.md') : `${planPath}.md`;
+}
+
 function runValidateMode(validatePath: string): void {
   const resolved = path.resolve(process.cwd(), validatePath);
   if (!fs.existsSync(resolved)) {
@@ -168,7 +107,7 @@ function runValidateMode(validatePath: string): void {
   const validation = validateCatalogAuditPlan(liveItems, plan);
   const reportMd = renderCatalogAuditReport(liveItems, plan, validation);
 
-  const reportPath = resolved.replace(/\.json$/i, '.md');
+  const reportPath = toReportPath(resolved);
   fs.writeFileSync(reportPath, reportMd, 'utf8');
   printSummary(resolved, reportPath, liveChecksum, plan, validation);
 
@@ -218,6 +157,7 @@ async function runGeminiAudit(args: CliArgs): Promise<void> {
 
   const ai = new GoogleGenAI({ apiKey });
   const allActions: CatalogAuditAction[] = [];
+  const failedCategories: string[] = [];
 
   for (const [catName, catItems] of byCategory.entries()) {
     console.log(`Auditing "${catName}" (${catItems.length} active rows) via ${GEMINI_MODEL}...`);
@@ -256,7 +196,11 @@ async function runGeminiAudit(args: CliArgs): Promise<void> {
       '- sub1 must not equal category; sub2 must not equal sub1.',
       '- Return ONLY a raw JSON array of CatalogAuditAction objects:',
       '  keep: {"action":"keep","sourceRowIndex":number,"category":string,"sub1":string,"sub2":string,"displayCategory":string,"item":string,"highValue":number,"mediumValue":number,"rationale":string}',
-      '  merge: {"action":"merge","sourceRowIndices":number[],"category":string,"sub1":string,"sub2":string,"displayCategory":string,"item":string,"highValue":number,"mediumValue":number,"rationale":string}',
+      ...(args.mode === 'restructure'
+        ? [
+            '  merge: {"action":"merge","sourceRowIndices":number[],"category":string,"sub1":string,"sub2":string,"displayCategory":string,"item":string,"highValue":number,"mediumValue":number,"rationale":string}',
+          ]
+        : []),
       '  retire: {"action":"retire","sourceRowIndex":number,"reason":string}',
       '  add: {"action":"add","category":string,"sub1":string,"sub2":string,"displayCategory":string,"item":string,"highValue":number,"mediumValue":number,"rationale":string}',
       'Items:',
@@ -282,6 +226,7 @@ async function runGeminiAudit(args: CliArgs): Promise<void> {
 
     if (!parsedActions) {
       console.error(`  Skipping "${catName}" after ${MAX_ATTEMPTS} failed attempts (${lastError}).`);
+      failedCategories.push(catName);
       continue;
     }
 
@@ -307,13 +252,18 @@ async function runGeminiAudit(args: CliArgs): Promise<void> {
   const planPath = args.outPath
     ? path.resolve(process.cwd(), args.outPath)
     : path.join(diffsDir, `catalog-audit-${today}.json`);
-  const reportPath = planPath.replace(/\.json$/i, '.md');
+  const reportPath = toReportPath(planPath);
 
   fs.writeFileSync(planPath, JSON.stringify(plan, null, 2), 'utf8');
   fs.writeFileSync(reportPath, reportMd, 'utf8');
 
   printSummary(planPath, reportPath, liveChecksum, plan, validation);
-  if (validation.errors.length > 0) {
+  if (failedCategories.length > 0) {
+    console.error(
+      `\nWARNING: ${failedCategories.length} category audit(s) failed after retries: ${failedCategories.join(', ')}`
+    );
+    process.exitCode = 1;
+  } else if (validation.errors.length > 0) {
     process.exitCode = 1;
   } else {
     console.log('\nReview the Markdown report, approve any flagged entries in JSON, then run:');

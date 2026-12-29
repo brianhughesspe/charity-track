@@ -195,6 +195,36 @@ describe('catalogPromote helpers', () => {
         mediumValueStr: '25',
       }).valid
     ).toBe(false);
+    expect(
+      buildPromotePayload({
+        itemName: 'Desk',
+        category: 'Furniture',
+        newCategory: '',
+        sub1: 'Furniture',
+        newSub1: '',
+        sub2: '',
+        newSub2: '',
+        displayCategory: 'Furniture',
+        displayCategoryTouched: false,
+        highValueStr: '50',
+        mediumValueStr: '25',
+      }).valid
+    ).toBe(false);
+    expect(
+      buildPromotePayload({
+        itemName: 'Desk',
+        category: 'Furniture',
+        newCategory: '',
+        sub1: '',
+        newSub1: '',
+        sub2: '',
+        newSub2: '',
+        displayCategory: 'Furniture',
+        displayCategoryTouched: false,
+        highValueStr: '15',
+        mediumValueStr: '25',
+      }).valid
+    ).toBe(false);
   });
 
   it('hasActiveCatalogDuplicate detects active (displayCategory, item) collisions case-insensitively', () => {

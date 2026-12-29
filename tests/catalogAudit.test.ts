@@ -881,4 +881,93 @@ describe('renderCatalogAuditReport', () => {
     expect(md).toContain('Clothing & Accessories');
     expect(md).toContain('Electronics');
   });
+
+  it('blocks annual mode plans that contain merge actions during preflight readiness', () => {
+    const source = [
+      makeItem({ rowIndex: 2, category: 'Electronics', item: 'Item A', effectiveHigh: 20 }),
+      makeItem({ rowIndex: 3, category: 'Electronics', item: 'Item B', effectiveHigh: 25 }),
+    ];
+    const plan = makePlan(source, {
+      mode: 'annual',
+      actions: [
+        {
+          action: 'merge',
+          sourceRowIndices: [2, 3],
+          category: 'Electronics',
+          sub1: '',
+          sub2: '',
+          displayCategory: 'Electronics',
+          item: 'Combined Item',
+          highValue: 25,
+          mediumValue: 15,
+          rationale: 'dedupe',
+        },
+      ],
+    });
+    const res = checkApplyReadiness(source, plan, ['Valuation Guide']);
+    expect(res.ok).toBe(false);
+    expect(res.validation.errors.some((e) => e.code === 'MERGE_NOT_SUPPORTED_IN_ANNUAL')).toBe(true);
+    expect(res.blockers.some((b) => /merge actions/i.test(b))).toBe(true);
+  });
+
+  it('rejects targeting inactive source rows, handles missing optional fields without crashing, and renders collapsed sub3 Old Path', () => {
+    const source = [
+      makeItem({
+        rowIndex: 2,
+        category: 'Bedding & Linens',
+        sub1: 'Bedroom',
+        sub2: 'Sheets (Individual)',
+        sub3: 'Fitted',
+        path: ['Bedding & Linens', 'Bedroom', 'Sheets (Individual)', 'Fitted'],
+        item: 'Queen',
+        effectiveHigh: 20,
+        effectiveMedium: 12,
+        active: true,
+      }),
+      makeItem({
+        rowIndex: 3,
+        category: 'Electronics',
+        item: 'Hidden VCR',
+        effectiveHigh: 10,
+        effectiveMedium: 5,
+        active: false,
+      }),
+    ];
+
+    const planWithInactiveAndMissingFields = makePlan(source, {
+      mode: 'annual',
+      actions: [
+        {
+          action: 'keep',
+          sourceRowIndex: 2,
+          category: 'Bedding & Linens',
+          sub1: 'Sheets & Pillowcases',
+          sub2: undefined as unknown as string,
+          displayCategory: 'Bedding & Linens',
+          item: 'Fitted Sheet (Queen)',
+          highValue: 20,
+          mediumValue: 12,
+        },
+        {
+          action: 'keep',
+          sourceRowIndex: 3,
+          category: 'Electronics',
+          sub1: '',
+          sub2: '',
+          displayCategory: undefined as unknown as string,
+          item: 'Hidden VCR',
+          highValue: 10,
+          mediumValue: 5,
+        },
+      ],
+    });
+
+    const validation = validateCatalogAuditPlan(source, planWithInactiveAndMissingFields);
+    expect(validation.errors.some((e) => e.code === 'INACTIVE_SOURCE_ROW')).toBe(true);
+    expect(validation.errors.some((e) => e.code === 'MISSING_DISPLAY_CATEGORY')).toBe(true);
+    expect(validation.stats.renamedOrMovedCount).toBeGreaterThanOrEqual(1);
+
+    const md = renderCatalogAuditReport(source, planWithInactiveAndMissingFields, validation);
+    expect(md).toContain('Bedding & Linens › Bedroom › Sheets (Individual) › Fitted › Queen');
+  });
 });

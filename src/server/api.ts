@@ -1104,6 +1104,12 @@ export function handleAdminResolveSuggestion(
 
         const rawSub1 = sanitizeSheetCell((payload?.sub1 || '').trim());
         const rawSub2 = rawSub1 ? sanitizeSheetCell((payload?.sub2 || '').trim()) : '';
+        if (rawSub1 && rawSub1.toLowerCase() === category.toLowerCase()) {
+          throw new Error('VALIDATION_ERROR: Subcategory 1 cannot repeat Category.');
+        }
+        if (rawSub2 && rawSub2.toLowerCase() === rawSub1.toLowerCase()) {
+          throw new Error('VALIDATION_ERROR: Subcategory 2 cannot repeat Subcategory 1.');
+        }
 
         const hasExplicitDisplayCategory = payload?.displayCategory !== undefined;
         const trimmedDisplayCategory =
@@ -1124,6 +1130,9 @@ export function handleAdminResolveSuggestion(
         const medium = round2(rawMedium);
         if (high < 0.01 || high > 100000 || medium < 0.01 || medium > 100000) {
           throw new Error('VALIDATION_ERROR: Promoted High and Medium values must be between $0.01 and $100,000.');
+        }
+        if (high < medium) {
+          throw new Error('VALIDATION_ERROR: High FMV must be greater than or equal to Medium FMV.');
         }
 
         appendTableRow(vgSheet, [

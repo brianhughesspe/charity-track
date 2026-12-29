@@ -153,7 +153,13 @@ export function buildPromotePayload(
     return { valid: false, error: 'Choose or enter a Category.' };
   }
   const sub1 = resolveField(draft.sub1, draft.newSub1);
+  if (sub1 && sub1.toLowerCase() === category.toLowerCase()) {
+    return { valid: false, error: 'Subcategory 1 cannot repeat Category.' };
+  }
   const sub2 = sub1 ? resolveField(draft.sub2, draft.newSub2) : '';
+  if (sub2 && sub2.toLowerCase() === sub1.toLowerCase()) {
+    return { valid: false, error: 'Subcategory 2 cannot repeat Subcategory 1.' };
+  }
   const displayCategory = (draft.displayCategory || '').trim();
   if (!displayCategory) {
     return { valid: false, error: 'Display Category is required.' };
@@ -172,6 +178,12 @@ export function buildPromotePayload(
     return {
       valid: false,
       error: 'High and Medium FMV values must be between $0.01 and $100,000.00.',
+    };
+  }
+  if (round2(high) < round2(medium)) {
+    return {
+      valid: false,
+      error: 'High FMV must be greater than or equal to Medium FMV.',
     };
   }
 

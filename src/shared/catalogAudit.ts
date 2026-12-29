@@ -1,5 +1,5 @@
 import type { CatalogItem } from './types';
-import { formatCatalogDisplayCategory } from './catalogTree';
+import { formatCatalogDisplayCategory, formatCatalogPath } from './catalogTree';
 import { round2, sanitizeSheetCell } from './validation';
 
 export type CatalogAuditMode = 'restructure' | 'annual';
@@ -96,24 +96,6 @@ export interface CatalogAuditValidationResult {
     flaggedCount: number;
     unapprovedFlaggedCount: number;
   };
-}
-
-export interface RestructuredSheetRow {
-  rowNumber: number;
-  category: string;
-  sub1: string;
-  sub2: string;
-  sub3: string;
-  item: string;
-  highValue: number | '';
-  mediumValue: number | '';
-  high2025: number;
-  medium2025: number;
-  effectiveHighFormula: string;
-  effectiveMediumFormula: string;
-  active: boolean;
-  lastUpdated: string;
-  displayCategory: string;
 }
 
 export const TARGET_TOP_CATEGORIES: readonly string[] = [
@@ -427,6 +409,7 @@ function isKeepModified(src: CatalogItem, act: Extract<CatalogAuditAction, { act
     src.category.trim() !== trimStr(act.category) ||
     src.sub1.trim() !== trimStr(act.sub1) ||
     src.sub2.trim() !== trimStr(act.sub2) ||
+    src.sub3.trim() !== '' ||
     src.displayCategory.trim() !== trimStr(act.displayCategory) ||
     src.item.trim() !== trimStr(act.item) ||
     round2(src.effectiveHigh) !== round2(act.highValue) ||
@@ -490,6 +473,14 @@ export function validateCatalogAuditPlan(
         actionIndex,
         sourceRowIndex: rowIdx,
       });
+    } else if (!src.active) {
+      errors.push({
+        severity: 'error',
+        code: 'INACTIVE_SOURCE_ROW',
+        message: `Action #${actionIndex}: sourceRowIndex ${rowIdx} ("${src.item}") is inactive and cannot be targeted.`,
+        actionIndex,
+        sourceRowIndex: rowIdx,
+      });
     }
     const prevAction = seenSourceRows.get(rowIdx);
     if (prevAction !== undefined) {
@@ -507,13 +498,13 @@ export function validateCatalogAuditPlan(
   };
 
   const recordActiveKey = (
-    displayCategory: string,
-    item: string,
+    displayCategory: unknown,
+    item: unknown,
     actionIndex: number | null,
     sourceRowIndex?: number
   ) => {
-    const dc = displayCategory.trim();
-    const it = item.trim();
+    const dc = trimStr(displayCategory);
+    const it = trimStr(item);
     if (!dc || !it) return;
     const key = `${dc.toLowerCase()}|${it.toLowerCase()}`;
     const list = activeResultingKeys.get(key) ?? [];
@@ -551,6 +542,14 @@ export function validateCatalogAuditPlan(
       recordActiveKey(act.displayCategory, act.item, i, act.sourceRowIndex);
     } else if (act.action === 'merge') {
       mergedActionCount++;
+      if (plan.mode === 'annual') {
+        errors.push({
+          severity: 'error',
+          code: 'MERGE_NOT_SUPPORTED_IN_ANNUAL',
+          message: `Action #${i}: merge actions are only supported in restructure mode.`,
+          actionIndex: i,
+        });
+      }
       const indices = Array.isArray(act.sourceRowIndices) ? act.sourceRowIndices : [];
       mergedSourceCount += indices.length;
       if (indices.length < 2) {
@@ -710,6 +709,12 @@ export function checkApplyReadiness(
     );
   }
 
+  if (plan.mode === 'annual' && plan.actions.some((a) => a.action === 'merge')) {
+    blockers.push(
+      'merge actions are only supported in restructure mode (annual mode performs targeted in-place updates).'
+    );
+  }
+
   if (plan.mode === 'restructure') {
     const normalizedBackup = backupTabName.trim().toLowerCase();
     const conflict = existingSheetNames.find(
@@ -812,30 +817,6 @@ export function buildRestructuredSheetRows(
     }
   }
 
-  if (plan.mode === 'annual') {
-    for (const src of sourceItems) {
-      if (!src.active || seenRows.has(src.rowIndex)) continue;
-      const highVal = round2(src.effectiveHigh);
-      const medVal = round2(src.effectiveMedium);
-      const highOk = src.highValue === null || round2(src.highValue) <= highVal;
-      const medOk = src.mediumValue === null || round2(src.mediumValue) <= medVal;
-      const origHigh = highOk && medOk && src.highValue !== null ? round2(src.highValue) : '';
-      const origMedium = highOk && medOk && src.mediumValue !== null ? round2(src.mediumValue) : '';
-      entries.push({
-        actionIndex: null,
-        category: src.category.trim(),
-        sub1: src.sub1.trim(),
-        sub2: src.sub2.trim(),
-        displayCategory: formatCatalogDisplayCategory(src),
-        item: src.item.trim(),
-        highValue: highVal,
-        mediumValue: medVal,
-        origHigh,
-        origMedium,
-      });
-    }
-  }
-
   entries.sort(
     (a, b) =>
       compareCaseInsensitive(a.category, b.category) ||
@@ -850,54 +831,37 @@ export function buildRestructuredSheetRows(
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     const r = i + 2; // 1-based sheet row (row 1 is header)
-    const structured: RestructuredSheetRow = {
-      rowNumber: r,
-      category: sanitizeSheetCell(entry.category),
-      sub1: sanitizeSheetCell(entry.sub1),
-      sub2: sanitizeSheetCell(entry.sub2),
-      sub3: '',
-      item: sanitizeSheetCell(entry.item),
-      highValue: entry.origHigh,
-      mediumValue: entry.origMedium,
-      high2025: entry.highValue,
-      medium2025: entry.mediumValue,
-      effectiveHighFormula: `=IF(AND(F${r}="",H${r}=""),"",MAX(F${r},H${r}))`,
-      effectiveMediumFormula: `=IF(AND(G${r}="",I${r}=""),"",MAX(G${r},I${r}))`,
-      active: true,
-      lastUpdated: sanitizedTag,
-      displayCategory: sanitizeSheetCell(entry.displayCategory),
-    };
     rows.push([
-      structured.category,
-      structured.sub1,
-      structured.sub2,
-      structured.sub3,
-      structured.item,
-      structured.highValue,
-      structured.mediumValue,
-      structured.high2025,
-      structured.medium2025,
-      structured.effectiveHighFormula,
-      structured.effectiveMediumFormula,
-      structured.active,
-      structured.lastUpdated,
-      structured.displayCategory,
+      sanitizeSheetCell(entry.category),
+      sanitizeSheetCell(entry.sub1),
+      sanitizeSheetCell(entry.sub2),
+      '',
+      sanitizeSheetCell(entry.item),
+      entry.origHigh,
+      entry.origMedium,
+      entry.highValue,
+      entry.mediumValue,
+      `=IF(AND(F${r}="",H${r}=""),"",MAX(F${r},H${r}))`,
+      `=IF(AND(G${r}="",I${r}=""),"",MAX(G${r},I${r}))`,
+      true,
+      sanitizedTag,
+      sanitizeSheetCell(entry.displayCategory),
     ]);
   }
 
   return rows;
 }
 
-function escapeMd(text: string): string {
-  return text.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+function escapeMd(text: unknown): string {
+  return String(text ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
 function formatMoney(val: number | undefined): string {
   return val !== undefined && Number.isFinite(val) ? `$${round2(val).toFixed(2)}` : '—';
 }
 
-function formatPathTuple(category: string, sub1: string, sub2: string): string {
-  return [category, sub1, sub2].map((s) => s.trim()).filter(Boolean).join(' › ');
+function formatPathTuple(category: unknown, sub1: unknown, sub2: unknown): string {
+  return [category, sub1, sub2].map((s) => trimStr(s)).filter(Boolean).join(' › ');
 }
 
 /**
@@ -1039,9 +1003,9 @@ export function renderCatalogAuditReport(
       lines.push('|---:|---|---|---|---|');
       for (const { src, act } of group.renames) {
         const oldLabel = src
-          ? `${formatPathTuple(src.category, src.sub1, src.sub2)} › ${src.item}`
+          ? `${formatCatalogPath(src)} › ${src.item}`
           : `Row ${act.sourceRowIndex}`;
-        const newLabel = `${formatPathTuple(act.category, act.sub1, act.sub2)} › ${act.item}`;
+        const newLabel = `${formatPathTuple(act.category, act.sub1, act.sub2)} › ${trimStr(act.item)}`;
         lines.push(
           `| ${act.sourceRowIndex} | ${escapeMd(oldLabel)} | ${escapeMd(newLabel)} | ${escapeMd(act.displayCategory)} | ${formatMoney(act.highValue)} / ${formatMoney(act.mediumValue)} |`
         );
@@ -1086,7 +1050,7 @@ export function renderCatalogAuditReport(
       lines.push('|---:|---|---|---|');
       for (const { src, act } of group.retirements) {
         const itemLabel = src ? src.item : `(row ${act.sourceRowIndex})`;
-        const oldPath = src ? formatPathTuple(src.category, src.sub1, src.sub2) : '—';
+        const oldPath = src ? formatCatalogPath(src) : '—';
         lines.push(
           `| ${act.sourceRowIndex} | ${escapeMd(itemLabel)} | ${escapeMd(oldPath)} | ${escapeMd(act.reason)} |`
         );

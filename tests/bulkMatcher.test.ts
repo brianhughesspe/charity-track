@@ -102,12 +102,24 @@ Vintage Synthesizer`);
     expect(rows[3].itemName).toBe('Vintage Synthesizer');
   });
 
-  it('populates matched category with concise displayCategory when available', () => {
+  it('populates matched category with concise displayCategory and matches displayCategory tokens', () => {
     const withDisplay = SAMPLE_CATALOG.map((item) =>
-      item.rowIndex === 2 ? { ...item, displayCategory: "Men's Clothing" } : item
+      item.rowIndex === 2
+        ? {
+            ...item,
+            category: 'Home',
+            sub1: 'Kitchen',
+            sub2: '',
+            sub3: '',
+            path: ['Home', 'Kitchen'],
+            displayCategory: 'Small Appliances',
+            item: 'Air Fryer',
+          }
+        : item
     );
-    const rows = matchBulkListToCatalog('Dress Shirt', withDisplay, 'High');
+    const rows = matchBulkListToCatalog('Small Appliances Air Fryer', withDisplay, 'High');
     expect(rows[0].selectedItem?.rowIndex).toBe(2);
-    expect(rows[0].category).toBe("Men's Clothing");
+    expect(rows[0].category).toBe('Small Appliances');
+    expect(rows[0].confidence).toBe('matched');
   });
 });
