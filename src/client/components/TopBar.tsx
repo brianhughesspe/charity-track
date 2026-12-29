@@ -57,7 +57,7 @@ export function TopBar({
             aria-label="Tax Year"
             value={taxYear}
             onChange={(e) => onYearChange(Number((e.target as HTMLSelectElement).value))}
-            class="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 sm:px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            class="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-2.5 pr-8 py-1.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
           >
             {availableYears.map((y) => (
               <option key={y} value={y}>

@@ -1,5 +1,6 @@
 import type {
   CatalogTreeNode,
+  CharityRecord,
   DonationRecord,
   DonationType,
   GoodsQuality,
@@ -24,6 +25,12 @@ export interface DonationFormState {
   amount: string;
   receiptRef: string;
   notes: string;
+}
+
+export function sortCharitiesAlpha(charities: CharityRecord[]): CharityRecord[] {
+  return [...charities].sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+  );
 }
 
 export function todayIsoDate(): string {

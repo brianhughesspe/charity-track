@@ -177,6 +177,11 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
                         ? 'Tap below to view this receipt in Google Drive.'
                         : 'Tap below to open this receipt in a new browser tab.'}
                   </p>
+                  {error && (
+                    <p class="text-[11px] font-mono text-rose-600 dark:text-rose-400 break-words bg-rose-50 dark:bg-rose-950/50 rounded-lg px-2.5 py-1.5">
+                      {error}
+                    </p>
+                  )}
                   <a
                     href={parsed.raw}
                     target="_blank"

@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { CharityRecord, DonationRecord } from '../../shared/types';
-import { formatCurrency } from '../state';
+import { formatCurrency, sortCharitiesAlpha } from '../state';
 import { ui } from '../ui';
-import { IconEdit } from './Icons';
+import { IconEdit, IconPlus } from './Icons';
 import { Switch } from './Switch';
 
 interface CharitiesTabProps {
   charities: CharityRecord[];
   donations: DonationRecord[];
   onAddCharity: () => void;
+  onDonateCharity: (charity: CharityRecord) => void;
   onEditCharity: (charity: CharityRecord) => void;
   onToggleArchive: (charity: CharityRecord) => void;
 }
@@ -17,6 +18,7 @@ export function CharitiesTab({
   charities,
   donations,
   onAddCharity,
+  onDonateCharity,
   onEditCharity,
   onToggleArchive,
 }: CharitiesTabProps) {
@@ -33,7 +35,10 @@ export function CharitiesTab({
     return map;
   }, [donations]);
 
-  const visible = charities.filter((c) => (showArchived ? true : !c.archived));
+  const visible = useMemo(
+    () => sortCharitiesAlpha(charities.filter((c) => (showArchived ? true : !c.archived))),
+    [charities, showArchived]
+  );
 
   return (
     <div class="space-y-4">
@@ -90,6 +95,16 @@ export function CharitiesTab({
                 <div class="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
                   <span class={ui.textMuted}>{stats.count} entries this year</span>
                   <div class="flex items-center gap-1">
+                    {!c.archived && (
+                      <button
+                        type="button"
+                        onClick={() => onDonateCharity(c)}
+                        class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 transition"
+                      >
+                        <IconPlus class="w-3.5 h-3.5" />
+                        <span>Donate</span>
+                      </button>
+                    )}
                     <button type="button" onClick={() => onEditCharity(c)} class={ui.btnGhost}>
                       <IconEdit />
                       <span>Edit</span>
