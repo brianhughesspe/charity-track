@@ -1,26 +1,37 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { CatalogItem } from '../../shared/types';
 import { buildCatalogTree, searchCatalogItems } from '../../shared/catalogTree';
+import { getGuideTierQuantity, type BasketItem } from '../guideBasket';
 import { findTreeNodeByPath, formatCurrency } from '../state';
 import { ui } from '../ui';
-import { IconClose } from './Icons';
+import { IconClose, IconPlus } from './Icons';
 import { Switch } from './Switch';
 
 interface CatalogExplorerProps {
   items: CatalogItem[];
+  mode?: 'storefront' | 'picker';
   actionLabel?: string;
   compact?: boolean;
+  hideSearch?: boolean;
   isAdmin?: boolean;
-  onSelectItem: (item: CatalogItem) => void;
+  basketItems?: BasketItem[];
+  onSelectItem?: (item: CatalogItem) => void;
+  onStepTier?: (item: CatalogItem, tier: 'High' | 'Medium', delta: 1 | -1) => void;
+  onRequestCustomItem?: (prefillName: string) => void;
   onToggleActive?: (item: CatalogItem) => void;
 }
 
 export function CatalogExplorer({
   items,
-  actionLabel = 'Donate',
+  mode = 'picker',
+  actionLabel = 'Select',
   compact = false,
+  hideSearch = false,
   isAdmin = false,
+  basketItems = [],
   onSelectItem,
+  onStepTier,
+  onRequestCustomItem,
   onToggleActive,
 }: CatalogExplorerProps) {
   const [query, setQuery] = useState('');
@@ -37,96 +48,248 @@ export function CatalogExplorer({
 
   const searchResults = useMemo(() => {
     const q = query.trim();
-    if (!q) return [];
+    if (hideSearch || !q) return [];
     return searchCatalogItems(visibleItems, q, 60);
-  }, [visibleItems, query]);
+  }, [visibleItems, query, hideSearch]);
 
-  const isSearching = query.trim().length > 0;
+  const isSearching = !hideSearch && query.trim().length > 0;
+  const hasExactMatch = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return searchResults.some((i) => i.item.trim().toLowerCase() === q);
+  }, [searchResults, query]);
+
+  const renderTierControl = (item: CatalogItem, tier: 'High' | 'Medium') => {
+    const qty = getGuideTierQuantity(basketItems, item.rowIndex, tier);
+    const price = tier === 'Medium' ? item.effectiveMedium : item.effectiveHigh;
+    const shortLabel = tier === 'Medium' ? 'Med' : 'High';
+
+    if (qty > 0) {
+      return (
+        <div class="flex items-center justify-between gap-1 rounded-xl border border-emerald-500 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/70 px-1.5 py-1 sm:w-[128px] sm:py-0.5">
+          <button
+            type="button"
+            aria-label={`Decrease ${item.item} ${tier}`}
+            onClick={() => onStepTier?.(item, tier, -1)}
+            class="w-6 h-6 rounded-lg bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 font-bold text-sm flex items-center justify-center hover:bg-emerald-100 dark:hover:bg-slate-700 transition"
+          >
+            -
+          </button>
+          <span class="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 tabular-nums text-center truncate">
+            {shortLabel} · {qty}
+          </span>
+          <button
+            type="button"
+            aria-label={`Increase ${item.item} ${tier}`}
+            onClick={() => onStepTier?.(item, tier, 1)}
+            class="w-6 h-6 rounded-lg bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 font-bold text-sm flex items-center justify-center hover:bg-emerald-100 dark:hover:bg-slate-700 transition"
+          >
+            +
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={() => onStepTier?.(item, tier, 1)}
+        class="flex items-center justify-between gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-emerald-500 dark:hover:border-emerald-500 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/50 px-2.5 py-1.5 sm:w-[128px] sm:py-1 text-xs font-semibold transition"
+      >
+        <span class="text-slate-600 dark:text-slate-300">+ {shortLabel}</span>
+        <span class={`${ui.textAccent} tabular-nums`}>{formatCurrency(price)}</span>
+      </button>
+    );
+  };
+
+  const renderItemRow = (item: CatalogItem, showPath: boolean) => {
+    if (mode === 'storefront' && onStepTier) {
+      const hasAny =
+        getGuideTierQuantity(basketItems, item.rowIndex, 'High') > 0 ||
+        getGuideTierQuantity(basketItems, item.rowIndex, 'Medium') > 0;
+      return (
+        <div
+          key={item.rowIndex}
+          class={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 px-3.5 sm:px-4 py-2.5 sm:py-2 transition ${
+            hasAny
+              ? 'bg-emerald-50/40 dark:bg-emerald-950/25'
+              : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+          }`}
+        >
+          <div class="min-w-0 flex-1 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                {item.item}
+                {!item.active && (
+                  <span class="ml-2 text-xs px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                    Hidden
+                  </span>
+                )}
+              </div>
+              {showPath && (
+                <div class="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {item.path.join(' › ')}
+                </div>
+              )}
+            </div>
+            {isAdmin && onToggleActive && !compact && (
+              <button
+                type="button"
+                onClick={() => onToggleActive(item)}
+                class={`${ui.btnSecondary} !px-2 !py-1 !text-xs shrink-0 sm:hidden`}
+              >
+                {item.active ? 'Hide' : 'Restore'}
+              </button>
+            )}
+          </div>
+
+          <div class="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
+            {isAdmin && onToggleActive && !compact && (
+              <button
+                type="button"
+                onClick={() => onToggleActive(item)}
+                class={`hidden sm:inline-flex ${ui.btnSecondary} !px-2 !py-1 !text-xs shrink-0`}
+              >
+                {item.active ? 'Hide' : 'Restore'}
+              </button>
+            )}
+            {renderTierControl(item, 'High')}
+            {renderTierControl(item, 'Medium')}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={item.rowIndex}
+        class="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/50"
+      >
+        <div class="min-w-0">
+          <div class="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+            {item.item}
+            {!item.active && (
+              <span class="ml-2 text-xs px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                Hidden
+              </span>
+            )}
+          </div>
+          {showPath && (
+            <div class="text-xs text-slate-500 dark:text-slate-400 truncate">
+              {item.path.join(' › ')}
+            </div>
+          )}
+        </div>
+        <div class="flex items-center gap-2.5 shrink-0">
+          <div class="text-right tabular-nums">
+            <div class={`text-xs font-semibold ${ui.textAccent}`}>
+              High {formatCurrency(item.effectiveHigh)}
+            </div>
+            <div class="text-xs text-slate-500 dark:text-slate-400">
+              Med {formatCurrency(item.effectiveMedium)}
+            </div>
+          </div>
+          {isAdmin && onToggleActive && !compact && (
+            <button
+              type="button"
+              onClick={() => onToggleActive(item)}
+              class={`${ui.btnSecondary} !px-2 !py-1 !text-xs`}
+            >
+              {item.active ? 'Hide' : 'Restore'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onSelectItem?.(item)}
+            class="rounded-lg bg-emerald-50 dark:bg-emerald-950/70 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-emerald-700 dark:text-emerald-300 font-semibold text-xs px-3 py-1.5 transition"
+          >
+            {actionLabel}
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div class="space-y-4">
-      <div class="flex flex-wrap items-center gap-3">
-        <div class="relative flex-1 min-w-[200px]">
-          <input
-            type="text"
-            value={query}
-            onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
-            placeholder="Search items (e.g. end table, dress shirt, bike)…"
-            class={`${ui.input} pr-9`}
-          />
-          {query && (
+      {!hideSearch && (
+        <div class="flex flex-wrap items-center gap-2.5">
+          <div class="relative flex-1 min-w-[200px]">
+            <input
+              type="text"
+              value={query}
+              onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+              placeholder="Search items (e.g. end table, dress shirt, bike)…"
+              class={`${ui.input} pr-9`}
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+                class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1"
+              >
+                <IconClose class="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {onRequestCustomItem && (
             <button
               type="button"
-              onClick={() => setQuery('')}
-              aria-label="Clear search"
-              class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1"
+              onClick={() => onRequestCustomItem(query.trim())}
+              class={`${ui.btnSecondary} !py-2 !px-3 !text-xs shrink-0`}
             >
-              <IconClose class="w-4 h-4" />
+              <IconPlus class="w-3.5 h-3.5" />
+              <span>Custom</span>
             </button>
           )}
-        </div>
 
-        {isAdmin && !compact && (
-          <div class="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
-            <Switch checked={showArchived} onChange={setShowArchived} label="Show hidden items" />
-            <span>Show hidden</span>
-          </div>
-        )}
-      </div>
+          {isAdmin && !compact && (
+            <div class="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+              <Switch checked={showArchived} onChange={setShowArchived} label="Show hidden items" />
+              <span>Show hidden</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {isSearching ? (
-        <div class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider} max-h-[420px] overflow-y-auto overscroll-contain`}>
+        <div
+          class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider} max-h-[460px] overflow-y-auto overscroll-contain`}
+        >
           {searchResults.length === 0 ? (
-            <div class="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
-              No valuation items match &ldquo;{query}&rdquo;.
+            <div class="p-6 text-center space-y-2.5">
+              <div class="text-sm text-slate-500 dark:text-slate-400">
+                No valuation items match &ldquo;{query.trim()}&rdquo;.
+              </div>
+              {onRequestCustomItem && (
+                <button
+                  type="button"
+                  onClick={() => onRequestCustomItem(query.trim())}
+                  class={`${ui.btnPrimary} !py-1.5 !px-3.5 !text-xs`}
+                >
+                  <IconPlus class="w-3.5 h-3.5" />
+                  <span>Add &ldquo;{query.trim()}&rdquo; as custom item</span>
+                </button>
+              )}
             </div>
           ) : (
-            searchResults.map((item) => (
-              <div
-                key={item.rowIndex}
-                class="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/50"
-              >
-                <div class="min-w-0">
-                  <div class="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                    {item.item}
-                    {!item.active && (
-                      <span class="ml-2 text-xs px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                        Hidden
-                      </span>
-                    )}
-                  </div>
-                  <div class="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {item.path.join(' › ')}
-                  </div>
-                </div>
-                <div class="flex items-center gap-2.5 shrink-0">
-                  <div class="text-right tabular-nums">
-                    <div class={`text-xs font-semibold ${ui.textAccent}`}>
-                      High {formatCurrency(item.effectiveHigh)}
-                    </div>
-                    <div class="text-xs text-slate-500 dark:text-slate-400">
-                      Med {formatCurrency(item.effectiveMedium)}
-                    </div>
-                  </div>
-                  {isAdmin && onToggleActive && !compact && (
-                    <button
-                      type="button"
-                      onClick={() => onToggleActive(item)}
-                      class={`${ui.btnSecondary} !px-2 !py-1 !text-xs`}
-                    >
-                      {item.active ? 'Hide' : 'Restore'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onSelectItem(item)}
-                    class="rounded-lg bg-emerald-50 dark:bg-emerald-950/70 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-emerald-700 dark:text-emerald-300 font-semibold text-xs px-3 py-1.5 transition"
-                  >
-                    {actionLabel}
-                  </button>
-                </div>
-              </div>
-            ))
+            <>
+              {searchResults.map((item) => renderItemRow(item, true))}
+              {onRequestCustomItem && !hasExactMatch && (
+                <button
+                  type="button"
+                  onClick={() => onRequestCustomItem(query.trim())}
+                  class="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left bg-slate-50/80 dark:bg-slate-800/40 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/40 transition"
+                >
+                  <span class={`text-xs font-semibold ${ui.textAccent}`}>
+                    + Add &ldquo;{query.trim()}&rdquo; as custom item
+                  </span>
+                  <span class={`text-xs ${ui.textMuted}`}>Set $ price</span>
+                </button>
+              )}
+            </>
           )}
         </div>
       ) : (
@@ -186,43 +349,10 @@ export function CatalogExplorer({
           )}
 
           {activeNode.items.length > 0 && (
-            <div class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider} max-h-[360px] overflow-y-auto overscroll-contain`}>
-              {activeNode.items.map((item) => (
-                <div
-                  key={item.rowIndex}
-                  class="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                >
-                  <div class="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                    {item.item}
-                  </div>
-                  <div class="flex items-center gap-2.5 shrink-0">
-                    <div class="text-right tabular-nums">
-                      <div class={`text-xs font-semibold ${ui.textAccent}`}>
-                        High {formatCurrency(item.effectiveHigh)}
-                      </div>
-                      <div class="text-xs text-slate-500 dark:text-slate-400">
-                        Med {formatCurrency(item.effectiveMedium)}
-                      </div>
-                    </div>
-                    {isAdmin && onToggleActive && !compact && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleActive(item)}
-                        class={`${ui.btnSecondary} !px-2 !py-1 !text-xs`}
-                      >
-                        {item.active ? 'Hide' : 'Restore'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onSelectItem(item)}
-                      class="rounded-lg bg-emerald-50 dark:bg-emerald-950/70 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-emerald-700 dark:text-emerald-300 font-semibold text-xs px-3 py-1.5 transition"
-                    >
-                      {actionLabel}
-                    </button>
-                  </div>
-                </div>
-              ))}
+            <div
+              class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider} max-h-[420px] overflow-y-auto overscroll-contain`}
+            >
+              {activeNode.items.map((item) => renderItemRow(item, false))}
             </div>
           )}
         </div>

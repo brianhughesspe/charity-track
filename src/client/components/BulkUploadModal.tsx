@@ -8,8 +8,11 @@ import type {
 import { matchBulkListToCatalog, type BulkMatchedRow } from '../../shared/bulkMatcher';
 import { round2 } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
+import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
+import { generateClientBatchId } from '../guideBasket';
 import { formatCurrency, todayIsoDate } from '../state';
 import { ui } from '../ui';
+import { CurrencyInput } from './CurrencyInput';
 import { IconClose, IconTrash } from './Icons';
 
 interface BulkUploadModalProps {
@@ -40,6 +43,7 @@ export function BulkUploadModal({
   const [defaultQuality, setDefaultQuality] = useState<GoodsQuality>('High');
   const [rawText, setRawText] = useState('');
   const [rows, setRows] = useState<BulkMatchedRow[]>([]);
+  const [fmvDrafts, setFmvDrafts] = useState<Record<string, string>>({});
   const [step, setStep] = useState<'input' | 'review'>('input');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -79,6 +83,11 @@ export function BulkUploadModal({
       return;
     }
     setRows(matched);
+    const initialDrafts: Record<string, string> = {};
+    for (const r of matched) {
+      initialDrafts[r.id] = r.unitFmv > 0 ? formatCurrencyValue(r.unitFmv) : '';
+    }
+    setFmvDrafts(initialDrafts);
     setStep('review');
   };
 
@@ -128,6 +137,7 @@ export function BulkUploadModal({
 
     setSaving(true);
     try {
+      const batchId = generateClientBatchId();
       const payload: DonationInput[] = includedRows.map((r) => ({
         charityId,
         donationDate,
@@ -137,6 +147,7 @@ export function BulkUploadModal({
         quality: r.quality,
         quantity: r.quantity,
         unitFmv: r.unitFmv,
+        batchId,
         isCustomItem: !r.selectedItem,
       }));
       await onSaveBulk(payload);
@@ -317,15 +328,20 @@ export function BulkUploadModal({
                               )?.item;
                               if (picked) {
                                 const q = r.quality === 'Medium' ? 'Medium' : 'High';
+                                const nextFmv =
+                                  q === 'Medium' ? picked.effectiveMedium : picked.effectiveHigh;
                                 updateRow(r.id, {
                                   selectedItem: picked,
                                   confidence: 'matched',
                                   quality: q,
                                   itemName: picked.item,
                                   category: picked.category,
-                                  unitFmv:
-                                    q === 'Medium' ? picked.effectiveMedium : picked.effectiveHigh,
+                                  unitFmv: nextFmv,
                                 });
+                                setFmvDrafts((prev) => ({
+                                  ...prev,
+                                  [r.id]: formatCurrencyValue(nextFmv),
+                                }));
                               }
                             }
                           }}
@@ -366,6 +382,10 @@ export function BulkUploadModal({
                                   ? r.selectedItem.effectiveMedium
                                   : r.unitFmv;
                             updateRow(r.id, { quality: q, unitFmv: nextFmv });
+                            setFmvDrafts((prev) => ({
+                              ...prev,
+                              [r.id]: nextFmv > 0 ? formatCurrencyValue(nextFmv) : '',
+                            }));
                           }}
                           class={`${ui.select} !py-1.5 !pl-2 !pr-8 !text-xs`}
                         >
@@ -373,18 +393,14 @@ export function BulkUploadModal({
                           <option value="Medium">Med</option>
                           <option value="Custom">Custom</option>
                         </select>
-                        <input
-                          type="number"
-                          min={0.01}
-                          max={100000}
-                          step="0.01"
-                          aria-label="Unit FMV"
-                          value={r.unitFmv || ''}
-                          placeholder="FMV $"
-                          onInput={(e) =>
-                            updateRow(r.id, { unitFmv: Number((e.target as HTMLInputElement).value) || 0 })
-                          }
-                          class={`${ui.input} !py-1.5 !px-2 !text-xs tabular-nums`}
+                        <CurrencyInput
+                          ariaLabel="Unit FMV"
+                          value={fmvDrafts[r.id] ?? (r.unitFmv > 0 ? formatCurrencyValue(r.unitFmv) : '')}
+                          onValueChange={(next) => {
+                            setFmvDrafts((prev) => ({ ...prev, [r.id]: next }));
+                            updateRow(r.id, { unitFmv: parseCurrencyDraft(next) ?? 0 });
+                          }}
+                          class="!py-1.5 !px-2 !text-xs"
                         />
                       </div>
                     </div>
