@@ -709,7 +709,7 @@ export function checkApplyReadiness(
     );
   }
 
-  if (plan.mode === 'annual' && plan.actions.some((a) => a.action === 'merge')) {
+  if (plan.mode === 'annual' && Array.isArray(plan.actions) && plan.actions.some((a) => a.action === 'merge')) {
     blockers.push(
       'merge actions are only supported in restructure mode (annual mode performs targeted in-place updates).'
     );
@@ -945,8 +945,8 @@ export function renderCatalogAuditReport(
   }
 
   const byCategory = new Map<string, CategoryGroup>();
-  const getGroup = (cat: string): CategoryGroup => {
-    const key = cat.trim() || '(Uncategorized)';
+  const getGroup = (cat: unknown): CategoryGroup => {
+    const key = trimStr(cat) || '(Uncategorized)';
     let g = byCategory.get(key);
     if (!g) {
       g = { unchangedCount: 0, renames: [], merges: [], additions: [], retirements: [] };
@@ -955,7 +955,9 @@ export function renderCatalogAuditReport(
     return g;
   };
 
-  for (const act of plan.actions) {
+  const planActions = Array.isArray(plan.actions) ? plan.actions : [];
+  for (const act of planActions) {
+    if (!act || typeof act !== 'object') continue;
     if (act.action === 'keep') {
       const group = getGroup(act.category);
       const src = sourceByRow.get(act.sourceRowIndex);
@@ -966,7 +968,8 @@ export function renderCatalogAuditReport(
       }
     } else if (act.action === 'merge') {
       const group = getGroup(act.category);
-      const sources = act.sourceRowIndices
+      const indices = Array.isArray(act.sourceRowIndices) ? act.sourceRowIndices : [];
+      const sources = indices
         .map((id) => sourceByRow.get(id))
         .filter((s): s is CatalogItem => Boolean(s));
       group.merges.push({ sources, act });
@@ -1019,12 +1022,13 @@ export function renderCatalogAuditReport(
       lines.push('| Source Rows | Merged Sources | Canonical Item | Display Category | High / Med | Rationale |');
       lines.push('|---|---|---|---|---|---|');
       for (const { sources, act } of group.merges) {
+        const indices = Array.isArray(act.sourceRowIndices) ? act.sourceRowIndices : [];
         const srcLabels =
           sources.length > 0
             ? sources.map((s) => `${s.item} (#${s.rowIndex})`).join(', ')
-            : act.sourceRowIndices.join(', ');
+            : indices.join(', ');
         lines.push(
-          `| ${act.sourceRowIndices.join(', ')} | ${escapeMd(srcLabels)} | ${escapeMd(act.item)} | ${escapeMd(act.displayCategory)} | ${formatMoney(act.highValue)} / ${formatMoney(act.mediumValue)} | ${escapeMd(act.rationale)} |`
+          `| ${indices.join(', ')} | ${escapeMd(srcLabels)} | ${escapeMd(act.item)} | ${escapeMd(act.displayCategory)} | ${formatMoney(act.highValue)} / ${formatMoney(act.mediumValue)} | ${escapeMd(act.rationale)} |`
         );
       }
       lines.push('');
