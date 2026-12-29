@@ -20,7 +20,7 @@ import { useScrollLock } from '../hooks';
 import { formatCurrency } from '../state';
 import { ui } from '../ui';
 import { CurrencyInput } from './CurrencyInput';
-import { IconClose, IconList, IconPlus, IconTrash } from './Icons';
+import { IconBasket, IconClose, IconList, IconPlus, IconTrash } from './Icons';
 import { ReceiptField } from './ReceiptField';
 
 interface BasketCheckoutModalProps {
@@ -55,6 +55,7 @@ export function BasketCheckoutModal({
   const [error, setError] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDeleteDropOff, setConfirmDeleteDropOff] = useState(false);
+  const [addPickerOpen, setAddPickerOpen] = useState(false);
   const [fmvDrafts, setFmvDrafts] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
     for (const it of basket.items) {
@@ -110,6 +111,7 @@ export function BasketCheckoutModal({
   const handleDeleteDropOff = async () => {
     if (!basket.editingBatchId || basket.originalDonationIds.length === 0) return;
     setError('');
+    setAddPickerOpen(false);
     setSaving(true);
     try {
       await onSyncBasket([], basket.originalDonationIds, basket.editingBatchId);
@@ -179,6 +181,7 @@ export function BasketCheckoutModal({
       }
     }
 
+    setAddPickerOpen(false);
     setSaving(true);
     try {
       await onSyncBasket(inputs, deleteIds, batchId);
@@ -325,28 +328,84 @@ export function BasketCheckoutModal({
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={onPasteList}
-                  class={`${ui.btnSecondary} !py-1 !px-2.5 !text-xs`}
-                >
-                  <IconList class="w-3.5 h-3.5" />
-                  <span>Paste a List</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={onKeepBrowsing}
+                  aria-expanded={addPickerOpen}
+                  aria-controls={addPickerOpen ? 'basket-add-items-chooser' : undefined}
+                  onClick={() => setAddPickerOpen((v) => !v)}
                   class="inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 px-2.5 py-1 text-xs font-semibold transition disabled:opacity-50"
                 >
                   <IconPlus class="w-3.5 h-3.5" />
-                  <span>Add More Items</span>
+                  <span>Add Items</span>
                 </button>
               </div>
             </div>
 
+            {addPickerOpen && (
+              <div id="basket-add-items-chooser" class={`${ui.surfaceSubtle} p-3 space-y-2.5`}>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    How would you like to add items?
+                  </span>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setAddPickerOpen(false)}
+                    aria-label="Close add items options"
+                    class="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5 transition"
+                  >
+                    <IconClose class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      setAddPickerOpen(false);
+                      onKeepBrowsing();
+                    }}
+                    class="w-full flex items-center gap-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 hover:border-emerald-400 dark:hover:border-emerald-600 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/40 px-3 py-2.5 text-left transition disabled:opacity-50"
+                  >
+                    <span class="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <IconBasket class="w-4 h-4" />
+                    </span>
+                    <span class="min-w-0">
+                      <span class="block text-xs font-bold text-slate-900 dark:text-slate-100">
+                        Pick from Valuation Guide
+                      </span>
+                      <span class="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Browse or search and add items one by one
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      setAddPickerOpen(false);
+                      onPasteList();
+                    }}
+                    class="w-full flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-400 dark:hover:border-emerald-600 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/40 px-3 py-2.5 text-left transition disabled:opacity-50"
+                  >
+                    <span class="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                      <IconList class="w-4 h-4" />
+                    </span>
+                    <span class="min-w-0">
+                      <span class="block text-xs font-bold text-slate-900 dark:text-slate-100">
+                        Paste a List
+                      </span>
+                      <span class="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Add multiple items at once from a list or file
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {basket.items.length === 0 ? (
               <div class={`${ui.surfaceSubtle} p-6 text-center text-xs ${ui.textMuted}`}>
-                Your basket is empty. Tap <strong>Add More Items</strong> or{' '}
-                <strong>Paste a List</strong> to add items.
+                Your basket is empty. Tap <strong>+ Add Items</strong> to pick from the Valuation
+                Guide or paste a list.
               </div>
             ) : (
               <div class="space-y-2.5">
