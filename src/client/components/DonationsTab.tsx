@@ -20,8 +20,10 @@ interface DonationsTabProps {
   catalog: CatalogItem[];
   typeFilter: 'all' | DonationType;
   onTypeFilterChange: (type: 'all' | DonationType) => void;
+  onLogDonation: () => void;
   onDonateCharity: (charity: CharityRecord) => void;
   onEditBasket: (basket: GoodsBasketEntry) => void;
+  onDeleteBasket: (basket: GoodsBasketEntry) => void;
   onEdit: (donation: DonationRecord) => void;
   onDelete: (donation: DonationRecord) => void;
   onViewReceipt: (donation: DonationRecord, receiptIndex: number) => void;
@@ -36,8 +38,10 @@ export function DonationsTab({
   catalog,
   typeFilter,
   onTypeFilterChange,
+  onLogDonation,
   onDonateCharity,
   onEditBasket,
+  onDeleteBasket,
   onEdit,
   onDelete,
   onViewReceipt,
@@ -46,7 +50,6 @@ export function DonationsTab({
   onCopyToast,
 }: DonationsTabProps) {
   const [selectedCharityIds, setSelectedCharityIds] = useState<string[]>([]);
-  const [search, setSearch] = useState('');
   const [groupByCharity, setGroupByCharity] = useState(true);
   const [collapsedCharities, setCollapsedCharities] = useState<Record<string, boolean>>({});
   const [expandedBaskets, setExpandedBaskets] = useState<Record<string, boolean>>({});
@@ -68,23 +71,13 @@ export function DonationsTab({
     });
   }, [charityMap]);
 
-  const trimmedSearch = search.trim();
-
   const filtered = useMemo(() => {
-    const q = trimmedSearch.toLowerCase();
     return donations.filter((d) => {
       if (typeFilter !== 'all' && d.type !== typeFilter) return false;
       if (selectedCharityIds.length > 0 && !selectedCharityIds.includes(d.charityId)) return false;
-      if (q) {
-        const charityName = charityMap.get(d.charityId)?.name.toLowerCase() || '';
-        const resolvedPath =
-          d.type === 'goods' ? resolveDonationCategoryPath(d, catalogLookup) : '';
-        const hay = `${d.itemName} ${d.category} ${resolvedPath} ${d.paymentType} ${d.receiptRef} ${d.notes} ${charityName}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
       return true;
     });
-  }, [donations, typeFilter, selectedCharityIds, trimmedSearch, charityMap, catalogLookup]);
+  }, [donations, typeFilter, selectedCharityIds]);
 
   const groupedByCharity = useMemo(() => {
     const map = new Map<
@@ -231,7 +224,7 @@ export function DonationsTab({
     }
 
     // Layer 2: Expandable Goods Basket Drop-Off
-    const isExpanded = Boolean(trimmedSearch) || Boolean(expandedBaskets[entry.key]);
+    const isExpanded = Boolean(expandedBaskets[entry.key]);
     const hasReceipts = parseReceiptRefs(entry.receiptRef).length > 0;
     const firstItem = entry.items[0];
 
@@ -290,14 +283,24 @@ export function DonationsTab({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onEditBasket(entry)}
-              class={`${ui.btnGhost} shrink-0`}
-            >
-              <IconEdit />
-              <span>Edit Basket</span>
-            </button>
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => onEditBasket(entry)}
+                class={ui.btnGhost}
+              >
+                <IconEdit />
+                <span>Edit Basket</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDeleteBasket(entry)}
+                class={ui.btnGhostDanger}
+              >
+                <IconTrash />
+                <span>Delete</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -354,74 +357,98 @@ export function DonationsTab({
     );
   };
 
+  const hasActiveFilters = typeFilter !== 'all' || selectedCharityIds.length > 0;
+
   return (
     <div class="space-y-4">
-      <div class={`${ui.card} p-3 space-y-2.5`}>
-        <input
-          type="text"
-          value={search}
-          onInput={(e) => setSearch((e.target as HTMLInputElement).value)}
-          placeholder="Search donations by item, charity, or note…"
-          class={`${ui.input} !py-2 !text-sm w-full`}
-        />
+      <button
+        type="button"
+        onClick={onLogDonation}
+        class={`${ui.btnPrimary} w-full !py-3 !text-sm shadow-sm`}
+      >
+        <IconPlus class="w-4 h-4" />
+        <span>Log Donation</span>
+      </button>
 
-        <div class="flex flex-col sm:flex-row sm:items-center gap-2">
-          <div class="flex items-center gap-2 w-full sm:w-auto">
-            <div class="grid grid-cols-3 sm:inline-flex flex-1 min-w-0 sm:flex-none rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
-              {(['all', 'goods', 'cash'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => onTypeFilterChange(t)}
-                  class={`px-1.5 sm:px-3 py-1 rounded-lg text-xs font-semibold capitalize transition text-center whitespace-nowrap ${
-                    typeFilter === t
-                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
+      {donations.length > 0 && (
+        <div class={`${ui.card} p-3`}>
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+            <div class="flex items-center gap-2 w-full sm:w-auto">
+              <div class="grid grid-cols-3 sm:inline-flex flex-1 min-w-0 sm:flex-none rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+                {(['all', 'goods', 'cash'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => onTypeFilterChange(t)}
+                    class={`px-1.5 sm:px-3 py-1 rounded-lg text-xs font-semibold capitalize transition text-center whitespace-nowrap ${
+                      typeFilter === t
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setGroupByCharity((v) => !v)}
+                class={`${ui.btnSecondary} !py-1.5 !px-3 !text-xs shrink-0 whitespace-nowrap`}
+              >
+                {groupByCharity ? 'By Charity' : 'Chronological'}
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setGroupByCharity((v) => !v)}
-              class={`${ui.btnSecondary} !py-1.5 !px-3 !text-xs shrink-0 whitespace-nowrap`}
-            >
-              {groupByCharity ? 'By Charity' : 'Chronological'}
-            </button>
+            <CharityMultiSelect
+              charities={sortedCharities}
+              selectedIds={selectedCharityIds}
+              onChange={setSelectedCharityIds}
+            />
           </div>
-
-          <CharityMultiSelect
-            charities={sortedCharities}
-            selectedIds={selectedCharityIds}
-            onChange={setSelectedCharityIds}
-          />
         </div>
-      </div>
+      )}
 
       {filtered.length === 0 ? (
         <div class={`${ui.card} p-10 text-center`}>
           <p class="text-sm font-medium text-slate-700 dark:text-slate-200">
-            No donations recorded for this view.
+            {donations.length > 0 && hasActiveFilters
+              ? 'No donations match these filters.'
+              : 'No donations recorded for this year yet.'}
           </p>
           <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Browse the Valuation Guide to build a goods basket, or log a cash gift.
+            {donations.length > 0 && hasActiveFilters
+              ? 'Try clearing your filters, or log a new donation.'
+              : 'Tap Log Donation above to donate items from the Valuation Guide or record a cash gift.'}
           </p>
           <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
-            <button type="button" onClick={onAddFirstGoods} class={ui.btnPrimary}>
-              Browse Valuation Guide
-            </button>
-            <button type="button" onClick={onAddFirstCash} class={ui.btnSecondary}>
-              Add Cash Gift
-            </button>
+            {donations.length > 0 && hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onTypeFilterChange('all');
+                  setSelectedCharityIds([]);
+                }}
+                class={ui.btnSecondary}
+              >
+                Clear Filters
+              </button>
+            ) : (
+              <>
+                <button type="button" onClick={onAddFirstGoods} class={ui.btnPrimary}>
+                  Donate Items
+                </button>
+                <button type="button" onClick={onAddFirstCash} class={ui.btnSecondary}>
+                  Donate Cash
+                </button>
+              </>
+            )}
           </div>
         </div>
       ) : groupByCharity ? (
         <div class="space-y-3.5">
           {groupedByCharity.map((group) => {
-            const isCollapsed = !trimmedSearch && Boolean(collapsedCharities[group.cid]);
+            const isCollapsed = Boolean(collapsedCharities[group.cid]);
             return (
               <div key={group.cid} class={`${ui.card} overflow-hidden`}>
                 {/* Layer 1: Charity Header (sibling collapse button + Donate button) */}

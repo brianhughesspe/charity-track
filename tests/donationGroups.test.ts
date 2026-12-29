@@ -80,7 +80,7 @@ describe('donationGroups 3-layer grouping', () => {
         makeDon({ itemName: 'Table' }),
         makeDon({ itemName: 'Lamp' }),
       ])
-    ).toBe('3 items · Shirt, Table +1');
+    ).toBe('3 items · Shirt, Table, +1 more');
   });
 
   it('resolveUnfilteredBasketRows returns all rows in the basket from the unfiltered year list', () => {
@@ -210,7 +210,7 @@ describe('donationGroups 3-layer grouping', () => {
     ];
     expect(
       formatBasketPreview(fanRows, (d) => resolveDonationCategoryPath(d, lookup))
-    ).toBe('3 items · Ceiling (Fans), Oscillating (Fans) +1');
+    ).toBe('3 items · Ceiling (Fans), Oscillating (Fans), +1 more');
   });
 
   it('uses concise displayCategory and smart-disambiguates Layer 2 previews only for ambiguous item names', () => {
@@ -294,5 +294,20 @@ describe('donationGroups 3-layer grouping', () => {
         lookup.ambiguousItemNames
       )
     ).toBe("2 items · Dress Shirt (Men's Clothing), Fitted Sheet (Queen)");
+
+    // Total quantity matches Hero Goods count when items have quantity > 1
+    const multiQtyRows = [
+      makeDon({ donationId: 'q1', itemName: 'Dress Shirt', category: "Men's Clothing", quantity: 3 }),
+      makeDon({ donationId: 'q2', itemName: 'Fitted Sheet (Queen)', category: 'Bedding & Linens', quantity: 2 }),
+      makeDon({ donationId: 'q3', itemName: 'Blender', category: 'Kitchen & Dining', quantity: 4 }),
+      makeDon({ donationId: 'q4', itemName: 'Coffee Maker', category: 'Kitchen & Dining', quantity: 1 }),
+    ];
+    expect(
+      formatBasketPreview(
+        multiQtyRows,
+        (d) => resolveDonationCategoryPath(d, lookup),
+        lookup.ambiguousItemNames
+      )
+    ).toBe("10 items · Dress Shirt (Men's Clothing) × 3, Fitted Sheet (Queen) × 2, +5 more");
   });
 });

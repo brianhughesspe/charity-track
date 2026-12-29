@@ -1,11 +1,21 @@
 import type { DonationRecord } from '../../shared/types';
+import { round2 } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
 import { formatCurrency, formatDisplayDate } from '../state';
 import { ui } from '../ui';
 import { IconClose, IconTrash } from './Icons';
 
+export interface DeleteBasketTarget {
+  charityName: string;
+  donationDate: string;
+  rows: DonationRecord[];
+  basketKey: string;
+  batchId: string;
+}
+
 interface ConfirmDeleteModalProps {
-  donation: DonationRecord;
+  donation?: DonationRecord | null;
+  basketTarget?: DeleteBasketTarget | null;
   deleting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -13,22 +23,46 @@ interface ConfirmDeleteModalProps {
 
 export function ConfirmDeleteModal({
   donation,
+  basketTarget,
   deleting,
   onCancel,
   onConfirm,
 }: ConfirmDeleteModalProps) {
   useScrollLock(true);
-  const title =
-    donation.type === 'goods'
-      ? donation.itemName
-      : `${donation.paymentType || 'Cash'} Donation`;
+
+  if (!donation && !basketTarget) return null;
+
+  const isBasket = Boolean(basketTarget);
+  const heading = isBasket ? 'Delete Drop-Off?' : 'Delete Donation?';
+  const confirmLabel = isBasket ? 'Delete Drop-Off' : 'Delete Donation';
+
+  const basketTotalQty = basketTarget
+    ? basketTarget.rows.reduce((sum, r) => sum + (r.quantity ?? 1), 0)
+    : 0;
+  const basketTotalValue = basketTarget
+    ? round2(basketTarget.rows.reduce((sum, r) => sum + r.totalValue, 0))
+    : 0;
+
+  const title = basketTarget
+    ? `${basketTarget.charityName} (${basketTotalQty} item${basketTotalQty === 1 ? '' : 's'})`
+    : donation!.type === 'goods'
+      ? donation!.itemName
+      : `${donation!.paymentType || 'Cash'} Donation`;
+
+  const displayDate = basketTarget ? basketTarget.donationDate : donation!.donationDate;
+  const displayValue = basketTarget ? basketTotalValue : donation!.totalValue;
 
   return (
-    <div class={ui.modalBackdropDialog} role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+    <div
+      class={ui.modalBackdropDialog}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="delete-modal-title"
+    >
       <div class={`${ui.modalPanelDialog} max-w-md`}>
         <div class={ui.modalHeader}>
           <h2 id="delete-modal-title" class="text-base font-bold text-slate-900 dark:text-slate-100">
-            Delete Donation?
+            {heading}
           </h2>
           <button type="button" onClick={onCancel} aria-label="Close" class={ui.btnGhost}>
             <IconClose />
@@ -37,16 +71,17 @@ export function ConfirmDeleteModal({
 
         <div class={`${ui.modalBody} space-y-4`}>
           <p class="text-sm text-slate-600 dark:text-slate-300">
-            This will permanently remove this donation from your records (and trash any attached
-            receipt file).
+            {isBasket
+              ? `This will permanently remove all ${basketTarget!.rows.length} line${basketTarget!.rows.length === 1 ? '' : 's'} (${basketTotalQty} item${basketTotalQty === 1 ? '' : 's'}) in this drop-off and trash any attached receipt files not used elsewhere.`
+              : 'This will permanently remove this donation from your records (and trash any attached receipt file).'}
           </p>
 
           <div class={`${ui.surfaceSubtle} p-3.5 space-y-1`}>
             <div class="text-sm font-semibold text-slate-900 dark:text-slate-100">{title}</div>
             <div class="text-xs text-slate-500 dark:text-slate-400">
-              {formatDisplayDate(donation.donationDate)} ·{' '}
+              {formatDisplayDate(displayDate)} ·{' '}
               <strong class="text-slate-800 dark:text-slate-200 tabular-nums">
-                {formatCurrency(donation.totalValue)}
+                {formatCurrency(displayValue)}
               </strong>
             </div>
           </div>
@@ -58,7 +93,7 @@ export function ConfirmDeleteModal({
           </button>
           <button type="button" disabled={deleting} onClick={onConfirm} class={ui.btnDanger}>
             <IconTrash class="w-4 h-4" />
-            {deleting ? 'Deleting…' : 'Delete Donation'}
+            {deleting ? 'Deleting…' : confirmLabel}
           </button>
         </div>
       </div>

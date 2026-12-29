@@ -61,7 +61,8 @@ import { BasketCheckoutModal } from './components/BasketCheckoutModal';
 import { BasketSwitchModal } from './components/BasketSwitchModal';
 import { CharityModal } from './components/CharityModal';
 import { BulkUploadModal } from './components/BulkUploadModal';
-import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
+import { ConfirmDeleteModal, type DeleteBasketTarget } from './components/ConfirmDeleteModal';
+import { LogDonationModal } from './components/LogDonationModal';
 import { AdminPanel } from './components/AdminPanel';
 import { ReceiptViewerModal } from './components/ReceiptViewerModal';
 import { SpeedDialFab } from './components/SpeedDialFab';
@@ -139,7 +140,9 @@ export function App() {
   );
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkCharityId, setBulkCharityId] = useState('');
+  const [logDonationOpen, setLogDonationOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DonationRecord | null>(null);
+  const [deleteBasketTarget, setDeleteBasketTarget] = useState<DeleteBasketTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [viewerTarget, setViewerTarget] = useState<{
     donation: DonationRecord;
@@ -821,6 +824,84 @@ export function App() {
     }
   };
 
+  const handleRequestDeleteBasket = (entry: GoodsBasketEntry) => {
+    const fullRows = resolveUnfilteredBasketRows(yearDonations, entry);
+    if (fullRows.length === 0) return;
+    if (fullRows.some((r) => r.donationId.startsWith('temp-'))) {
+      showToast('Still syncing this drop-off—try again in a moment.');
+      return;
+    }
+    const charityName =
+      charities.find((c) => c.charityId === entry.charityId)?.name || 'Charity';
+    setDeleteBasketTarget({
+      charityName,
+      donationDate: entry.donationDate,
+      rows: fullRows,
+      basketKey: entry.key,
+      batchId: entry.batchId,
+    });
+  };
+
+  const handleConfirmDeleteBasket = async () => {
+    if (!workspace || !deleteBasketTarget) return;
+    const target = deleteBasketTarget;
+    const deleteIds = target.rows.map((r) => r.donationId);
+    const deleteSet = new Set(deleteIds);
+    const epoch = sessionEpochRef.current;
+
+    setDeleting(true);
+    setWorkspace((cur) => {
+      if (!cur) return cur;
+      const nextDonations = cur.donations.filter((x) => !deleteSet.has(x.donationId));
+      const updated: CachedWorkspace = {
+        ...cur,
+        availableYears: computeAvailableYears(nextDonations),
+        donations: nextDonations,
+      };
+      clientCache.setWorkspace(updated);
+      return updated;
+    });
+
+    const deletedAll: string[] = [];
+    try {
+      for (let i = 0; i < deleteIds.length; i += 50) {
+        const chunk = deleteIds.slice(i, i + 50);
+        const res = await api.donationSaveBatch(token, [], chunk);
+        deletedAll.push(...(res.deletedIds ?? chunk));
+      }
+      if (sessionEpochRef.current !== epoch) return;
+      if (
+        (target.batchId && basket.editingBatchId === target.batchId) ||
+        basket.editingSourceKey === target.basketKey
+      ) {
+        setBasket(createEmptyBasket());
+        setCheckoutOpen(false);
+      }
+      setDeleteBasketTarget(null);
+      showToast('Drop-off deleted.');
+    } catch (err) {
+      if (sessionEpochRef.current !== epoch) return;
+      const deletedSet = new Set(deletedAll);
+      const rowsToRestore = target.rows.filter((r) => !deletedSet.has(r.donationId));
+      if (rowsToRestore.length > 0) {
+        setWorkspace((cur) => {
+          if (!cur) return cur;
+          const restored = mergeAndPruneDonations(cur.donations, rowsToRestore);
+          const updated: CachedWorkspace = {
+            ...cur,
+            availableYears: computeAvailableYears(restored),
+            donations: restored,
+          };
+          clientCache.setWorkspace(updated);
+          return updated;
+        });
+      }
+      showToast(err instanceof Error ? err.message : 'Failed to delete drop-off.');
+    } finally {
+      if (sessionEpochRef.current === epoch) setDeleting(false);
+    }
+  };
+
   const handleSubmitCharity = (payload: CharityInput) => {
     if (!workspace) return;
     if (payload.charityId && payload.charityId.startsWith('temp-charity-')) {
@@ -1063,8 +1144,10 @@ export function App() {
             catalog={catalog}
             typeFilter={typeFilter}
             onTypeFilterChange={setTypeFilter}
+            onLogDonation={() => setLogDonationOpen(true)}
             onDonateCharity={handleDonateForCharity}
             onEditBasket={handleOpenEditBasket}
+            onDeleteBasket={handleRequestDeleteBasket}
             onEdit={handleEditDonation}
             onDelete={(d) => setDeleteTarget(d)}
             onViewReceipt={(d, idx) => setViewerTarget({ donation: d, receiptIndex: idx })}
@@ -1317,12 +1400,36 @@ export function App() {
         />
       )}
 
-      {deleteTarget && (
+      {logDonationOpen && (
+        <LogDonationModal
+          onClose={() => setLogDonationOpen(false)}
+          onChooseGoods={() => {
+            setLogDonationOpen(false);
+            setActiveTab('valuation');
+          }}
+          onChooseCash={() => {
+            setLogDonationOpen(false);
+            openAddCash();
+          }}
+        />
+      )}
+
+      {(deleteTarget || deleteBasketTarget) && (
         <ConfirmDeleteModal
           donation={deleteTarget}
+          basketTarget={deleteBasketTarget}
           deleting={deleting}
-          onCancel={() => setDeleteTarget(null)}
-          onConfirm={handleConfirmDelete}
+          onCancel={() => {
+            setDeleteTarget(null);
+            setDeleteBasketTarget(null);
+          }}
+          onConfirm={() => {
+            if (deleteBasketTarget) {
+              void handleConfirmDeleteBasket();
+            } else {
+              void handleConfirmDelete();
+            }
+          }}
         />
       )}
 
