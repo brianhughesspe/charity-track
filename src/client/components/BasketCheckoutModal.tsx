@@ -20,16 +20,19 @@ import { useScrollLock } from '../hooks';
 import { formatCurrency } from '../state';
 import { ui } from '../ui';
 import { CurrencyInput } from './CurrencyInput';
-import { IconClose, IconPlus, IconTrash } from './Icons';
+import { IconClose, IconList, IconPlus, IconTrash } from './Icons';
 import { ReceiptField } from './ReceiptField';
 
 interface BasketCheckoutModalProps {
   token: string;
   basket: BasketState;
   charities: CharityRecord[];
+  pendingReceiptText: string;
+  onPendingReceiptTextChange: (next: string) => void;
   onUpdateBasket: (updater: (prev: BasketState) => BasketState) => void;
   onClose: () => void;
   onKeepBrowsing: () => void;
+  onPasteList: () => void;
   onRequestNewCharity: () => void;
   onSyncBasket: (inputs: DonationInput[], deleteIds: string[], batchId: string) => Promise<void>;
 }
@@ -38,9 +41,12 @@ export function BasketCheckoutModal({
   token,
   basket,
   charities,
+  pendingReceiptText,
+  onPendingReceiptTextChange,
   onUpdateBasket,
   onClose,
   onKeepBrowsing,
+  onPasteList,
   onRequestNewCharity,
   onSyncBasket,
 }: BasketCheckoutModalProps) {
@@ -49,7 +55,6 @@ export function BasketCheckoutModal({
   const [error, setError] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDeleteDropOff, setConfirmDeleteDropOff] = useState(false);
-  const [pendingReceiptText, setPendingReceiptText] = useState('');
   const [fmvDrafts, setFmvDrafts] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
     for (const it of basket.items) {
@@ -158,7 +163,7 @@ export function BasketCheckoutModal({
       const mergedReceiptRef = formatReceiptRefs([...existingRaw, ...uniqueNew]);
       effectiveBasket = { ...basket, receiptRef: mergedReceiptRef };
       onUpdateBasket((prev) => ({ ...prev, receiptRef: mergedReceiptRef }));
-      setPendingReceiptText('');
+      onPendingReceiptTextChange('');
     }
 
     const { inputs, deleteIds, batchId } = buildBasketSyncPayload(
@@ -275,7 +280,7 @@ export function BasketCheckoutModal({
               onChange={(nextRef) => onUpdateBasket((prev) => ({ ...prev, receiptRef: nextRef }))}
               onError={setError}
               manualText={pendingReceiptText}
-              onManualTextChange={setPendingReceiptText}
+              onManualTextChange={onPendingReceiptTextChange}
               helperText="Attached to every item in this drop-off. You can add multiple photos or PDFs."
             />
           </section>
@@ -286,7 +291,7 @@ export function BasketCheckoutModal({
               <div class={`text-[11px] font-bold uppercase tracking-wider ${ui.textMuted}`}>
                 2 · Basket Items
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 {!isEditing && basket.items.length > 0 && (
                   confirmClear ? (
                     <div class="inline-flex items-center gap-1.5">
@@ -319,8 +324,18 @@ export function BasketCheckoutModal({
                 )}
                 <button
                   type="button"
+                  disabled={saving}
+                  onClick={onPasteList}
+                  class={`${ui.btnSecondary} !py-1 !px-2.5 !text-xs`}
+                >
+                  <IconList class="w-3.5 h-3.5" />
+                  <span>Paste a List</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
                   onClick={onKeepBrowsing}
-                  class="inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 px-2.5 py-1 text-xs font-semibold transition"
+                  class="inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 px-2.5 py-1 text-xs font-semibold transition disabled:opacity-50"
                 >
                   <IconPlus class="w-3.5 h-3.5" />
                   <span>Add More Items</span>
@@ -330,8 +345,8 @@ export function BasketCheckoutModal({
 
             {basket.items.length === 0 ? (
               <div class={`${ui.surfaceSubtle} p-6 text-center text-xs ${ui.textMuted}`}>
-                Your basket is empty. Tap <strong>Add More Items</strong> to pick from the Valuation
-                Guide.
+                Your basket is empty. Tap <strong>Add More Items</strong> or{' '}
+                <strong>Paste a List</strong> to add items.
               </div>
             ) : (
               <div class="space-y-2.5">

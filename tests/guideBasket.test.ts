@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { CatalogItem, DonationRecord } from '../src/shared/types';
 import {
   addCustomItemToBasket,
+  appendBulkRowsToBasket,
   buildBasketSyncPayload,
   computeBasketTotals,
   createEmptyBasket,
@@ -9,6 +10,7 @@ import {
   getGuideTierQuantity,
   hasBasketConflict,
   loadBasketFromExistingDropOff,
+  previewBulkRowsForBasket,
   removeBasketLine,
   setBasketLineCondition,
   setBasketLineFmv,
@@ -520,5 +522,234 @@ describe('guideBasket state logic', () => {
     );
     expect(reopened.items[0].catalogItem?.rowIndex).toBe(51);
     expect(reopened.items[0].category).toBe("Men's Clothing");
+  });
+
+  it('previews and merges bulk rows into an existing edit basket while preserving batchId, donationIds, and notes', () => {
+    const existingRows: DonationRecord[] = [
+      {
+        donationId: 'd-shirt', userId: 'u1', taxYear: 2026, charityId: 'c1',
+        donationDate: '2026-12-28', type: 'goods', itemName: SHIRT.item, category: 'Clothing',
+        quality: 'High', quantity: 2, unitFmv: SHIRT.effectiveHigh, paymentType: '',
+        receiptRef: 'receipt-1.pdf', totalValue: SHIRT.effectiveHigh * 2, notes: 'Blue collars', sourceKey: '',
+        batchId: 'batch-existing-99', createdAt: '', updatedAt: '2026-12-28T10:00:00Z',
+      },
+      {
+        donationId: 'd-custom', userId: 'u1', taxYear: 2026, charityId: 'c1',
+        donationDate: '2026-12-28', type: 'goods', itemName: 'Vintage Lamp', category: '',
+        quality: 'Custom', quantity: 1, unitFmv: 25, paymentType: '',
+        receiptRef: 'receipt-1.pdf', totalValue: 25, notes: 'Brass', sourceKey: '',
+        batchId: 'batch-existing-99', createdAt: '', updatedAt: '2026-12-28T10:00:00Z',
+      },
+    ];
+    let b = loadBasketFromExistingDropOff(existingRows, [SHIRT, TABLE], 'fallback');
+    b = stepCheckoutItemQty(b, b.items[1].lineId, -1);
+    expect(b.items[1].quantity).toBe(0);
+
+    const bulkRows = [
+      {
+        id: 'bulk-0',
+        selectedItem: SHIRT,
+        itemName: SHIRT.item,
+        category: 'Clothing',
+        quality: 'High' as const,
+        quantity: 3,
+        unitFmv: SHIRT.effectiveHigh,
+      },
+      {
+        id: 'bulk-1',
+        selectedItem: SHIRT,
+        itemName: SHIRT.item,
+        category: 'Clothing',
+        quality: 'Medium' as const,
+        quantity: 1,
+        unitFmv: SHIRT.effectiveMedium,
+      },
+      {
+        id: 'bulk-2',
+        selectedItem: null,
+        itemName: 'vintage lamp',
+        category: '',
+        quality: 'Custom' as const,
+        quantity: 2,
+        unitFmv: 25,
+      },
+      {
+        id: 'bulk-3',
+        selectedItem: TABLE,
+        itemName: TABLE.item,
+        category: 'Furniture',
+        quality: 'High' as const,
+        quantity: 1,
+        unitFmv: TABLE.effectiveHigh,
+      },
+      {
+        id: 'bulk-4',
+        selectedItem: TABLE,
+        itemName: TABLE.item,
+        category: 'Furniture',
+        quality: 'High' as const,
+        quantity: 2,
+        unitFmv: TABLE.effectiveHigh,
+      },
+    ];
+
+    const preview = previewBulkRowsForBasket(b.items, bulkRows);
+    expect(preview['bulk-0']).toEqual({
+      kind: 'update',
+      targetLineId: 'existing:d-shirt',
+      previousQty: 2,
+      nextQty: 5,
+      unclampedNextQty: 5,
+      restoredFromZero: false,
+    });
+    expect(preview['bulk-1']).toEqual({
+      kind: 'new',
+      previousQty: 0,
+      nextQty: 1,
+      unclampedNextQty: 1,
+      mergedWithEarlierBulkRow: false,
+    });
+    expect(preview['bulk-2']).toEqual({
+      kind: 'update',
+      targetLineId: 'existing:d-custom',
+      previousQty: 0,
+      nextQty: 2,
+      unclampedNextQty: 2,
+      restoredFromZero: true,
+    });
+    expect(preview['bulk-3']).toEqual({
+      kind: 'new',
+      previousQty: 0,
+      nextQty: 1,
+      unclampedNextQty: 1,
+      mergedWithEarlierBulkRow: false,
+    });
+    expect(preview['bulk-4']).toEqual({
+      kind: 'new',
+      previousQty: 1,
+      nextQty: 3,
+      unclampedNextQty: 3,
+      mergedWithEarlierBulkRow: true,
+    });
+
+    const applied = appendBulkRowsToBasket(b, bulkRows);
+    expect(applied.updatedLines).toBe(2);
+    expect(applied.addedLines).toBe(2);
+    expect(applied.basket.editingBatchId).toBe('batch-existing-99');
+    expect(applied.basket.originalDonationIds).toEqual(['d-shirt', 'd-custom']);
+    expect(applied.basket.items).toHaveLength(4);
+
+    expect(applied.basket.items[0].donationId).toBe('d-shirt');
+    expect(applied.basket.items[0].quantity).toBe(5);
+    expect(applied.basket.items[0].notes).toBe('Blue collars');
+    expect(applied.basket.items[1].donationId).toBe('d-custom');
+    expect(applied.basket.items[1].quantity).toBe(2);
+    expect(applied.basket.items[1].notes).toBe('Brass');
+
+    expect(applied.basket.items[2].quality).toBe('Medium');
+    expect(applied.basket.items[2].quantity).toBe(1);
+    expect(applied.basket.items[3].itemName).toBe(TABLE.item);
+    expect(applied.basket.items[3].quantity).toBe(3);
+
+    const sync = buildBasketSyncPayload(applied.basket, 'unused-batch');
+    expect(sync.batchId).toBe('batch-existing-99');
+    expect(sync.deleteIds).toEqual([]);
+    expect(sync.inputs).toHaveLength(4);
+    expect(sync.inputs.every((inp) => inp.batchId === 'batch-existing-99')).toBe(true);
+    expect(sync.inputs.every((inp) => inp.receiptRef === 'receipt-1.pdf')).toBe(true);
+  });
+
+  it('maintains preview/apply parity for 0-qty, blank names, negative FMV, overflow, active-over-zero preference, and empty baskets', () => {
+    // Empty basket append
+    const emptyRes = appendBulkRowsToBasket(createEmptyBasket('2026-12-29'), [
+      {
+        id: 'e-0',
+        selectedItem: SHIRT,
+        itemName: SHIRT.item,
+        category: 'Clothing',
+        quality: 'High',
+        quantity: 2,
+        unitFmv: SHIRT.effectiveHigh + 0.004, // rounds to same 2 decimals
+      },
+    ]);
+    expect(emptyRes.addedLines).toBe(1);
+    expect(emptyRes.updatedLines).toBe(0);
+    expect(emptyRes.basket.items[0].unitFmv).toBe(SHIRT.effectiveHigh);
+
+    // Duplicate existing lines: 0-qty saved line precedes active >0-qty line -> prefer active line
+    const dupState = {
+      ...createEmptyBasket('2026-12-29'),
+      items: [
+        { ...emptyRes.basket.items[0], lineId: 'zero-line', quantity: 0 },
+        { ...emptyRes.basket.items[0], lineId: 'active-line', quantity: 6000 },
+      ],
+    };
+    const edgeRows = [
+      // Cleared qty 0 and blank name must be omitted from preview & skipped on apply
+      {
+        id: 'skip-zero',
+        selectedItem: SHIRT,
+        itemName: SHIRT.item,
+        category: 'Clothing',
+        quality: 'High' as const,
+        quantity: 0,
+        unitFmv: SHIRT.effectiveHigh,
+      },
+      {
+        id: 'skip-blank',
+        selectedItem: null,
+        itemName: '   ',
+        category: '',
+        quality: 'Custom' as const,
+        quantity: 2,
+        unitFmv: 10,
+      },
+      // Overflow (> 10000) reports unclampedNextQty: 11000 and clamped nextQty: 10000
+      {
+        id: 'overflow',
+        selectedItem: SHIRT,
+        itemName: SHIRT.item,
+        category: 'Clothing',
+        quality: 'High' as const,
+        quantity: 5000,
+        unitFmv: SHIRT.effectiveHigh,
+      },
+      // Negative FMV normalizes to 0 in both preview and apply
+      {
+        id: 'neg-fmv',
+        selectedItem: null,
+        itemName: 'Odd Item',
+        category: '',
+        quality: 'Custom' as const,
+        quantity: 1,
+        unitFmv: -5,
+      },
+    ];
+
+    const preview = previewBulkRowsForBasket(dupState.items, edgeRows);
+    expect(preview['skip-zero']).toBeUndefined();
+    expect(preview['skip-blank']).toBeUndefined();
+    expect(preview['overflow']).toEqual({
+      kind: 'update',
+      targetLineId: 'active-line',
+      previousQty: 6000,
+      nextQty: 10000,
+      unclampedNextQty: 11000,
+      restoredFromZero: false,
+    });
+    expect(preview['neg-fmv']).toEqual({
+      kind: 'new',
+      previousQty: 0,
+      nextQty: 1,
+      unclampedNextQty: 1,
+      mergedWithEarlierBulkRow: false,
+    });
+
+    const applied = appendBulkRowsToBasket(dupState, edgeRows);
+    expect(applied.updatedLines).toBe(1);
+    expect(applied.addedLines).toBe(1);
+    expect(applied.basket.items[0].quantity).toBe(0);
+    expect(applied.basket.items[1].quantity).toBe(10000);
+    expect(applied.basket.items[2].unitFmv).toBe(0);
   });
 });

@@ -28,6 +28,7 @@ import {
 } from './donationGroups';
 import {
   addCustomItemToBasket,
+  appendBulkRowsToBasket,
   computeBasketTotals,
   createEmptyBasket,
   generateClientBatchId,
@@ -35,6 +36,7 @@ import {
   loadBasketFromExistingDropOff,
   stepGuideCatalogTier,
   type BasketState,
+  type BulkBasketRowInput,
 } from './guideBasket';
 import { applyTheme, getStoredTheme, type ThemeMode } from './theme';
 import { ui } from './ui';
@@ -130,6 +132,7 @@ export function App() {
   const sessionEpochRef = useRef<number>(0);
 
   const [basket, setBasket] = useState<BasketState>(() => createEmptyBasket());
+  const [basketPendingReceiptText, setBasketPendingReceiptText] = useState('');
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [basketSwitchPrompt, setBasketSwitchPrompt] = useState<BasketSwitchPromptState | null>(
     null
@@ -140,6 +143,7 @@ export function App() {
   );
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkCharityId, setBulkCharityId] = useState('');
+  const [bulkTargetBasket, setBulkTargetBasket] = useState(false);
   const [logDonationOpen, setLogDonationOpen] = useState(false);
   const [deleteModal, setDeleteModal] = useState<
     | { kind: 'item'; donation: DonationRecord }
@@ -241,6 +245,7 @@ export function App() {
     setCatalog([]);
     setCatalogHash('');
     setBasket(createEmptyBasket());
+    setBasketPendingReceiptText('');
     setCheckoutOpen(false);
     setBasketSwitchPrompt(null);
     setDonationModal(null);
@@ -251,6 +256,7 @@ export function App() {
     setViewerTarget(null);
     setBulkOpen(false);
     setBulkCharityId('');
+    setBulkTargetBasket(false);
     setAdminOpen(false);
     setTypeFilter('all');
     setActiveTab('donations');
@@ -442,6 +448,7 @@ export function App() {
               ? { ...createEmptyBasket(), charityId: c.charityId }
               : { ...prev, charityId: c.charityId }
           );
+          if (wasEditing) setBasketPendingReceiptText('');
           setBasketSwitchPrompt(null);
           setActiveTab('valuation');
         },
@@ -472,6 +479,7 @@ export function App() {
     const applyLoad = () => {
       const next = loadBasketFromExistingDropOff(rows, catalog, generateClientBatchId(), entryKey);
       setBasket(next);
+      setBasketPendingReceiptText('');
       setBasketSwitchPrompt(null);
       setCheckoutOpen(true);
     };
@@ -693,6 +701,7 @@ export function App() {
 
       if (sessionEpochRef.current !== epoch) return;
       setBasket(createEmptyBasket());
+      setBasketPendingReceiptText('');
       setCheckoutOpen(false);
       setActiveTab('donations');
 
@@ -712,6 +721,7 @@ export function App() {
       const msg = err instanceof Error ? err.message : 'Failed to save basket.';
       if (msg.includes('CONFLICT')) {
         setBasket(createEmptyBasket());
+        setBasketPendingReceiptText('');
         setCheckoutOpen(false);
         showToast('This drop-off was updated elsewhere. Reloaded latest data—please reopen to edit.');
         void refreshAll(token, catalogHash);
@@ -886,6 +896,7 @@ export function App() {
         basket.editingSourceKey === target.basketKey
       ) {
         setBasket(createEmptyBasket());
+        setBasketPendingReceiptText('');
         setCheckoutOpen(false);
       }
     };
@@ -1186,7 +1197,11 @@ export function App() {
             onViewReceipt={(d, idx) => setViewerTarget({ donation: d, receiptIndex: idx })}
             onAddFirstGoods={() => setActiveTab('valuation')}
             onAddFirstCash={() => openAddCash()}
-            onAddFirstBulk={() => setBulkOpen(true)}
+            onAddFirstBulk={() => {
+              setBulkTargetBasket(false);
+              setBulkCharityId('');
+              setBulkOpen(true);
+            }}
             onCopyToast={showToast}
           />
         )}
@@ -1321,7 +1336,11 @@ export function App() {
         onAddGoods={() => setActiveTab('valuation')}
         onAddCash={() => openAddCash()}
         onAddCharity={() => setCharityModalTarget(null)}
-        onBulkAdd={() => setBulkOpen(true)}
+        onBulkAdd={() => {
+          setBulkTargetBasket(false);
+          setBulkCharityId('');
+          setBulkOpen(true);
+        }}
       />
 
       {/* Mobile 3-tab bottom navigation bar (< sm) */}
@@ -1356,16 +1375,24 @@ export function App() {
           token={token}
           basket={basket}
           charities={charities}
+          pendingReceiptText={basketPendingReceiptText}
+          onPendingReceiptTextChange={setBasketPendingReceiptText}
           onUpdateBasket={setBasket}
           onClose={() => {
             if (basket.editingBatchId !== null) {
               setBasket(createEmptyBasket());
+              setBasketPendingReceiptText('');
             }
             setCheckoutOpen(false);
           }}
           onKeepBrowsing={() => {
             setCheckoutOpen(false);
             setActiveTab('valuation');
+          }}
+          onPasteList={() => {
+            setCheckoutOpen(false);
+            setBulkTargetBasket(true);
+            setBulkOpen(true);
           }}
           onRequestNewCharity={() => setCharityModalTarget(null)}
           onSyncBasket={handleSyncBasket}
@@ -1412,15 +1439,51 @@ export function App() {
 
       {bulkOpen && (
         <BulkUploadModal
+          key={bulkTargetBasket ? 'basket-bulk' : 'standalone-bulk'}
           charities={charities}
           catalog={catalog}
           selectedCharityId={bulkCharityId}
+          basketContext={
+            bulkTargetBasket
+              ? {
+                  charityName: charities.find((c) => c.charityId === basket.charityId)?.name || '',
+                  donationDate: basket.donationDate,
+                  existingItems: basket.items,
+                  isEditing: basket.editingBatchId !== null,
+                }
+              : undefined
+          }
           onClose={() => {
+            const returnToBasket = bulkTargetBasket;
             setBulkOpen(false);
             setBulkCharityId('');
+            setBulkTargetBasket(false);
+            if (returnToBasket) setCheckoutOpen(true);
           }}
           onRequestNewCharity={() => setCharityModalTarget(null)}
           onSaveBulk={handleSaveBulk}
+          onApplyToBasket={
+            bulkTargetBasket
+              ? (pickedRows: BulkBasketRowInput[]) => {
+                  const res = appendBulkRowsToBasket(basket, pickedRows);
+                  setBasket((prev) => appendBulkRowsToBasket(prev, pickedRows).basket);
+                  setBulkOpen(false);
+                  setBulkTargetBasket(false);
+                  setCheckoutOpen(true);
+                  const parts: string[] = [];
+                  if (res.addedLines > 0) {
+                    parts.push(`added ${res.addedLines} new`);
+                  }
+                  if (res.updatedLines > 0) {
+                    parts.push(`updated ${res.updatedLines} existing`);
+                  }
+                  const saveLabel = basket.editingBatchId ? 'Save Changes' : 'Complete';
+                  showToast(
+                    `Basket updated (${parts.join(', ')}) — tap ${saveLabel} to save.`
+                  );
+                }
+              : undefined
+          }
         />
       )}
 
@@ -1447,6 +1510,7 @@ export function App() {
           }}
           onChooseBulk={() => {
             setLogDonationOpen(false);
+            setBulkTargetBasket(false);
             setBulkCharityId('');
             setBulkOpen(true);
           }}

@@ -38,11 +38,39 @@ export interface BulkMatchedRow {
 }
 
 const STOP_WORDS = new Set(['a', 'an', 'the', 'of', 'and', 'for', 'with', 'in', 'to', 'pair', 'set']);
+const DEMOGRAPHIC_QUALIFIERS = new Set([
+  'women',
+  'woman',
+  'lady',
+  'female',
+  'men',
+  'man',
+  'guy',
+  'male',
+  'boy',
+  'girl',
+  'baby',
+  'toddler',
+  'kid',
+  'child',
+  'children',
+  'youth',
+  'infant',
+  'maternity',
+  'unisex',
+]);
 const SYNONYM_MATCH_WEIGHT = 0.78;
 const DIRECT_ITEM_BONUS = 0.06;
 const CANDIDATE_MIN_SCORE = 0.18;
 const MAX_CANDIDATES = 8;
 const SEARCH_BACKFILL_SCORE = 0.32;
+
+function isDemographicTerm(term: CatalogQueryTerm): boolean {
+  return (
+    term.alternatives.length > 0 &&
+    term.alternatives.some((alt) => alt.length > 0 && alt.every((t) => DEMOGRAPHIC_QUALIFIERS.has(t)))
+  );
+}
 
 /**
  * Strips leading/standalone filler words (e.g. "pairs of", "a", "the") when seeding
@@ -291,6 +319,9 @@ export function matchBulkListToCatalog(
     const canonicalItemSet = new Set(
       tokenizeCanonicalSearchTokens(item.item).filter((t) => !STOP_WORDS.has(t))
     );
+    const nonQualCanonicalSet = new Set(
+      Array.from(canonicalItemSet).filter((t) => !DEMOGRAPHIC_QUALIFIERS.has(t))
+    );
     const joinedHyphenMap = buildJoinedHyphenMap(item.item);
     const itemTokenSet = new Set(
       tokenizeHaystackText(item.item).filter((t) => !STOP_WORDS.has(t))
@@ -307,7 +338,16 @@ export function matchBulkListToCatalog(
       ).filter((t) => !STOP_WORDS.has(t))
     );
     const hasSetWord = /\bsets?\b/.test(itemNorm);
-    return { item, itemNorm, canonicalItemSet, joinedHyphenMap, itemTokenSet, fullTokenSet, hasSetWord };
+    return {
+      item,
+      itemNorm,
+      canonicalItemSet,
+      nonQualCanonicalSet,
+      joinedHyphenMap,
+      itemTokenSet,
+      fullTokenSet,
+      hasSetWord,
+    };
   });
 
   const parsed = parseBulkLines(rawText);
@@ -316,6 +356,26 @@ export function matchBulkListToCatalog(
     const qNorm = normalizeSearchQuotes(line.itemQuery);
     const qHasSetWord = /\bsets?\b/.test(qNorm);
     const queryTerms = filterQueryTerms(line.itemQuery);
+    const hasQualTerms = queryTerms.some((t) => isDemographicTerm(t));
+    const hasNounTerms = queryTerms.some((t) => !isDemographicTerm(t));
+
+    // Bare demographic headers/qualifiers with no item noun (e.g. "Women's:", "baby") stay Custom
+    if (queryTerms.length > 0 && !hasNounTerms) {
+      return {
+        id: `bulk-${idx}`,
+        rawLine: line.rawLine,
+        itemQuery: line.itemQuery,
+        quantity: line.quantity,
+        quality: 'Custom',
+        confidence: 'custom',
+        selectedItem: null,
+        candidates: [],
+        itemName: line.itemQuery,
+        category: '',
+        unitFmv: 0,
+        included: true,
+      };
+    }
 
     const scored: BulkMatchCandidate[] = [];
     for (const entry of indexed) {
@@ -324,21 +384,32 @@ export function matchBulkListToCatalog(
         score = 1.0;
       } else if (queryTerms.length > 0) {
         let fullWeightSum = 0;
+        let nounFullWeightSum = 0;
         let itemTermWeightSum = 0;
         let hasDirectItemHit = false;
         const matchedCanonicalWeights = new Map<string, number>();
+        const activeCanonicalSet =
+          hasQualTerms && hasNounTerms && entry.nonQualCanonicalSet.size > 0
+            ? entry.nonQualCanonicalSet
+            : entry.canonicalItemSet;
 
         for (const term of queryTerms) {
+          const isQual = hasNounTerms && isDemographicTerm(term);
           const fullHit = matchTermAgainstSet(term, entry.fullTokenSet);
           if (fullHit.weight <= 0) continue;
           fullWeightSum += fullHit.weight;
+          if (!isQual) {
+            nounFullWeightSum += fullHit.weight;
+          }
+
+          if (isQual) continue;
 
           const itemHit = matchTermAgainstSet(term, entry.itemTokenSet);
           if (itemHit.weight > 0) {
             let hitCanonical = false;
             for (const m of itemHit.matched) {
               if (m.isDirect) hasDirectItemHit = true;
-              if (entry.canonicalItemSet.has(m.token)) {
+              if (activeCanonicalSet.has(m.token)) {
                 hitCanonical = true;
                 const prev = matchedCanonicalWeights.get(m.token) ?? 0;
                 if (m.weight > prev) matchedCanonicalWeights.set(m.token, m.weight);
@@ -347,6 +418,7 @@ export function matchBulkListToCatalog(
                 if (mapped && mapped.length > 0) {
                   hitCanonical = true;
                   for (const canon of mapped) {
+                    if (!activeCanonicalSet.has(canon)) continue;
                     const prev = matchedCanonicalWeights.get(canon) ?? 0;
                     if (m.weight > prev) matchedCanonicalWeights.set(canon, m.weight);
                   }
@@ -358,17 +430,18 @@ export function matchBulkListToCatalog(
         }
 
         if (fullWeightSum <= 0) continue;
+        if (hasNounTerms && nounFullWeightSum <= 0) continue;
 
         const recallFull = fullWeightSum / queryTerms.length;
         let canonicalWeightSum = 0;
         for (const w of matchedCanonicalWeights.values()) canonicalWeightSum += w;
         const precisionItem =
-          entry.canonicalItemSet.size > 0
-            ? Math.min(1, canonicalWeightSum / entry.canonicalItemSet.size)
+          activeCanonicalSet.size > 0
+            ? Math.min(1, canonicalWeightSum / activeCanonicalSet.size)
             : 0;
         const unionSize = Math.max(
           1,
-          queryTerms.length + entry.canonicalItemSet.size - matchedCanonicalWeights.size
+          queryTerms.length + activeCanonicalSet.size - matchedCanonicalWeights.size
         );
         const jaccardItem = Math.min(1, itemTermWeightSum / unionSize);
 

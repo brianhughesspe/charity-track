@@ -14,8 +14,14 @@ import { formatCatalogDisplayCategory, searchCatalogItems } from '../../shared/c
 import { round2 } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
 import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
-import { deriveQualityForCatalogFmv, generateClientBatchId } from '../guideBasket';
-import { formatCurrency, todayIsoDate } from '../state';
+import {
+  deriveQualityForCatalogFmv,
+  generateClientBatchId,
+  previewBulkRowsForBasket,
+  type BasketItem,
+  type BulkBasketRowInput,
+} from '../guideBasket';
+import { formatCurrency, formatDisplayDate, todayIsoDate } from '../state';
 import { ui } from '../ui';
 import { CatalogExplorer } from './CatalogExplorer';
 import { CurrencyInput } from './CurrencyInput';
@@ -25,20 +31,30 @@ interface BulkUploadModalProps {
   charities: CharityRecord[];
   catalog: CatalogItem[];
   selectedCharityId?: string;
+  basketContext?: {
+    charityName: string;
+    donationDate: string;
+    existingItems: BasketItem[];
+    isEditing: boolean;
+  };
   onClose: () => void;
   onRequestNewCharity: () => void;
   onSaveBulk: (inputs: DonationInput[]) => Promise<void>;
+  onApplyToBasket?: (rows: BulkBasketRowInput[]) => void;
 }
 
 export function BulkUploadModal({
   charities,
   catalog,
   selectedCharityId,
+  basketContext,
   onClose,
   onRequestNewCharity,
   onSaveBulk,
+  onApplyToBasket,
 }: BulkUploadModalProps) {
   useScrollLock(true);
+  const isBasketMode = Boolean(basketContext && onApplyToBasket);
   const activeCharities = charities.filter((c) => !c.archived);
   const [charityId, setCharityId] = useState(selectedCharityId || activeCharities[0]?.charityId || '');
 
@@ -113,7 +129,7 @@ export function BulkUploadModal({
 
   const handleMatch = () => {
     setError('');
-    if (!charityId) {
+    if (!isBasketMode && !charityId) {
       setError('Please select a charity first.');
       return;
     }
@@ -171,6 +187,25 @@ export function BulkUploadModal({
   };
 
   const includedRows = useMemo(() => rows.filter((r) => r.included), [rows]);
+  const mergePreview = useMemo(
+    () => (basketContext ? previewBulkRowsForBasket(basketContext.existingItems, includedRows) : null),
+    [basketContext, includedRows]
+  );
+  const mergeSummary = useMemo(() => {
+    if (!mergePreview) return null;
+    let newLines = 0;
+    const updatedLineIds = new Set<string>();
+    for (const r of includedRows) {
+      const p = mergePreview[r.id];
+      if (!p) continue;
+      if (p.kind === 'update') {
+        updatedLineIds.add(p.targetLineId);
+      } else if (!p.mergedWithEarlierBulkRow) {
+        newLines++;
+      }
+    }
+    return { newLines, updatedLines: updatedLineIds.size };
+  }, [mergePreview, includedRows]);
   const batchTotal = useMemo(
     () =>
       round2(
@@ -185,12 +220,12 @@ export function BulkUploadModal({
 
   const handleSave = async () => {
     setError('');
-    if (!donationDate || !/^\d{4}-\d{2}-\d{2}$/.test(donationDate)) {
+    if (!isBasketMode && (!donationDate || !/^\d{4}-\d{2}-\d{2}$/.test(donationDate))) {
       setError('Please enter a valid donation date.');
       return;
     }
     if (includedRows.length === 0) {
-      setError('Select at least one item to save.');
+      setError('Select at least one item to add.');
       return;
     }
     const invalidRow = includedRows.find(
@@ -206,6 +241,33 @@ export function BulkUploadModal({
     if (invalidRow) {
       setError(
         `Check "${invalidRow.itemName || invalidRow.rawLine}": quantity must be 1–10,000 and unit FMV must be $0.01–$100,000.`
+      );
+      return;
+    }
+
+    if (isBasketMode && onApplyToBasket) {
+      if (mergePreview) {
+        const overflowRow = includedRows.find(
+          (r) => (mergePreview[r.id]?.unclampedNextQty ?? 0) > 10000
+        );
+        if (overflowRow) {
+          const combined = mergePreview[overflowRow.id]?.unclampedNextQty ?? 0;
+          setError(
+            `Check "${overflowRow.itemName || overflowRow.rawLine}": combined quantity (${combined.toLocaleString()}) exceeds the 10,000 per-line limit.`
+          );
+          return;
+        }
+      }
+      onApplyToBasket(
+        includedRows.map((r) => ({
+          id: r.id,
+          selectedItem: r.selectedItem,
+          itemName: r.itemName.trim(),
+          category: r.category,
+          quality: r.quality,
+          quantity: r.quantity,
+          unitFmv: r.unitFmv,
+        }))
       );
       return;
     }
@@ -240,10 +302,12 @@ export function BulkUploadModal({
         <div class={ui.modalHeader}>
           <div>
             <h2 id="bulk-modal-title" class="text-base font-bold text-slate-900 dark:text-slate-100">
-              Bulk Add Goods Donations
+              {isBasketMode ? 'Paste Items Into Basket' : 'Bulk Add Goods Donations'}
             </h2>
             <p class="text-xs text-slate-500 dark:text-slate-400">
-              Paste a list or upload a .txt/.csv file to auto-match against your Valuation Guide.
+              {isBasketMode
+                ? 'Paste a list or upload a .txt/.csv file to add or merge items into this drop-off.'
+                : 'Paste a list or upload a .txt/.csv file to auto-match against your Valuation Guide.'}
             </p>
           </div>
           <button
@@ -260,54 +324,79 @@ export function BulkUploadModal({
         <div class={`${ui.modalBody} space-y-4`}>
           {error && <div class={ui.alertError}>{error}</div>}
 
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <div class="flex items-center justify-between mb-1">
-                <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">Charity *</label>
-                <button
-                  type="button"
-                  onClick={onRequestNewCharity}
-                  class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-                >
-                  + New
-                </button>
+          {isBasketMode && basketContext ? (
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div class={`${ui.surfaceSubtle} sm:col-span-2 px-3.5 py-2.5 text-xs text-slate-600 dark:text-slate-300`}>
+                <span class={ui.textMuted}>Adding to drop-off: </span>
+                <strong class="text-slate-900 dark:text-slate-100">
+                  {basketContext.charityName || 'Charity not set yet'}
+                </strong>
+                {basketContext.donationDate
+                  ? ` · ${formatDisplayDate(basketContext.donationDate)}`
+                  : ''}
               </div>
-              <select
-                value={charityId}
-                onChange={(e) => setCharityId((e.target as HTMLSelectElement).value)}
-                class={`${ui.select} w-full`}
-              >
-                <option value="">Select charity…</option>
-                {activeCharities.map((c) => (
-                  <option key={c.charityId} value={c.charityId}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <div>
+                <label class={ui.label}>Default Condition</label>
+                <select
+                  value={defaultQuality}
+                  onChange={(e) => setDefaultQuality((e.target as HTMLSelectElement).value as GoodsQuality)}
+                  class={`${ui.select} w-full`}
+                >
+                  <option value="High">High</option>
+                  <option value="Medium">Medium</option>
+                </select>
+              </div>
             </div>
+          ) : (
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">Charity *</label>
+                  <button
+                    type="button"
+                    onClick={onRequestNewCharity}
+                    class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                  >
+                    + New
+                  </button>
+                </div>
+                <select
+                  value={charityId}
+                  onChange={(e) => setCharityId((e.target as HTMLSelectElement).value)}
+                  class={`${ui.select} w-full`}
+                >
+                  <option value="">Select charity…</option>
+                  {activeCharities.map((c) => (
+                    <option key={c.charityId} value={c.charityId}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label class={ui.label}>Donation Date *</label>
-              <input
-                type="date"
-                value={donationDate}
-                onInput={(e) => setDonationDate((e.target as HTMLInputElement).value)}
-                class={ui.input}
-              />
-            </div>
+              <div>
+                <label class={ui.label}>Donation Date *</label>
+                <input
+                  type="date"
+                  value={donationDate}
+                  onInput={(e) => setDonationDate((e.target as HTMLInputElement).value)}
+                  class={ui.input}
+                />
+              </div>
 
-            <div>
-              <label class={ui.label}>Default Condition</label>
-              <select
-                value={defaultQuality}
-                onChange={(e) => setDefaultQuality((e.target as HTMLSelectElement).value as GoodsQuality)}
-                class={`${ui.select} w-full`}
-              >
-                <option value="High">High</option>
-                <option value="Medium">Medium</option>
-              </select>
+              <div>
+                <label class={ui.label}>Default Condition</label>
+                <select
+                  value={defaultQuality}
+                  onChange={(e) => setDefaultQuality((e.target as HTMLSelectElement).value as GoodsQuality)}
+                  class={`${ui.select} w-full`}
+                >
+                  <option value="High">High</option>
+                  <option value="Medium">Medium</option>
+                </select>
+              </div>
             </div>
-          </div>
+          )}
 
           {step === 'input' ? (
             <div class="space-y-3">
@@ -395,6 +484,30 @@ export function BulkUploadModal({
                                   ? 'Needs Review'
                                   : 'Custom'}
                             </span>
+                            {isBasketMode && r.included && mergePreview?.[r.id] && (() => {
+                              const plan = mergePreview[r.id];
+                              if (plan.kind === 'update') {
+                                return (
+                                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 tabular-nums">
+                                    {plan.restoredFromZero
+                                      ? `Restores qty (${plan.previousQty} → ${plan.nextQty})`
+                                      : `Updates qty (${plan.previousQty} → ${plan.nextQty})`}
+                                  </span>
+                                );
+                              }
+                              if (plan.mergedWithEarlierBulkRow) {
+                                return (
+                                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 tabular-nums">
+                                    Combines ({plan.previousQty} → {plan.nextQty})
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                  New line
+                                </span>
+                              );
+                            })()}
                           </div>
                         </div>
                         <button
@@ -664,8 +777,19 @@ export function BulkUploadModal({
           ) : (
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="text-sm">
-                <span class={ui.textMuted}>Batch Total: </span>
-                <strong class={`${ui.textAccent} tabular-nums`}>{formatCurrency(batchTotal)}</strong>
+                <div>
+                  <span class={ui.textMuted}>{isBasketMode ? 'Adding: ' : 'Batch Total: '}</span>
+                  <strong class={`${ui.textAccent} tabular-nums`}>{formatCurrency(batchTotal)}</strong>
+                </div>
+                {isBasketMode && mergeSummary && includedRows.length > 0 && (
+                  <div class={`text-[11px] ${ui.textMuted}`}>
+                    {mergeSummary.newLines > 0 &&
+                      `${mergeSummary.newLines} new line${mergeSummary.newLines === 1 ? '' : 's'}`}
+                    {mergeSummary.newLines > 0 && mergeSummary.updatedLines > 0 && ' · '}
+                    {mergeSummary.updatedLines > 0 &&
+                      `${mergeSummary.updatedLines} existing updated`}
+                  </div>
+                )}
               </div>
               <div class="flex gap-2">
                 <button type="button" disabled={saving} onClick={onClose} class={ui.btnSecondary}>
@@ -677,7 +801,11 @@ export function BulkUploadModal({
                   onClick={handleSave}
                   class={ui.btnPrimary}
                 >
-                  {saving ? 'Saving…' : `Save ${includedRows.length} Item${includedRows.length === 1 ? '' : 's'}`}
+                  {saving
+                    ? 'Saving…'
+                    : isBasketMode
+                      ? `Add ${includedRows.length} Item${includedRows.length === 1 ? '' : 's'} to Basket`
+                      : `Save ${includedRows.length} Item${includedRows.length === 1 ? '' : 's'}`}
                 </button>
               </div>
             </div>
