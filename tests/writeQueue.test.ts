@@ -279,8 +279,8 @@ describe('DonationWriteQueue', () => {
     expect(bwe.deletedSoFar).toEqual([]);
   });
 
-  it('rejects with BatchWriteError when server returns fewer saved records or deletedIds than requested', async () => {
-    const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
+  it('rejects with BatchWriteError when server returns fewer saved records, fewer deletedIds, or empty response', async () => {
+    const shortSaveQueue = new DonationWriteQueue(async (inputs, deleteIds) => {
       return {
         saved: inputs.slice(0, 1).map((inp, i) => makeRecord(`partial-${i}`, inp)),
         deletedIds: deleteIds,
@@ -289,7 +289,7 @@ describe('DonationWriteQueue', () => {
 
     let caught: unknown;
     try {
-      await queue.enqueueBatch({
+      await shortSaveQueue.enqueueBatch({
         inputs: [sampleGoods(1), sampleGoods(2)],
         deleteIds: ['d1'],
       });
@@ -301,6 +301,27 @@ describe('DonationWriteQueue', () => {
     expect(bwe.message).toMatch(/returned 1 of 2/i);
     expect(bwe.savedSoFar).toHaveLength(1);
     expect(bwe.deletedSoFar).toEqual(['d1']);
+
+    const shortDeleteQueue = new DonationWriteQueue(async () => {
+      return { saved: [], deletedIds: ['d1'] };
+    }, 5);
+    let delCaught: unknown;
+    try {
+      await shortDeleteQueue.enqueueBatch({ deleteIds: ['d1', 'd2'] });
+    } catch (err) {
+      delCaught = err;
+    }
+    expect(delCaught).toBeInstanceOf(BatchWriteError);
+    expect((delCaught as BatchWriteError).message).toMatch(/returned 1 of 2 deleted/i);
+    expect((delCaught as BatchWriteError).deletedSoFar).toEqual(['d1']);
+
+    const emptyResQueue = new DonationWriteQueue(
+      async () => undefined as unknown as { saved: DonationRecord[]; deletedIds?: string[] },
+      5
+    );
+    await expect(emptyResQueue.enqueueBatch({ deleteIds: ['d1'] })).rejects.toThrow(
+      /empty response/i
+    );
   });
 
   it('clears queued not-yet-flushed jobs on clear() without executing them', async () => {
@@ -360,18 +381,43 @@ describe('DonationWriteQueue', () => {
     expect(queue.pendingCount).toBe(0);
     await expect(pBig).rejects.toThrow(/cleared/i);
 
-    // Enqueue a new item BEFORE chunk 1 finishes -> must wait for transport to free (maxConcurrent = 1)
-    const pAfter = queue.enqueue(sampleGoods(99));
-    expect(queue.pendingCount).toBe(1);
+    // Enqueue 2 rapid items BEFORE chunk 1 finishes -> must wait for transport (maxConcurrent = 1)
+    // and coalesce via debounce once transport frees
+    const pAfter1 = queue.enqueue(sampleGoods(99));
+    const pAfter2 = queue.enqueue(sampleGoods(100));
+    expect(queue.pendingCount).toBe(2);
     expect(calls).toEqual(['s:50,d:0']);
 
-    // Release chunk 1 -> chunk 2 of pBig MUST NOT run; pAfter runs cleanly afterward
+    // Release chunk 1 -> chunk 2 of pBig MUST NOT run; pAfter1 & pAfter2 coalesce into 1 RPC
     releaseFirstChunk!();
-    const afterRes = await pAfter;
-    expect(afterRes.itemName).toBe('Item 99');
+    const [afterRes1, afterRes2] = await Promise.all([pAfter1, pAfter2]);
+    expect(afterRes1.itemName).toBe('Item 99');
+    expect(afterRes2.itemName).toBe('Item 100');
     expect(maxConcurrent).toBe(1);
-    expect(calls).toEqual(['s:50,d:0', 's:1,d:0']);
+    expect(calls).toEqual(['s:50,d:0', 's:2,d:0']);
     expect(queue.pendingCount).toBe(0);
+  });
+
+  it('immediately rejects an in-flight single enqueue on clear() without hanging', async () => {
+    let releaseSingle: (() => void) | null = null;
+    const queue = new DonationWriteQueue(async (inputs) => {
+      await new Promise<void>((r) => {
+        releaseSingle = r;
+      });
+      return {
+        saved: inputs.map((inp, i) => makeRecord(`s-${i}`, inp)),
+        deletedIds: [],
+      };
+    }, 5);
+
+    const pSingle = queue.enqueue(sampleGoods(1));
+    await new Promise((r) => setTimeout(r, 15));
+    expect(queue.pendingCount).toBe(1);
+
+    queue.clear();
+    expect(queue.pendingCount).toBe(0);
+    await expect(pSingle).rejects.toThrow(/cleared/i);
+    releaseSingle!();
   });
 
   it('wraps non-Error throws and recovers cleanly for subsequent jobs', async () => {

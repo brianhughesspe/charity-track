@@ -199,12 +199,15 @@ export class DonationWriteQueue {
       expectedInputs: number,
       chunkDeletes: string[]
     ) => {
-      const returnedSaved = Array.isArray(res?.saved) ? res.saved : [];
+      if (!res || typeof res !== 'object') {
+        throw new Error('Server returned an empty response.');
+      }
+      const returnedSaved = Array.isArray(res.saved) ? res.saved : [];
       if (returnedSaved.length > 0) savedSoFar.push(...returnedSaved);
-      const hasExplicitDeletes = res?.deletedIds !== undefined;
+      const hasExplicitDeletes = res.deletedIds !== undefined;
       const returnedDeletes = hasExplicitDeletes
-        ? Array.isArray(res?.deletedIds)
-          ? res!.deletedIds!
+        ? Array.isArray(res.deletedIds)
+          ? res.deletedIds
           : []
         : chunkDeletes;
       if (returnedDeletes.length > 0) deletedSoFar.push(...returnedDeletes);

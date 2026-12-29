@@ -862,7 +862,9 @@ export function App() {
       };
 
       try {
-        const resolvedInputs = await resolvePendingCharityInputs(normalizedInputs, epoch);
+        const resolvedInputs = hasPendingCharity
+          ? await resolvePendingCharityInputs(normalizedInputs, epoch)
+          : normalizedInputs;
         releaseCharityLock();
         if (!resolvedInputs) return;
 
