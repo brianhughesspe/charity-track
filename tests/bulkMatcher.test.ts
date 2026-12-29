@@ -686,5 +686,53 @@ Vintage Synthesizer`);
     expect(matched[1].selectedItem?.rowIndex).toBe(803);
     expect(matched[2].quantity).toBe(1);
     expect(matched[2].selectedItem?.rowIndex).toBe(803);
+
+    // Henley matches Men's "Polo / Henley / Rugby Shirt" directly and Women's "Polo / Rugby Shirt" via synonym
+    const henleyCatalog: CatalogItem[] = [
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 810,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Shirts & Tops',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Shirts & Tops'],
+        displayCategory: "Men's Clothing",
+        item: 'Polo / Henley / Rugby Shirt',
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 811,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Shirts & Tops',
+        sub3: '',
+        path: ['Clothing & Accessories', "Women's", 'Shirts & Tops'],
+        displayCategory: "Women's Clothing",
+        item: 'Polo / Rugby Shirt',
+      },
+    ];
+    const henleyRows = matchBulkListToCatalog(
+      "henley\nthree men's henleys\nwomen's henley",
+      henleyCatalog,
+      'High'
+    );
+    expect(henleyRows[0].selectedItem?.rowIndex).toBe(810);
+    expect(henleyRows[1].quantity).toBe(3);
+    expect(henleyRows[1].selectedItem?.rowIndex).toBe(810);
+    expect(henleyRows[1].confidence).toBe('matched');
+    expect(henleyRows[2].selectedItem?.rowIndex).toBe(811);
+
+    // Sweatshirt ("sweatshirt", "men's sweatshirt", "gray sweatshirt") MUST prefer "Sweatshirt / Fleece Pullover" over "Hoodie"
+    const sweatshirtRows = matchBulkListToCatalog(
+      "sweatshirt\nmen's sweatshirt\ngray sweatshirt",
+      hoodieCatalog,
+      'High'
+    );
+    expect(sweatshirtRows[0].selectedItem?.rowIndex).toBe(802);
+    expect(sweatshirtRows[0].confidence).toBe('matched');
+    expect(sweatshirtRows[1].selectedItem?.rowIndex).toBe(802);
+    expect(sweatshirtRows[1].confidence).toBe('matched');
+    expect(sweatshirtRows[2].selectedItem?.rowIndex).toBe(802);
   });
 });

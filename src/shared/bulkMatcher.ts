@@ -373,6 +373,37 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
   return out;
 }
 
+interface IndexedItemVariant {
+  itemNorm: string;
+  canonicalItemSet: Set<string>;
+  nonQualCanonicalSet: Set<string>;
+  joinedHyphenMap: Map<string, string[]>;
+  itemTokenSet: Set<string>;
+  isFullItem: boolean;
+}
+
+function buildIndexedVariant(rawName: string, isFullItem: boolean): IndexedItemVariant {
+  const itemNorm = normalizeSearchQuotes(rawName);
+  const canonicalItemSet = new Set(
+    tokenizeCanonicalSearchTokens(rawName).filter((t) => !STOP_WORDS.has(t))
+  );
+  const nonQualCanonicalSet = new Set(
+    Array.from(canonicalItemSet).filter((t) => !DEMOGRAPHIC_QUALIFIERS.has(t))
+  );
+  const joinedHyphenMap = buildJoinedHyphenMap(rawName);
+  const itemTokenSet = new Set(
+    tokenizeHaystackText(rawName).filter((t) => !STOP_WORDS.has(t))
+  );
+  return {
+    itemNorm,
+    canonicalItemSet,
+    nonQualCanonicalSet,
+    joinedHyphenMap,
+    itemTokenSet,
+    isFullItem,
+  };
+}
+
 export function matchBulkListToCatalog(
   rawText: string,
   catalog: CatalogItem[],
@@ -380,17 +411,18 @@ export function matchBulkListToCatalog(
 ): BulkMatchedRow[] {
   const activeCatalog = catalog.filter((c) => c.active !== false);
   const indexed = activeCatalog.map((item) => {
-    const itemNorm = normalizeSearchQuotes(item.item);
-    const canonicalItemSet = new Set(
-      tokenizeCanonicalSearchTokens(item.item).filter((t) => !STOP_WORDS.has(t))
-    );
-    const nonQualCanonicalSet = new Set(
-      Array.from(canonicalItemSet).filter((t) => !DEMOGRAPHIC_QUALIFIERS.has(t))
-    );
-    const joinedHyphenMap = buildJoinedHyphenMap(item.item);
-    const itemTokenSet = new Set(
-      tokenizeHaystackText(item.item).filter((t) => !STOP_WORDS.has(t))
-    );
+    const fullVariant = buildIndexedVariant(item.item, true);
+    const slashParts = item.item
+      .split(/\s*\/\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const variants: IndexedItemVariant[] = [fullVariant];
+    if (slashParts.length > 1) {
+      for (const part of slashParts) {
+        const v = buildIndexedVariant(part, false);
+        if (v.canonicalItemSet.size > 0) variants.push(v);
+      }
+    }
     const pathParts =
       Array.isArray(item.path) && item.path.length > 0
         ? item.path
@@ -402,14 +434,10 @@ export function matchBulkListToCatalog(
           .join(' ')
       ).filter((t) => !STOP_WORDS.has(t))
     );
-    const hasSetWord = /\bsets?\b/.test(itemNorm);
+    const hasSetWord = /\bsets?\b/.test(fullVariant.itemNorm);
     return {
       item,
-      itemNorm,
-      canonicalItemSet,
-      nonQualCanonicalSet,
-      joinedHyphenMap,
-      itemTokenSet,
+      variants,
       fullTokenSet,
       hasSetWord,
     };
@@ -444,20 +472,12 @@ export function matchBulkListToCatalog(
 
     const scored: BulkMatchCandidate[] = [];
     for (const entry of indexed) {
-      let score = 0;
-      if (entry.itemNorm === qNorm && qNorm.length > 0) {
-        score = 1.0;
-      } else if (queryTerms.length > 0) {
-        let fullWeightSum = 0;
-        let nounFullWeightSum = 0;
-        let itemTermWeightSum = 0;
-        let hasDirectItemHit = false;
-        const matchedCanonicalWeights = new Map<string, number>();
-        const activeCanonicalSet =
-          hasQualTerms && hasNounTerms && entry.nonQualCanonicalSet.size > 0
-            ? entry.nonQualCanonicalSet
-            : entry.canonicalItemSet;
+      let bestEntryScore = 0;
 
+      // First verify fullTokenSet recall (shared across the item and its slash-separated aliases)
+      let fullWeightSum = 0;
+      let nounFullWeightSum = 0;
+      if (queryTerms.length > 0) {
         for (const term of queryTerms) {
           const isQual = hasNounTerms && isDemographicTerm(term);
           const fullHit = matchTermAgainstSet(term, entry.fullTokenSet);
@@ -466,69 +486,94 @@ export function matchBulkListToCatalog(
           if (!isQual) {
             nounFullWeightSum += fullHit.weight;
           }
-
-          if (isQual) continue;
-
-          const itemHit = matchTermAgainstSet(term, entry.itemTokenSet);
-          if (itemHit.weight > 0) {
-            let hitCanonical = false;
-            for (const m of itemHit.matched) {
-              if (m.isDirect) hasDirectItemHit = true;
-              if (activeCanonicalSet.has(m.token)) {
-                hitCanonical = true;
-                const prev = matchedCanonicalWeights.get(m.token) ?? 0;
-                if (m.weight > prev) matchedCanonicalWeights.set(m.token, m.weight);
-              } else {
-                const mapped = entry.joinedHyphenMap.get(m.token);
-                if (mapped && mapped.length > 0) {
-                  hitCanonical = true;
-                  for (const canon of mapped) {
-                    if (!activeCanonicalSet.has(canon)) continue;
-                    const prev = matchedCanonicalWeights.get(canon) ?? 0;
-                    if (m.weight > prev) matchedCanonicalWeights.set(canon, m.weight);
-                  }
-                }
-              }
-            }
-            itemTermWeightSum += hitCanonical ? itemHit.weight : itemHit.weight * 0.7;
-          }
-        }
-
-        if (fullWeightSum <= 0) continue;
-        if (hasNounTerms && nounFullWeightSum <= 0) continue;
-
-        const recallFull = fullWeightSum / queryTerms.length;
-        let canonicalWeightSum = 0;
-        for (const w of matchedCanonicalWeights.values()) canonicalWeightSum += w;
-        const precisionItem =
-          activeCanonicalSet.size > 0
-            ? Math.min(1, canonicalWeightSum / activeCanonicalSet.size)
-            : 0;
-        const unionSize = Math.max(
-          1,
-          queryTerms.length + activeCanonicalSet.size - matchedCanonicalWeights.size
-        );
-        const jaccardItem = Math.min(1, itemTermWeightSum / unionSize);
-
-        score = recallFull * 0.55 + jaccardItem * 0.3 + precisionItem * 0.15;
-        if (
-          recallFull >= 0.85 &&
-          qNorm.length >= 3 &&
-          entry.itemNorm.length >= 3 &&
-          (entry.itemNorm.includes(qNorm) || qNorm.includes(entry.itemNorm))
-        ) {
-          score = Math.min(0.95, score + 0.15);
-        }
-        if (hasDirectItemHit && recallFull >= 0.85) {
-          score = Math.min(0.95, score + DIRECT_ITEM_BONUS);
-        }
-        if (qHasSetWord && entry.hasSetWord) {
-          score = Math.min(0.95, score + 0.02);
         }
       }
 
-      if (score >= CANDIDATE_MIN_SCORE) {
-        scored.push({ item: entry.item, score });
+      const exactFullMatch = entry.variants[0].itemNorm === qNorm && qNorm.length > 0;
+      if (exactFullMatch) {
+        bestEntryScore = 1.0;
+      } else if (queryTerms.length > 0 && fullWeightSum > 0 && (!hasNounTerms || nounFullWeightSum > 0)) {
+        const recallFull = fullWeightSum / queryTerms.length;
+
+        for (const variant of entry.variants) {
+          if (!variant.isFullItem && variant.itemNorm === qNorm && qNorm.length > 0) {
+            if (0.98 > bestEntryScore) bestEntryScore = 0.98;
+            continue;
+          }
+
+          let itemTermWeightSum = 0;
+          let hasDirectItemHit = false;
+          const matchedCanonicalWeights = new Map<string, number>();
+          const activeCanonicalSet =
+            hasQualTerms && hasNounTerms && variant.nonQualCanonicalSet.size > 0
+              ? variant.nonQualCanonicalSet
+              : variant.canonicalItemSet;
+
+          for (const term of queryTerms) {
+            const isQual = hasNounTerms && isDemographicTerm(term);
+            if (isQual) continue;
+
+            const itemHit = matchTermAgainstSet(term, variant.itemTokenSet);
+            if (itemHit.weight > 0) {
+              let hitCanonical = false;
+              for (const m of itemHit.matched) {
+                if (m.isDirect) hasDirectItemHit = true;
+                if (activeCanonicalSet.has(m.token)) {
+                  hitCanonical = true;
+                  const prev = matchedCanonicalWeights.get(m.token) ?? 0;
+                  if (m.weight > prev) matchedCanonicalWeights.set(m.token, m.weight);
+                } else {
+                  const mapped = variant.joinedHyphenMap.get(m.token);
+                  if (mapped && mapped.length > 0) {
+                    hitCanonical = true;
+                    for (const canon of mapped) {
+                      if (!activeCanonicalSet.has(canon)) continue;
+                      const prev = matchedCanonicalWeights.get(canon) ?? 0;
+                      if (m.weight > prev) matchedCanonicalWeights.set(canon, m.weight);
+                    }
+                  }
+                }
+              }
+              itemTermWeightSum += hitCanonical ? itemHit.weight : itemHit.weight * 0.7;
+            }
+          }
+
+          let canonicalWeightSum = 0;
+          for (const w of matchedCanonicalWeights.values()) canonicalWeightSum += w;
+          const precisionItem =
+            activeCanonicalSet.size > 0
+              ? Math.min(1, canonicalWeightSum / activeCanonicalSet.size)
+              : 0;
+          const unionSize = Math.max(
+            1,
+            queryTerms.length + activeCanonicalSet.size - matchedCanonicalWeights.size
+          );
+          const jaccardItem = Math.min(1, itemTermWeightSum / unionSize);
+
+          let score = recallFull * 0.55 + jaccardItem * 0.3 + precisionItem * 0.15;
+          if (
+            recallFull >= 0.85 &&
+            qNorm.length >= 3 &&
+            variant.itemNorm.length >= 3 &&
+            (variant.itemNorm.includes(qNorm) || qNorm.includes(variant.itemNorm))
+          ) {
+            score = Math.min(0.95, score + 0.15);
+          }
+          if (hasDirectItemHit && recallFull >= 0.85) {
+            score = Math.min(0.95, score + DIRECT_ITEM_BONUS);
+          }
+          if (qHasSetWord && entry.hasSetWord) {
+            score = Math.min(0.95, score + 0.02);
+          }
+
+          if (score > bestEntryScore) {
+            bestEntryScore = score;
+          }
+        }
+      }
+
+      if (bestEntryScore >= CANDIDATE_MIN_SCORE) {
+        scored.push({ item: entry.item, score: bestEntryScore });
       }
     }
 
