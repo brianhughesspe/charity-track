@@ -10,8 +10,11 @@ import {
   toDriveEmbedUrl,
 } from '../src/shared/receiptRef';
 import {
+  createDriveRestService,
   uploadReceiptToDrive,
   downloadReceiptFromDrive,
+  trashDriveReceiptBestEffort,
+  type BinaryHttpFetcher,
   type DriveFileLike,
   type DriveFolderLike,
   type DriveServiceLike,
@@ -491,5 +494,281 @@ describe('Drive receipt upload, scoping, and cleanup', () => {
     // Deleting the final cash row trashes r1
     handleDonationDelete(adminToken, cashRow.donationId, deps);
     expect(drive.files.get(r1.fileId)?.trashed).toBe(true);
+  });
+});
+
+describe('createDriveRestService (Drive v3 REST client)', () => {
+  function makeMockRestEnv() {
+    const calls: Array<{ url: string; method: string; contentType?: string; payload?: unknown; auth?: string }> = [];
+    const propMap = new Map<string, string>();
+    const store = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        mimeType: string;
+        parents?: string[];
+        appProperties?: Record<string, string>;
+        trashed?: boolean;
+        bytes?: number[];
+        size?: string;
+        forbiddenParent?: boolean;
+      }
+    >();
+    let seq = 1;
+
+    const http: BinaryHttpFetcher = {
+      fetch(url, params = {}) {
+        const method = String(params.method || 'get').toLowerCase();
+        const headers = (params.headers || {}) as Record<string, string>;
+        const contentType = params.contentType ? String(params.contentType) : undefined;
+        calls.push({ url, method, contentType, payload: params.payload, auth: headers.Authorization });
+
+        const jsonRes = (code: number, obj: unknown) => ({
+          getResponseCode: () => code,
+          getContentText: () => JSON.stringify(obj),
+          getContent: () => Array.from(Buffer.from(JSON.stringify(obj))),
+        });
+
+        // 1) Multipart file upload
+        if (method === 'post' && url.startsWith('https://www.googleapis.com/upload/drive/v3/files')) {
+          const boundaryMatch = contentType?.match(/boundary=([^\s;]+)/);
+          expect(boundaryMatch).toBeTruthy();
+          const boundary = boundaryMatch![1];
+          const rawBuf = Buffer.from(params.payload as number[]);
+          const delim = Buffer.from(`--${boundary}`);
+          const firstIdx = rawBuf.indexOf(delim);
+          const secondIdx = rawBuf.indexOf(delim, firstIdx + delim.length);
+          const closeIdx = rawBuf.indexOf(Buffer.from(`\r\n--${boundary}--`), secondIdx);
+          const part1 = rawBuf.subarray(firstIdx + delim.length, secondIdx).toString('utf8');
+          const metaJson = part1.slice(part1.indexOf('\r\n\r\n') + 4).trim();
+          const meta = JSON.parse(metaJson) as { name: string; mimeType: string; parents?: string[] };
+          const part2Buf = rawBuf.subarray(secondIdx + delim.length, closeIdx);
+          const sepIdx = part2Buf.indexOf(Buffer.from('\r\n\r\n'));
+          const fileBytes = Array.from(part2Buf.subarray(sepIdx + 4));
+
+          const id = `rest-file-${seq++}`;
+          const rec = {
+            id,
+            name: meta.name,
+            mimeType: meta.mimeType,
+            parents: meta.parents ?? [],
+            trashed: false,
+            bytes: fileBytes,
+            size: String(fileBytes.length),
+          };
+          store.set(id, rec);
+          return jsonRes(200, { id, name: rec.name, mimeType: rec.mimeType, parents: rec.parents });
+        }
+
+        // 2) Create folder (POST /drive/v3/files)
+        if (method === 'post' && url.startsWith('https://www.googleapis.com/drive/v3/files')) {
+          const body = JSON.parse(String(params.payload)) as {
+            name: string;
+            mimeType: string;
+            parents?: string[];
+            appProperties?: Record<string, string>;
+          };
+          const id = `rest-folder-${seq++}`;
+          const rec = {
+            id,
+            name: body.name,
+            mimeType: body.mimeType,
+            parents: body.parents ?? [],
+            appProperties: body.appProperties,
+            trashed: false,
+          };
+          store.set(id, rec);
+          return jsonRes(200, { id, name: rec.name, parents: rec.parents });
+        }
+
+        // 3) List folders (GET /drive/v3/files?q=...)
+        if (method === 'get' && url.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+          const qMatch = url.match(/[?&]q=([^&]+)/);
+          const q = qMatch ? decodeURIComponent(qMatch[1]) : '';
+          const nameMatch = q.match(/name = '((?:\\'|[^'])*)'/);
+          const wantedName = nameMatch ? nameMatch[1].replace(/\\'/g, "'").replace(/\\\\/g, '\\') : '';
+          const parentMatch = q.match(/'((?:\\'|[^'])*)' in parents/);
+          const wantedParent = parentMatch ? parentMatch[1] : '';
+          const needsAppProp = q.includes("charityTrackRoot");
+
+          const matched = Array.from(store.values()).filter((item) => {
+            if (item.trashed) return false;
+            if (item.mimeType !== 'application/vnd.google-apps.folder') return false;
+            if (wantedName && item.name !== wantedName) return false;
+            if (wantedParent && !(item.parents ?? []).includes(wantedParent)) return false;
+            if (needsAppProp && item.appProperties?.charityTrackRoot !== 'true') return false;
+            return true;
+          });
+          return jsonRes(200, {
+            files: matched.map((m) => ({ id: m.id, name: m.name, parents: m.parents })),
+          });
+        }
+
+        // 4) Export Google Workspace doc to PDF
+        const exportMatch = url.match(/\/drive\/v3\/files\/([^/?]+)\/export/);
+        if (method === 'get' && exportMatch) {
+          const id = decodeURIComponent(exportMatch[1]);
+          const rec = store.get(id);
+          if (!rec) return jsonRes(404, { error: { message: 'Not found' } });
+          const bytes = rec.bytes ?? Array.from(Buffer.from('%PDF-exported'));
+          return {
+            getResponseCode: () => 200,
+            getContentText: () => '',
+            getContent: () => bytes,
+          };
+        }
+
+        // 5) GET /drive/v3/files/{id} (metadata or alt=media)
+        const fileIdMatch = url.match(/\/drive\/v3\/files\/([^/?]+)/);
+        if (fileIdMatch) {
+          const id = decodeURIComponent(fileIdMatch[1]);
+          const rec = store.get(id);
+          if (!rec) return jsonRes(404, { error: { message: 'File not found' } });
+          if (rec.forbiddenParent) {
+            return jsonRes(403, { error: { message: 'Insufficient permissions' } });
+          }
+
+          if (method === 'patch') {
+            const patch = JSON.parse(String(params.payload)) as { trashed?: boolean };
+            rec.trashed = Boolean(patch.trashed);
+            return jsonRes(200, { id: rec.id, trashed: rec.trashed });
+          }
+
+          if (url.includes('alt=media')) {
+            const bytes = rec.bytes ?? [];
+            return {
+              getResponseCode: () => 200,
+              getContentText: () => '',
+              getContent: () => bytes,
+            };
+          }
+
+          return jsonRes(200, {
+            id: rec.id,
+            name: rec.name,
+            mimeType: rec.mimeType,
+            parents: rec.parents ?? [],
+            trashed: Boolean(rec.trashed),
+            size: rec.size,
+          });
+        }
+
+        return jsonRes(500, { error: { message: `Unhandled URL ${url}` } });
+      },
+    };
+
+    const props: PropertyStore = {
+      getProperty: (k) => propMap.get(k) ?? null,
+      setProperty: (k, v) => {
+        propMap.set(k, v);
+      },
+    };
+
+    const drive = createDriveRestService({
+      http,
+      getOAuthToken: () => 'test-oauth-token',
+      props,
+      decodeBase64: (b64) => Array.from(Buffer.from(b64, 'base64')),
+      encodeBase64: (bytes) => Buffer.from(bytes).toString('base64'),
+      utf8ToBytes: (text) => Array.from(Buffer.from(text, 'utf8')),
+    });
+
+    return { drive, calls, propMap, store };
+  }
+
+  it('uploads binary receipt via multipart/related, caches root folder ID, downloads exact bytes, and trashes via PATCH', () => {
+    const { drive, calls, propMap, store } = makeMockRestEnv();
+
+    // Seed an unowned manually-created folder with the same name -> must be ignored by appProperties query!
+    store.set('manual-folder', {
+      id: 'manual-folder',
+      name: 'CharityTrack Receipts',
+      mimeType: 'application/vnd.google-apps.folder',
+      trashed: false,
+    });
+
+    // Binary bytes including 0x00, 0xFF, non-UTF8 sequences to prove zero string-encoding corruption
+    const originalBytes = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x89, 0xfe];
+    const b64 = Buffer.from(originalBytes).toString('base64');
+
+    const uploaded = uploadReceiptToDrive(
+      'user-123',
+      { filename: 'receipt_photo.jpg', mimeType: 'image/jpeg', base64Data: b64 },
+      drive
+    );
+
+    expect(uploaded.fileId).toBe('rest-file-3');
+    expect(uploaded.receiptRef).toBe('drive:rest-file-3|receipt_photo.jpg');
+    expect(propMap.get('RECEIPTS_ROOT_FOLDER_ID')).toBe('rest-folder-1');
+    expect(store.get('rest-folder-1')?.appProperties).toEqual({ charityTrackRoot: 'true' });
+    expect(store.get('rest-folder-2')?.parents).toEqual(['rest-folder-1']);
+    expect(store.get('rest-file-3')?.parents).toEqual(['rest-folder-2']);
+    expect(calls.every((c) => c.auth === 'Bearer test-oauth-token')).toBe(true);
+
+    // Second upload reuses cached root folder ID without creating a duplicate root folder
+    const uploaded2 = uploadReceiptToDrive(
+      'user-123',
+      { filename: 'second.pdf', mimeType: 'application/pdf', base64Data: Buffer.from('%PDF-1.7').toString('base64') },
+      drive
+    );
+    expect(store.get(uploaded2.fileId)?.parents).toEqual(['rest-folder-2']);
+
+    // Download verifies ownership chain and returns exact binary bytes
+    const downloaded = downloadReceiptFromDrive(
+      uploaded.receiptRef,
+      { userId: 'user-123', role: 'user' },
+      drive
+    );
+    expect(downloaded.mimeType).toBe('image/jpeg');
+    expect(Array.from(Buffer.from(downloaded.base64Data, 'base64'))).toEqual(originalBytes);
+
+    // Cross-user download is forbidden
+    expect(() =>
+      downloadReceiptFromDrive(uploaded.receiptRef, { userId: 'other-user', role: 'user' }, drive)
+    ).toThrow(/FORBIDDEN/);
+
+    // Trash via PATCH marks file trashed
+    trashDriveReceiptBestEffort(uploaded.receiptRef, 'user-123', drive);
+    expect(store.get(uploaded.fileId)?.trashed).toBe(true);
+    expect(() =>
+      downloadReceiptFromDrive(uploaded.receiptRef, { userId: 'user-123', role: 'user' }, drive)
+    ).toThrow(/NOT_FOUND/);
+  });
+
+  it('exports Google Workspace docs to PDF for admin Drive URLs and safely rejects forged files with 403 parent', () => {
+    const { drive, store } = makeMockRestEnv();
+
+    store.set('gdoc-1', {
+      id: 'gdoc-1',
+      name: 'Tax Receipt Doc',
+      mimeType: 'application/vnd.google-apps.document',
+      bytes: Array.from(Buffer.from('%PDF-exported-doc')),
+    });
+
+    const exported = downloadReceiptFromDrive(
+      'https://drive.google.com/file/d/gdoc-1/view',
+      { userId: 'admin-1', role: 'admin' },
+      drive
+    );
+    expect(exported.mimeType).toBe('application/pdf');
+    expect(Buffer.from(exported.base64Data, 'base64').toString('utf8')).toBe('%PDF-exported-doc');
+
+    // Forged drive ref whose parent returns HTTP 403 must throw FORBIDDEN (not raw Drive HTTP error)
+    store.set('unreadable-parent', {
+      id: 'unreadable-parent',
+      name: 'Secret',
+      mimeType: 'application/vnd.google-apps.folder',
+      forbiddenParent: true,
+    });
+    store.set('forged-file', {
+      id: 'forged-file',
+      name: 'secret.pdf',
+      mimeType: 'application/pdf',
+      parents: ['unreadable-parent'],
+    });
+    expect(() =>
+      downloadReceiptFromDrive('drive:forged-file|secret.pdf', { userId: 'user-1', role: 'user' }, drive)
+    ).toThrow(/FORBIDDEN/);
   });
 });

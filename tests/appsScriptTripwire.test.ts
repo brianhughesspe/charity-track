@@ -49,4 +49,22 @@ describe('Apps Script V8 Runtime Tripwires (CLAUDE.md invariants)', () => {
     }
     expect(offenders).toEqual([]);
   });
+
+  it('forbids DriveApp calls when appsscript.json uses drive.file instead of full drive scope', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.resolve('appsscript.json'), 'utf8')) as {
+      oauthScopes?: string[];
+    };
+    const scopes = manifest.oauthScopes ?? [];
+    const hasFullDrive = scopes.includes('https://www.googleapis.com/auth/drive');
+    if (hasFullDrive) return;
+
+    const offenders: string[] = [];
+    for (const f of files) {
+      const code = stripComments(fs.readFileSync(f, 'utf8'));
+      if (/\bDriveApp\s*\./.test(code)) {
+        offenders.push(path.relative(process.cwd(), f));
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 });
