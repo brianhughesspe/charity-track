@@ -448,4 +448,178 @@ describe('CharityTrack API handlers', () => {
     expect(row[9]).toBe(65);
     expect(row[10]).toBe(40);
   });
+
+  it('rejects duplicate donationIds, overlap with deleteIds, >50 batch limits, and preserves batchId on undefined', () => {
+    const { deps, adminToken } = setupTwoUsers();
+    const charity = handleCharitySave(adminToken, { name: 'Goodwill' }, deps);
+    const created = handleDonationSaveBatch(
+      adminToken,
+      [
+        {
+          charityId: charity.charityId,
+          donationDate: '2026-08-10',
+          type: 'goods',
+          itemName: 'Shirt',
+          quality: 'High',
+          quantity: 1,
+          unitFmv: 12,
+          batchId: 'b-keep',
+        },
+        {
+          charityId: charity.charityId,
+          donationDate: '2026-08-10',
+          type: 'goods',
+          itemName: 'Lamp',
+          quality: 'High',
+          quantity: 1,
+          unitFmv: 16,
+          batchId: 'b-keep',
+        },
+      ],
+      [],
+      deps
+    );
+    const d0 = created.saved[0];
+    const d1 = created.saved[1];
+
+    // Duplicate donationId in same batch rejected
+    expect(() =>
+      handleDonationSaveBatch(
+        adminToken,
+        [
+          { donationId: d0.donationId, charityId: charity.charityId, donationDate: '2026-08-10', type: 'goods', itemName: 'Shirt', quality: 'High', quantity: 2, unitFmv: 12 },
+          { donationId: d0.donationId, charityId: charity.charityId, donationDate: '2026-08-10', type: 'goods', itemName: 'Shirt', quality: 'High', quantity: 3, unitFmv: 12 },
+        ],
+        [],
+        deps
+      )
+    ).toThrow(/Duplicate donationId/);
+
+    // Overlap between inputs and deleteIds rejected
+    expect(() =>
+      handleDonationSaveBatch(
+        adminToken,
+        [
+          { donationId: d0.donationId, charityId: charity.charityId, donationDate: '2026-08-10', type: 'goods', itemName: 'Shirt', quality: 'High', quantity: 2, unitFmv: 12 },
+        ],
+        [d0.donationId],
+        deps
+      )
+    ).toThrow(/updated and deleted/);
+
+    // >50 inputs or >50 deleteIds rejected
+    const fiftyOneInputs = Array.from({ length: 51 }, (_, i) => ({
+      charityId: charity.charityId,
+      donationDate: '2026-08-10',
+      type: 'cash' as const,
+      amount: i + 1,
+      paymentType: 'Cash' as const,
+    }));
+    expect(() => handleDonationSaveBatch(adminToken, fiftyOneInputs, [], deps)).toThrow(/50/);
+    expect(() =>
+      handleDonationSaveBatch(
+        adminToken,
+        [],
+        Array.from({ length: 51 }, (_, i) => `id-${i}`),
+        deps
+      )
+    ).toThrow(/50/);
+
+    // Unknown deleteId rejected
+    expect(() => handleDonationSaveBatch(adminToken, [], ['nonexistent-id'], deps)).toThrow(/NOT_FOUND/);
+
+    // CONFLICT in inputs aborts before deleteIds executes
+    expect(() =>
+      handleDonationSaveBatch(
+        adminToken,
+        [
+          {
+            donationId: d0.donationId,
+            expectedUpdatedAt: '2020-01-01T00:00:00Z',
+            charityId: charity.charityId,
+            donationDate: '2026-08-10',
+            type: 'goods',
+            itemName: 'Shirt',
+            quality: 'High',
+            quantity: 2,
+            unitFmv: 12,
+          },
+        ],
+        [d1.donationId],
+        deps
+      )
+    ).toThrow(/CONFLICT/);
+    expect(handleDonationsGetYear(adminToken, 2026, deps).donations).toHaveLength(2);
+
+    // Updating a row with batchId omitted (undefined) preserves existing batchId
+    const updated = handleDonationSaveBatch(
+      adminToken,
+      [
+        {
+          donationId: d0.donationId,
+          charityId: charity.charityId,
+          donationDate: '2026-08-10',
+          type: 'goods',
+          itemName: 'Shirt',
+          quality: 'High',
+          quantity: 5,
+          unitFmv: 12,
+        },
+      ],
+      [],
+      deps
+    );
+    expect(updated.saved[0].batchId).toBe('b-keep');
+  });
+
+  it('rejects whitespace-only category/itemName and sub-cent FMVs in handleAdminResolveSuggestion', () => {
+    const { deps, adminToken } = setupTwoUsers();
+    const charity = handleCharitySave(adminToken, { name: 'Goodwill' }, deps);
+    handleDonationSave(
+      adminToken,
+      {
+        charityId: charity.charityId,
+        donationDate: '2026-09-01',
+        type: 'goods',
+        itemName: 'Toaster Oven',
+        quality: 'Custom',
+        quantity: 1,
+        unitFmv: 20,
+        isCustomItem: true,
+      },
+      deps
+    );
+    const pending = handleAdminListSuggestions(adminToken, deps);
+    expect(pending).toHaveLength(1);
+
+    expect(() =>
+      handleAdminResolveSuggestion(
+        adminToken,
+        pending[0].suggestionId,
+        'promote',
+        { category: '   ', itemName: 'Toaster Oven', highValue: 20, mediumValue: 12 },
+        deps
+      )
+    ).toThrow(/category/i);
+
+    expect(() =>
+      handleAdminResolveSuggestion(
+        adminToken,
+        pending[0].suggestionId,
+        'promote',
+        { category: 'Kitchen', itemName: '   ', highValue: 20, mediumValue: 12 },
+        deps
+      )
+    ).toThrow(/item name/i);
+
+    expect(() =>
+      handleAdminResolveSuggestion(
+        adminToken,
+        pending[0].suggestionId,
+        'promote',
+        { category: 'Kitchen', itemName: 'Toaster Oven', highValue: 0.001, mediumValue: 12 },
+        deps
+      )
+    ).toThrow(/0\.01/);
+  });
 });

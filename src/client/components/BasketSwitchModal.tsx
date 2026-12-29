@@ -28,7 +28,7 @@ export function BasketSwitchModal({
       aria-modal="true"
       aria-labelledby="basket-switch-title"
     >
-      <div class={`${ui.modalPanelDialog} max-w-md`}>
+      <div class={`${ui.modalPanelDialog} max-w-lg`}>
         <div class={ui.modalHeader}>
           <h2
             id="basket-switch-title"
@@ -46,7 +46,7 @@ export function BasketSwitchModal({
           <p class={`text-xs ${ui.textMuted}`}>{nextTitle}</p>
         </div>
 
-        <div class={`${ui.modalFooter} flex flex-col sm:flex-row sm:justify-end gap-2`}>
+        <div class={`${ui.modalFooter} flex flex-col sm:flex-row sm:flex-wrap sm:justify-end gap-2`}>
           <button type="button" onClick={onCancel} class={ui.btnSecondary}>
             Cancel
           </button>

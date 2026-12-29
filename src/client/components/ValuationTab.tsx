@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import type { CatalogItem, CharityRecord } from '../../shared/types';
 import { parseCurrencyDraft } from '../currency';
 import { computeBasketTotals, type BasketState } from '../guideBasket';
@@ -40,6 +40,7 @@ export function ValuationTab({
   const [customQty, setCustomQty] = useState('1');
   const [customFmvStr, setCustomFmvStr] = useState('');
   const [customError, setCustomError] = useState('');
+  const customDrawerRef = useRef<HTMLDivElement>(null);
 
   if (loading) {
     return (
@@ -60,6 +61,9 @@ export function ValuationTab({
     setCustomFmvStr('');
     setCustomError('');
     setCustomOpen(true);
+    setTimeout(() => {
+      customDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 0);
   };
 
   const handleSubmitCustom = () => {
@@ -138,7 +142,7 @@ export function ValuationTab({
         )}
 
         {customOpen && (
-          <div class={`${ui.surfaceSubtle} p-3.5 space-y-3`}>
+          <div ref={customDrawerRef} class={`${ui.surfaceSubtle} p-3.5 space-y-3`}>
             <div class="flex items-center justify-between">
               <span class="text-xs font-bold text-slate-900 dark:text-slate-100">
                 Add Custom Item to Basket
@@ -186,7 +190,8 @@ export function ValuationTab({
               </div>
             </div>
             <p class={`text-[11px] ${ui.textMuted}`}>
-              Saved immediately and queued as a suggestion for the Valuation Guide.
+              Added to your basket — saved and queued as a Valuation Guide suggestion when you
+              complete checkout.
             </p>
             <div class="flex justify-end gap-2">
               <button
@@ -219,7 +224,7 @@ export function ValuationTab({
       </div>
 
       {showStickyBar && (
-        <div class="fixed bottom-[62px] sm:bottom-5 left-3 right-3 sm:left-auto sm:right-6 sm:w-[410px] z-30 rounded-2xl bg-slate-900 dark:bg-emerald-950 text-white border border-slate-700/80 dark:border-emerald-600 px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-3">
+        <div class="fixed bottom-[62px] sm:bottom-5 left-3 right-3 sm:left-auto sm:right-6 sm:w-[410px] z-[35] rounded-2xl bg-slate-900 dark:bg-emerald-950 text-white border border-slate-700/80 dark:border-emerald-600 px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
             <div class="relative w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
               <IconBasket class="w-4 h-4" />

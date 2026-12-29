@@ -23,6 +23,7 @@ export interface BasketItem {
 
 export interface BasketState {
   editingBatchId: string | null;
+  editingSourceKey?: string | null;
   originalDonationIds: string[];
   charityId: string;
   donationDate: string;
@@ -40,6 +41,7 @@ export function generateClientBatchId(): string {
 export function createEmptyBasket(defaultDate: string = todayIsoDate()): BasketState {
   return {
     editingBatchId: null,
+    editingSourceKey: null,
     originalDonationIds: [],
     charityId: '',
     donationDate: defaultDate,
@@ -61,24 +63,30 @@ export function deriveQualityForCatalogFmv(
 export function loadBasketFromExistingDropOff(
   rows: DonationRecord[],
   catalog: CatalogItem[],
-  fallbackBatchId: string
+  fallbackBatchId: string,
+  sourceKey: string | null = null
 ): BasketState {
   if (rows.length === 0) return createEmptyBasket();
   const first = rows[0];
-  const batchId = (first.batchId || '').trim() || fallbackBatchId;
+  const existingBatch = (first.batchId || '').trim();
+  const batchId = existingBatch || fallbackBatchId;
+  const catalogByCatAndName = new Map<string, CatalogItem>();
   const catalogByLowerName = new Map<string, CatalogItem>();
   for (const c of catalog) {
-    const key = c.item.trim().toLowerCase();
-    if (!catalogByLowerName.has(key)) catalogByLowerName.set(key, c);
+    const nameKey = c.item.trim().toLowerCase();
+    const catKey = `${c.category.trim().toLowerCase()}|${nameKey}`;
+    if (!catalogByCatAndName.has(catKey)) catalogByCatAndName.set(catKey, c);
+    if (!catalogByLowerName.has(nameKey)) catalogByLowerName.set(nameKey, c);
   }
 
   const items: BasketItem[] = rows.map((r) => {
-    const matched = catalogByLowerName.get(r.itemName.trim().toLowerCase()) ?? null;
+    const nameKey = r.itemName.trim().toLowerCase();
+    const catKey = `${(r.category || '').trim().toLowerCase()}|${nameKey}`;
+    const matched = catalogByCatAndName.get(catKey) ?? catalogByLowerName.get(nameKey) ?? null;
     const fmv = r.unitFmv ?? 0;
-    const quality: GoodsQuality =
-      r.quality === 'High' || r.quality === 'Medium' || r.quality === 'Custom'
-        ? r.quality
-        : deriveQualityForCatalogFmv(matched, fmv);
+    const quality: GoodsQuality = matched
+      ? deriveQualityForCatalogFmv(matched, fmv)
+      : 'Custom';
     return {
       lineId: `existing:${r.donationId}`,
       donationId: r.donationId,
@@ -94,23 +102,64 @@ export function loadBasketFromExistingDropOff(
     };
   });
 
+  const nonEmptyReceipt = rows.find((r) => (r.receiptRef || '').trim())?.receiptRef || '';
+
   return {
     editingBatchId: batchId,
+    editingSourceKey: sourceKey ?? (existingBatch ? `batch:${existingBatch}` : null),
     originalDonationIds: rows.map((r) => r.donationId),
     charityId: first.charityId,
     donationDate: normalizeYmdDate(first.donationDate) || todayIsoDate(),
-    receiptRef: first.receiptRef || '',
+    receiptRef: nonEmptyReceipt,
     items,
   };
 }
 
 function findMatchingTierLineIndex(
   items: BasketItem[],
-  rowIndex: number,
-  tier: 'High' | 'Medium'
+  catalogItem: CatalogItem,
+  tier: 'High' | 'Medium',
+  delta: 1 | -1
 ): number {
+  const tierFmv = round2(
+    tier === 'Medium' ? catalogItem.effectiveMedium : catalogItem.effectiveHigh
+  );
+  if (delta < 0) {
+    // Decrement an active (>0) line, preferring exact tier FMV from the end
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (
+        it.catalogItem?.rowIndex === catalogItem.rowIndex &&
+        it.quality === tier &&
+        it.quantity > 0 &&
+        round2(it.unitFmv) === tierFmv
+      ) {
+        return i;
+      }
+    }
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (
+        it.catalogItem?.rowIndex === catalogItem.rowIndex &&
+        it.quality === tier &&
+        it.quantity > 0
+      ) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  // Increment: prefer exact tier FMV match, then any matching (rowIndex, tier) line
+  const exactIdx = items.findIndex(
+    (it) =>
+      it.catalogItem?.rowIndex === catalogItem.rowIndex &&
+      it.quality === tier &&
+      round2(it.unitFmv) === tierFmv
+  );
+  if (exactIdx >= 0) return exactIdx;
   return items.findIndex(
-    (item) => item.catalogItem?.rowIndex === rowIndex && item.quality === tier
+    (it) => it.catalogItem?.rowIndex === catalogItem.rowIndex && it.quality === tier
   );
 }
 
@@ -134,7 +183,7 @@ export function stepGuideCatalogTier(
   tier: 'High' | 'Medium',
   delta: 1 | -1
 ): BasketState {
-  const idx = findMatchingTierLineIndex(state.items, catalogItem.rowIndex, tier);
+  const idx = findMatchingTierLineIndex(state.items, catalogItem, tier, delta);
   if (idx >= 0) {
     const existing = state.items[idx];
     const nextQty = Math.min(10000, Math.max(0, existing.quantity + delta));
@@ -177,11 +226,12 @@ export function stepCheckoutItemQty(
   lineId: string,
   delta: number
 ): BasketState {
+  const step = Number.isFinite(delta) ? Math.trunc(delta) : 0;
   return {
     ...state,
     items: state.items.map((item) =>
       item.lineId === lineId
-        ? { ...item, quantity: Math.min(10000, Math.max(0, item.quantity + delta)) }
+        ? { ...item, quantity: Math.min(10000, Math.max(0, item.quantity + step)) }
         : item
     ),
   };
@@ -245,8 +295,10 @@ export function addCustomItemToBasket(
   input: { itemName: string; quantity: number; unitFmv: number; notes?: string }
 ): BasketState {
   const name = input.itemName.trim();
-  const qty = Math.min(10000, Math.max(1, Math.trunc(input.quantity) || 1));
-  const fmv = round2(Number(input.unitFmv) || 0);
+  if (!name) return state;
+  const qty = Math.min(10000, Math.max(1, Number.isFinite(input.quantity) ? Math.trunc(input.quantity) : 1));
+  const rawFmv = Number(input.unitFmv);
+  const fmv = Number.isFinite(rawFmv) && rawFmv > 0 ? round2(rawFmv) : 0;
   const lineId = `custom:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 7)}`;
   const created: BasketItem = {
     lineId,
@@ -304,22 +356,27 @@ export function buildBasketSyncPayload(
   );
   const deleteIds = state.originalDonationIds.filter((id) => !keptDonationIds.has(id));
 
-  const inputs: DonationInput[] = activeItems.map((item) => ({
-    ...(item.donationId ? { donationId: item.donationId } : {}),
-    ...(item.expectedUpdatedAt ? { expectedUpdatedAt: item.expectedUpdatedAt } : {}),
-    charityId: state.charityId,
-    donationDate: state.donationDate,
-    type: 'goods',
-    itemName: item.itemName.trim(),
-    category: item.category,
-    quality: item.quality,
-    quantity: item.quantity,
-    unitFmv: item.unitFmv,
-    receiptRef: state.receiptRef,
-    notes: item.notes,
-    batchId,
-    isCustomItem: item.isCustomItem,
-  }));
+  const inputs: DonationInput[] = activeItems.map((item) => {
+    const resolvedQuality = item.catalogItem
+      ? deriveQualityForCatalogFmv(item.catalogItem, item.unitFmv)
+      : 'Custom';
+    return {
+      ...(item.donationId ? { donationId: item.donationId } : {}),
+      ...(item.expectedUpdatedAt ? { expectedUpdatedAt: item.expectedUpdatedAt } : {}),
+      charityId: state.charityId,
+      donationDate: state.donationDate,
+      type: 'goods',
+      itemName: item.itemName.trim(),
+      category: item.category,
+      quality: resolvedQuality,
+      quantity: item.quantity,
+      unitFmv: item.unitFmv,
+      receiptRef: state.receiptRef,
+      notes: item.notes,
+      batchId,
+      isCustomItem: item.isCustomItem,
+    };
+  });
 
   return { inputs, deleteIds, batchId };
 }
@@ -327,14 +384,16 @@ export function buildBasketSyncPayload(
 export function hasBasketConflict(
   state: BasketState,
   nextCharityId: string,
-  nextEditingBatchId: string | null
+  nextEditingKey: string | null
 ): boolean {
   const hasItems = state.items.some((i) => i.quantity > 0) || state.editingBatchId !== null;
   if (!hasItems) return false;
 
   // Opening an existing drop-off for edit when already holding a different basket
-  if (nextEditingBatchId !== null) {
-    if (state.editingBatchId === nextEditingBatchId) return false;
+  if (nextEditingKey !== null) {
+    if (state.editingBatchId === nextEditingKey || state.editingSourceKey === nextEditingKey) {
+      return false;
+    }
     return true;
   }
 

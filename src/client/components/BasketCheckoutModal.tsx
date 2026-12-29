@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { CharityRecord, DonationInput } from '../../shared/types';
+import { formatReceiptRefs, MAX_RECEIPTS_PER_DONATION, parseReceiptRefs } from '../../shared/receiptRef';
 import { round2, validateDonationInput } from '../../shared/validation';
 import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
 import {
@@ -47,6 +48,7 @@ export function BasketCheckoutModal({
   const [error, setError] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDeleteDropOff, setConfirmDeleteDropOff] = useState(false);
+  const [pendingReceiptText, setPendingReceiptText] = useState('');
   const [fmvDrafts, setFmvDrafts] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
     for (const it of basket.items) {
@@ -55,11 +57,16 @@ export function BasketCheckoutModal({
     return init;
   });
 
-  // Ensure any newly added basket items get an initial formatted currency string
+  // Sync fmvDrafts: populate newly added lines and prune removed lineIds
   useEffect(() => {
     setFmvDrafts((prev) => {
+      const activeIds = new Set(basket.items.map((i) => i.lineId));
       let changed = false;
-      const next = { ...prev };
+      const next: Record<string, string> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (activeIds.has(k)) next[k] = v;
+        else changed = true;
+      }
       for (const it of basket.items) {
         if (next[it.lineId] === undefined) {
           next[it.lineId] = formatCurrencyValue(it.unitFmv);
@@ -129,8 +136,28 @@ export function BasketCheckoutModal({
       return;
     }
 
+    // Auto-include any pasted manual receipt text left in the input before hitting Save
+    const trimmedPending = pendingReceiptText.trim();
+    let effectiveBasket = basket;
+    if (trimmedPending) {
+      const existingRaw = parseReceiptRefs(basket.receiptRef).map((r) => r.raw);
+      const pendingLines = trimmedPending
+        .split(/\r\n|\r|\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const uniqueNew = pendingLines.filter((l) => !existingRaw.includes(l));
+      if (existingRaw.length + uniqueNew.length > MAX_RECEIPTS_PER_DONATION) {
+        setError(`At most ${MAX_RECEIPTS_PER_DONATION} receipts may be attached.`);
+        return;
+      }
+      const mergedReceiptRef = formatReceiptRefs([...existingRaw, ...pendingLines]);
+      effectiveBasket = { ...basket, receiptRef: mergedReceiptRef };
+      onUpdateBasket((prev) => ({ ...prev, receiptRef: mergedReceiptRef }));
+      setPendingReceiptText('');
+    }
+
     const { inputs, deleteIds, batchId } = buildBasketSyncPayload(
-      basket,
+      effectiveBasket,
       generateClientBatchId()
     );
 
@@ -175,7 +202,7 @@ export function BasketCheckoutModal({
                 ` · ${totals.zeroLineCount} at 0 qty (${isEditing ? 'removes' : 'dropped'} on save)`}
             </p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
+          <button type="button" disabled={saving} onClick={onClose} aria-label="Close" class={ui.btnGhost}>
             <IconClose />
           </button>
         </div>
@@ -242,6 +269,8 @@ export function BasketCheckoutModal({
               value={basket.receiptRef}
               onChange={(nextRef) => onUpdateBasket((prev) => ({ ...prev, receiptRef: nextRef }))}
               onError={setError}
+              manualText={pendingReceiptText}
+              onManualTextChange={setPendingReceiptText}
               helperText="Attached to every item in this drop-off. You can add multiple photos or PDFs."
             />
           </section>
@@ -384,7 +413,7 @@ export function BasketCheckoutModal({
                             }
                             class="w-7 h-7 rounded-lg bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 disabled:opacity-40 font-bold text-sm flex items-center justify-center"
                           >
-                            -
+                            −
                           </button>
                           <span class="min-w-[26px] text-center text-xs font-bold tabular-nums text-slate-900 dark:text-slate-100">
                             {item.quantity}
@@ -403,7 +432,7 @@ export function BasketCheckoutModal({
 
                         {/* 2-pill High | Med condition toggle for catalog items */}
                         {cat ? (
-                          <div class="grid grid-cols-2 gap-1 flex-1 min-w-[116px] sm:flex-none sm:w-[120px]">
+                          <div class="grid grid-cols-2 gap-1 flex-1 min-w-[100px] sm:flex-none sm:w-[120px]">
                             {(['High', 'Medium'] as const).map((tier) => (
                               <button
                                 key={tier}
@@ -425,7 +454,7 @@ export function BasketCheckoutModal({
                           </span>
                         )}
 
-                        <div class="w-[104px] shrink-0">
+                        <div class="w-[94px] sm:w-[104px] shrink-0">
                           <CurrencyInput
                             value={fmvDrafts[item.lineId] ?? formatCurrencyValue(item.unitFmv)}
                             onValueChange={(next) => handleFmvInput(item.lineId, next)}

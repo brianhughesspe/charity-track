@@ -73,7 +73,7 @@ export function CatalogExplorer({
             onClick={() => onStepTier?.(item, tier, -1)}
             class="w-6 h-6 rounded-lg bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 font-bold text-sm flex items-center justify-center hover:bg-emerald-100 dark:hover:bg-slate-700 transition"
           >
-            -
+            −
           </button>
           <span class="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 tabular-nums text-center truncate">
             {shortLabel} · {qty}
@@ -94,7 +94,7 @@ export function CatalogExplorer({
       <button
         type="button"
         onClick={() => onStepTier?.(item, tier, 1)}
-        class="flex items-center justify-between gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-emerald-500 dark:hover:border-emerald-500 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/50 px-2.5 py-1.5 sm:w-[128px] sm:py-1 text-xs font-semibold transition"
+        class="flex items-center justify-between gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-emerald-500 dark:hover:border-emerald-500 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/50 px-2 py-1.5 sm:w-[128px] sm:py-1 text-xs font-semibold whitespace-nowrap transition"
       >
         <span class="text-slate-600 dark:text-slate-300">+ {shortLabel}</span>
         <span class={`${ui.textAccent} tabular-nums`}>{formatCurrency(price)}</span>
@@ -283,8 +283,9 @@ export function CatalogExplorer({
                   onClick={() => onRequestCustomItem(query.trim())}
                   class="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left bg-slate-50/80 dark:bg-slate-800/40 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/40 transition"
                 >
-                  <span class={`text-xs font-semibold ${ui.textAccent}`}>
-                    + Add &ldquo;{query.trim()}&rdquo; as custom item
+                  <span class={`inline-flex items-center gap-1 text-xs font-semibold ${ui.textAccent}`}>
+                    <IconPlus class="w-3.5 h-3.5 shrink-0" />
+                    <span>Add &ldquo;{query.trim()}&rdquo; as custom item</span>
                   </span>
                   <span class={`text-xs ${ui.textMuted}`}>Set $ price</span>
                 </button>

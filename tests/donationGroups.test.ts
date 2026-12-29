@@ -94,4 +94,21 @@ describe('donationGroups 3-layer grouping', () => {
       expect(full.map((r) => r.donationId)).toEqual(['d1', 'd2']);
     }
   });
+
+  it('resolveUnfilteredBasketRows resolves legacy baskets and keeps same-day legacy rows separate across charities', () => {
+    const allYear = [
+      makeDon({ donationId: 'l1', charityId: 'c1', batchId: '', donationDate: '2026-12-28T06:00:00.000Z', receiptRef: ' r1.pdf\n', itemName: 'Shirt' }),
+      makeDon({ donationId: 'l2', charityId: 'c1', batchId: '', donationDate: '2026-12-28', receiptRef: 'r1.pdf', itemName: 'Jeans' }),
+      makeDon({ donationId: 'l3', charityId: 'c2', batchId: '', donationDate: '2026-12-28', receiptRef: 'r1.pdf', itemName: 'Coat' }),
+    ];
+    const filteredEntries = groupDonationsForView([allYear[0]]);
+    expect(filteredEntries[0].kind).toBe('basket');
+    if (filteredEntries[0].kind === 'basket') {
+      const full = resolveUnfilteredBasketRows(allYear, filteredEntries[0]);
+      expect(full.map((r) => r.donationId)).toEqual(['l1', 'l2']);
+    }
+
+    const allEntries = groupDonationsForView(allYear);
+    expect(allEntries.filter((e) => e.kind === 'basket')).toHaveLength(2);
+  });
 });

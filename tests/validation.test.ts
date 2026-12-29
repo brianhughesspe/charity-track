@@ -176,7 +176,28 @@ describe('validateDonationInput', () => {
 
     expect(validateDonationInput({ ...validGoods, batchId: '' }).valid).toBe(true);
     expect(validateDonationInput({ ...validGoods, batchId: 'bad id with spaces' }).valid).toBe(false);
+    expect(validateDonationInput({ ...validGoods, batchId: '-leading-dash' }).valid).toBe(false);
     expect(validateDonationInput({ ...validGoods, batchId: 'a'.repeat(65) }).valid).toBe(false);
+    expect(validateDonationInput({ ...validGoods, batchId: 123 as never }).valid).toBe(false);
+
+    const nullBatch = validateDonationInput({ ...validGoods, batchId: null as never });
+    expect(nullBatch.valid).toBe(true);
+    if (nullBatch.valid) {
+      expect(nullBatch.sanitized.batchId).toBeUndefined();
+    }
+  });
+
+  it('splits bare CR (\\r) line endings in multi-receipt receiptRef and sanitizes every line', () => {
+    const res = validateDonationInput({
+      ...validGoods,
+      receiptRef: 'drive:id1|a.jpg\r=HYPERLINK("http://evil")\rdrive:id2|b.jpg',
+    });
+    expect(res.valid).toBe(true);
+    if (res.valid) {
+      expect(res.sanitized.receiptRef).toBe(
+        'drive:id1|a.jpg\n\'=HYPERLINK("http://evil")\ndrive:id2|b.jpg'
+      );
+    }
   });
 });
 

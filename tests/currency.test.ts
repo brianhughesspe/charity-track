@@ -31,5 +31,12 @@ describe('currency input helpers', () => {
     expect(parseCurrencyDraft('14.50')).toBe(14.5);
     expect(parseCurrencyDraft('')).toBeNull();
     expect(parseCurrencyDraft('.')).toBeNull();
+    expect(parseCurrencyDraft('12.')).toBe(12);
+    expect(parseCurrencyDraft('-5')).toBeNull();
+    expect(parseCurrencyDraft('9'.repeat(400))).toBeNull();
+    expect(formatCurrencyValue(-5)).toBe('');
+    expect(formatCurrencyValue(Number.NaN)).toBe('');
+    expect(formatCurrencyValue(Number.POSITIVE_INFINITY)).toBe('');
+    expect(formatCurrencyValue(1e15)).toBe('');
   });
 });

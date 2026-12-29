@@ -141,10 +141,18 @@ export function ensureSchema(
     } else if (sheet.getLastRow() === 0) {
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     } else {
-      const existingCols = sheet.getLastColumn();
-      if (existingCols < headers.length) {
-        const missing = headers.slice(existingCols);
-        sheet.getRange(1, existingCols + 1, 1, missing.length).setValues([missing]);
+      const existingHeaderRow = sheet.getRange(1, 1, 1, headers.length).getValues()[0] || [];
+      let needsHeaderFix = false;
+      const mergedHeaders = headers.map((expected, idx) => {
+        const cur = String(existingHeaderRow[idx] ?? '').trim();
+        if (!cur) {
+          needsHeaderFix = true;
+          return expected;
+        }
+        return existingHeaderRow[idx];
+      });
+      if (needsHeaderFix) {
+        sheet.getRange(1, 1, 1, headers.length).setValues([mergedHeaders]);
       }
     }
   }

@@ -122,6 +122,7 @@ export function App() {
   const [manualPendingWrites, setManualPendingWrites] = useState<number>(0);
   const pendingWrites = queuePendingWrites + manualPendingWrites;
   const pendingCharityIdsRef = useRef<Map<string, Promise<CharityRecord>>>(new Map());
+  const sessionEpochRef = useRef<number>(0);
 
   const [basket, setBasket] = useState<BasketState>(() => createEmptyBasket());
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -224,10 +225,33 @@ export function App() {
     };
   }, [token, exchangingOAuth]);
 
+  const resetSessionUiState = () => {
+    sessionEpochRef.current += 1;
+    pendingCharityIdsRef.current.clear();
+    setCatalog([]);
+    setCatalogHash('');
+    setBasket(createEmptyBasket());
+    setCheckoutOpen(false);
+    setBasketSwitchPrompt(null);
+    setDonationModal(null);
+    setCharityModalTarget(undefined);
+    setDeleteTarget(null);
+    setDeleting(false);
+    setViewerTarget(null);
+    setBulkOpen(false);
+    setBulkCharityId('');
+    setAdminOpen(false);
+    setTypeFilter('all');
+    setActiveTab('donations');
+    setManualPendingWrites(0);
+  };
+
   const refreshAll = async (t: string, knownHash: string) => {
+    const epoch = sessionEpochRef.current;
     setSyncing(true);
     try {
       const boot = await api.appBootstrap(t, knownHash);
+      if (sessionEpochRef.current !== epoch) return;
       const nextWs: CachedWorkspace = {
         me: boot.me,
         availableYears: boot.availableYears,
@@ -245,23 +269,26 @@ export function App() {
       }
       setAuthLoading(false);
     } catch (err) {
+      if (sessionEpochRef.current !== epoch) return;
       const msg = err instanceof Error ? err.message : 'Session expired. Please sign in again.';
       if (msg.includes('UNAUTHORIZED')) {
         setStoredToken('');
         clientCache.clearAll();
         setToken('');
         setWorkspace(null);
+        resetSessionUiState();
         setAuthError(msg);
       } else {
         showToast(msg);
       }
       setAuthLoading(false);
     } finally {
-      setSyncing(false);
+      if (sessionEpochRef.current === epoch) setSyncing(false);
     }
   };
 
   useEffect(() => {
+    sessionEpochRef.current += 1;
     if (!token) {
       setWorkspace(null);
       setAuthLoading(false);
@@ -272,16 +299,19 @@ export function App() {
   }, [token]);
 
   const reloadCatalog = async (t: string) => {
+    const epoch = sessionEpochRef.current;
     setCatalogLoading(true);
     try {
       const items = await api.catalogGetItems(t);
+      if (sessionEpochRef.current !== epoch) return;
       setCatalog(items);
       setCatalogHash('');
       clientCache.setCatalog({ hash: '', items });
     } catch (err) {
+      if (sessionEpochRef.current !== epoch) return;
       showToast(err instanceof Error ? err.message : 'Failed to reload Valuation Guide.');
     } finally {
-      setCatalogLoading(false);
+      if (sessionEpochRef.current === epoch) setCatalogLoading(false);
     }
   };
 
@@ -309,15 +339,7 @@ export function App() {
     clientCache.clearAll();
     setToken('');
     setWorkspace(null);
-    setCatalog([]);
-    setCatalogHash('');
-    setBasket(createEmptyBasket());
-    setCheckoutOpen(false);
-    setBasketSwitchPrompt(null);
-    setDonationModal(null);
-    setViewerTarget(null);
-    setBulkOpen(false);
-    setAdminOpen(false);
+    resetSessionUiState();
   };
 
   const handleYearChange = (year: number) => {
@@ -400,7 +422,7 @@ export function App() {
         nextTitle: wasEditing
           ? `Discard your unsaved drop-off edit and start a new basket for ${c.name}?`
           : `Reassign your current basket to ${c.name}, or finish checking out first?`,
-        switchLabel: wasEditing ? `Start New for ${c.name}` : `Switch to ${c.name}`,
+        switchLabel: wasEditing ? 'Start New' : 'Switch Charity',
         onConfirm: () => {
           setBasket((prev) =>
             prev.editingBatchId !== null
@@ -426,13 +448,16 @@ export function App() {
     const existingBatchId = (rows[0].batchId || '').trim();
     const conflictKey = existingBatchId || entryKey;
 
-    if (basket.editingBatchId && existingBatchId && basket.editingBatchId === existingBatchId) {
+    if (
+      basket.editingSourceKey === entryKey ||
+      (Boolean(existingBatchId) && basket.editingBatchId === existingBatchId)
+    ) {
       setCheckoutOpen(true);
       return;
     }
 
     const applyLoad = () => {
-      const next = loadBasketFromExistingDropOff(rows, catalog, generateClientBatchId());
+      const next = loadBasketFromExistingDropOff(rows, catalog, generateClientBatchId(), entryKey);
       setBasket(next);
       setBasketSwitchPrompt(null);
       setCheckoutOpen(true);
@@ -459,6 +484,15 @@ export function App() {
   };
 
   const handleEditDonation = (d: DonationRecord) => {
+    if (d.donationId.startsWith('temp-')) {
+      showToast('Still syncing this item—try again in a moment.');
+      return;
+    }
+    const lowerName = d.itemName.trim().toLowerCase();
+    const matchedCatalog =
+      d.type === 'goods' && lowerName
+        ? catalog.some((c) => c.item.trim().toLowerCase() === lowerName)
+        : false;
     setDonationModal({
       mode: 'edit',
       sourceDonation: d,
@@ -474,7 +508,7 @@ export function App() {
         quality: d.quality || 'High',
         quantity: d.quantity !== null ? String(d.quantity) : '1',
         unitFmv: d.unitFmv !== null ? String(d.unitFmv) : '',
-        isCustomItem: false,
+        isCustomItem: d.type === 'goods' ? !matchedCatalog : false,
         paymentType: d.paymentType || 'Cash',
         amount: d.type === 'cash' ? String(d.totalValue) : '',
         receiptRef: d.receiptRef,
@@ -543,6 +577,7 @@ export function App() {
 
     if (!keepOpen) setDonationModal(null);
 
+    const epoch = sessionEpochRef.current;
     try {
       let resolvedPayload = payload;
       const pendingCharity = pendingCharityIdsRef.current.get(payload.charityId);
@@ -551,6 +586,7 @@ export function App() {
         resolvedPayload = { ...payload, charityId: realCharity.charityId };
       }
       const saved = await writeQueue.enqueue(resolvedPayload);
+      if (sessionEpochRef.current !== epoch) return;
       setWorkspace((cur) => {
         if (!cur) return cur;
         const reconciled = mergeAndPruneDonations(
@@ -568,9 +604,12 @@ export function App() {
       });
       showToast('Donation saved.');
     } catch (err) {
+      if (sessionEpochRef.current !== epoch) return;
       setWorkspace((cur) => {
         if (!cur) return cur;
-        const rolledBackDonations = existingDonation
+        const canRestoreExisting =
+          existingDonation && !existingDonation.donationId.startsWith('temp-');
+        const rolledBackDonations = canRestoreExisting
           ? mergeAndPruneDonations(cur.donations, [existingDonation])
           : mergeAndPruneDonations(cur.donations, [], [tempId]);
         const rolledBack: CachedWorkspace = {
@@ -598,6 +637,8 @@ export function App() {
     if (!workspace) return;
     if (inputs.length === 0 && deleteIds.length === 0) return;
 
+    const epoch = sessionEpochRef.current;
+    const wasEditing = basket.editingBatchId !== null;
     const savedAll: DonationRecord[] = [];
     const deletedAll: string[] = [];
     setManualPendingWrites((c) => c + 1);
@@ -629,19 +670,7 @@ export function App() {
         }
       }
 
-      setWorkspace((cur) => {
-        if (!cur) return cur;
-        const merged = mergeAndPruneDonations(cur.donations, savedAll, deletedAll);
-        const updated: CachedWorkspace = {
-          ...cur,
-          availableYears: computeAvailableYears(merged),
-          donations: merged,
-        };
-        clientCache.setWorkspace(updated);
-        return updated;
-      });
-
-      const wasEditing = basket.editingBatchId !== null;
+      if (sessionEpochRef.current !== epoch) return;
       setBasket(createEmptyBasket());
       setCheckoutOpen(false);
       setActiveTab('donations');
@@ -658,18 +687,39 @@ export function App() {
         showToast(`Saved ${savedAll.length} donation${savedAll.length === 1 ? '' : 's'}.`);
       }
     } catch (err) {
+      if (sessionEpochRef.current !== epoch) return;
       const msg = err instanceof Error ? err.message : 'Failed to save basket.';
       if (msg.includes('CONFLICT')) {
+        setBasket(createEmptyBasket());
+        setCheckoutOpen(false);
+        showToast('This drop-off was updated elsewhere. Reloaded latest data—please reopen to edit.');
         void refreshAll(token, catalogHash);
+        return;
       }
       throw err;
     } finally {
-      setManualPendingWrites((c) => Math.max(0, c - 1));
+      if (sessionEpochRef.current === epoch) {
+        setManualPendingWrites((c) => Math.max(0, c - 1));
+        if (savedAll.length > 0 || deletedAll.length > 0) {
+          setWorkspace((cur) => {
+            if (!cur) return cur;
+            const merged = mergeAndPruneDonations(cur.donations, savedAll, deletedAll);
+            const updated: CachedWorkspace = {
+              ...cur,
+              availableYears: computeAvailableYears(merged),
+              donations: merged,
+            };
+            clientCache.setWorkspace(updated);
+            return updated;
+          });
+        }
+      }
     }
   };
 
   const handleSaveBulk = async (inputs: DonationInput[]) => {
     if (!workspace || inputs.length === 0) return;
+    const epoch = sessionEpochRef.current;
     const savedAll: DonationRecord[] = [];
     setManualPendingWrites((c) => c + 1);
     try {
@@ -689,22 +739,26 @@ export function App() {
         savedAll.push(...res.saved);
       }
     } finally {
-      setManualPendingWrites((c) => Math.max(0, c - 1));
-      if (savedAll.length > 0) {
-        setWorkspace((cur) => {
-          if (!cur) return cur;
-          const merged = mergeAndPruneDonations(cur.donations, savedAll, []);
-          const updated: CachedWorkspace = {
-            ...cur,
-            availableYears: computeAvailableYears(merged),
-            donations: merged,
-          };
-          clientCache.setWorkspace(updated);
-          return updated;
-        });
+      if (sessionEpochRef.current === epoch) {
+        setManualPendingWrites((c) => Math.max(0, c - 1));
+        if (savedAll.length > 0) {
+          setWorkspace((cur) => {
+            if (!cur) return cur;
+            const merged = mergeAndPruneDonations(cur.donations, savedAll, []);
+            const updated: CachedWorkspace = {
+              ...cur,
+              availableYears: computeAvailableYears(merged),
+              donations: merged,
+            };
+            clientCache.setWorkspace(updated);
+            return updated;
+          });
+        }
       }
     }
-    showToast(`Added ${savedAll.length} donations.`);
+    if (sessionEpochRef.current === epoch) {
+      showToast(`Added ${savedAll.length} donations.`);
+    }
   };
 
   const handleConfirmDelete = async () => {
@@ -715,23 +769,40 @@ export function App() {
       setDeleteTarget(null);
       return;
     }
+    const epoch = sessionEpochRef.current;
     setDeleting(true);
-    const prev = workspace;
-    const nextDonations = workspace.donations.filter((x) => x.donationId !== d.donationId);
-    saveWorkspace({
-      ...workspace,
-      availableYears: computeAvailableYears(nextDonations),
-      donations: nextDonations,
+    setWorkspace((cur) => {
+      if (!cur) return cur;
+      const nextDonations = cur.donations.filter((x) => x.donationId !== d.donationId);
+      const updated: CachedWorkspace = {
+        ...cur,
+        availableYears: computeAvailableYears(nextDonations),
+        donations: nextDonations,
+      };
+      clientCache.setWorkspace(updated);
+      return updated;
     });
     try {
       await api.donationDelete(token, d.donationId);
+      if (sessionEpochRef.current !== epoch) return;
       setDeleteTarget(null);
       showToast('Donation deleted.');
     } catch (err) {
-      saveWorkspace(prev);
+      if (sessionEpochRef.current !== epoch) return;
+      setWorkspace((cur) => {
+        if (!cur) return cur;
+        const restored = mergeAndPruneDonations(cur.donations, [d]);
+        const updated: CachedWorkspace = {
+          ...cur,
+          availableYears: computeAvailableYears(restored),
+          donations: restored,
+        };
+        clientCache.setWorkspace(updated);
+        return updated;
+      });
       showToast(err instanceof Error ? err.message : 'Failed to delete donation.');
     } finally {
-      setDeleting(false);
+      if (sessionEpochRef.current === epoch) setDeleting(false);
     }
   };
 
@@ -778,6 +849,7 @@ export function App() {
     }
     showToast(`Saved ${optimisticCharity.name}.`);
 
+    const epoch = sessionEpochRef.current;
     setManualPendingWrites((c) => c + 1);
     const reqPromise = api.charitySave(token, payload);
     if (!isEdit) {
@@ -786,6 +858,7 @@ export function App() {
 
     reqPromise
       .then((saved) => {
+        if (sessionEpochRef.current !== epoch) return;
         setWorkspace((cur) => {
           if (!cur) return cur;
           const seen = new Set<string>();
@@ -819,6 +892,7 @@ export function App() {
         setBulkCharityId((prev) => (prev === tempId ? saved.charityId : prev));
       })
       .catch((err) => {
+        if (sessionEpochRef.current !== epoch) return;
         setWorkspace((cur) => {
           if (!cur) return cur;
           const rolledBackCharities = isEdit
@@ -841,7 +915,9 @@ export function App() {
       })
       .finally(() => {
         pendingCharityIdsRef.current.delete(tempId);
-        setManualPendingWrites((c) => Math.max(0, c - 1));
+        if (sessionEpochRef.current === epoch) {
+          setManualPendingWrites((c) => Math.max(0, c - 1));
+        }
       });
   };
 
@@ -1000,6 +1076,7 @@ export function App() {
                 showToast('Still saving this charity—try again in a moment.');
                 return;
               }
+              const epoch = sessionEpochRef.current;
               const prevArchived = c.archived;
               const nextArchived = !prevArchived;
               setWorkspace((cur) => {
@@ -1017,6 +1094,7 @@ export function App() {
               setManualPendingWrites((n) => n + 1);
               try {
                 const updated = await api.charityArchive(token, c.charityId, nextArchived);
+                if (sessionEpochRef.current !== epoch) return;
                 setWorkspace((cur) => {
                   if (!cur) return cur;
                   const nextWs: CachedWorkspace = {
@@ -1029,6 +1107,7 @@ export function App() {
                   return nextWs;
                 });
               } catch (err) {
+                if (sessionEpochRef.current !== epoch) return;
                 setWorkspace((cur) => {
                   if (!cur) return cur;
                   const rolledBack: CachedWorkspace = {
@@ -1042,7 +1121,9 @@ export function App() {
                 });
                 showToast(err instanceof Error ? err.message : 'Failed to update charity.');
               } finally {
-                setManualPendingWrites((n) => Math.max(0, n - 1));
+                if (sessionEpochRef.current === epoch) {
+                  setManualPendingWrites((n) => Math.max(0, n - 1));
+                }
               }
             }}
           />
@@ -1066,6 +1147,7 @@ export function App() {
             onLogCashForCharity={(cid) => openAddCash(cid)}
             onOpenCheckout={() => setCheckoutOpen(true)}
             onToggleActive={async (item) => {
+              const epoch = sessionEpochRef.current;
               const prevActive = item.active;
               const nextActive = !prevActive;
               setCatalog((cur) => {
@@ -1081,6 +1163,7 @@ export function App() {
               try {
                 await api.adminToggleCatalogItemActive(token, item.rowIndex, nextActive);
               } catch (err) {
+                if (sessionEpochRef.current !== epoch) return;
                 setCatalog((cur) => {
                   const rolledBack = cur.map((x) =>
                     x.rowIndex === item.rowIndex ? { ...x, active: prevActive } : x
@@ -1090,7 +1173,9 @@ export function App() {
                 });
                 showToast(err instanceof Error ? err.message : 'Failed to update catalog item.');
               } finally {
-                setManualPendingWrites((n) => Math.max(0, n - 1));
+                if (sessionEpochRef.current === epoch) {
+                  setManualPendingWrites((n) => Math.max(0, n - 1));
+                }
               }
             }}
           />
@@ -1134,6 +1219,7 @@ export function App() {
 
       {checkoutOpen && (
         <BasketCheckoutModal
+          key={basket.editingBatchId ?? 'new'}
           token={token}
           basket={basket}
           charities={charities}
@@ -1195,7 +1281,10 @@ export function App() {
           charities={charities}
           catalog={catalog}
           selectedCharityId={bulkCharityId}
-          onClose={() => setBulkOpen(false)}
+          onClose={() => {
+            setBulkOpen(false);
+            setBulkCharityId('');
+          }}
           onRequestNewCharity={() => setCharityModalTarget(null)}
           onSaveBulk={handleSaveBulk}
         />

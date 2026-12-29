@@ -10,7 +10,7 @@ import { MAX_RECEIPTS_PER_DONATION } from './receiptRef';
 
 const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const BATCH_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const BATCH_ID_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
 const VALID_QUALITIES: ReadonlySet<string> = new Set<GoodsQuality>(['High', 'Medium', 'Custom']);
 const VALID_PAYMENT_TYPES: ReadonlySet<string> = new Set<PaymentType>([
   'Cash',
@@ -118,7 +118,7 @@ export function validateDonationInput(
 
   // Multi-receipt: sanitize each non-empty line independently, deduplicate, and enforce cap
   const rawReceiptLines = String(input.receiptRef ?? '')
-    .split(/\r?\n/)
+    .split(/\r\n|\r|\n/)
     .map((line) => line.trim())
     .filter(Boolean);
   const uniqueSanitizedReceipts: string[] = [];
@@ -136,12 +136,18 @@ export function validateDonationInput(
   const receiptRef = uniqueSanitizedReceipts.join('\n');
 
   let sanitizedBatchId: string | undefined;
-  if (input.batchId !== undefined) {
-    const trimmedBatch = typeof input.batchId === 'string' ? input.batchId.trim() : '';
-    if (trimmedBatch !== '' && !BATCH_ID_RE.test(trimmedBatch)) {
-      errors.push('Batch ID must be 1–64 letters, digits, hyphens, or underscores.');
+  if (input.batchId !== undefined && input.batchId !== null) {
+    if (typeof input.batchId !== 'string') {
+      errors.push('Batch ID must be a string.');
     } else {
-      sanitizedBatchId = trimmedBatch;
+      const trimmedBatch = input.batchId.trim();
+      if (trimmedBatch !== '' && !BATCH_ID_RE.test(trimmedBatch)) {
+        errors.push(
+          'Batch ID must start with a letter, digit, or underscore and be 1–64 letters, digits, hyphens, or underscores.'
+        );
+      } else {
+        sanitizedBatchId = trimmedBatch;
+      }
     }
   }
 

@@ -13,10 +13,13 @@ export function sanitizeCurrencyDraft(raw: string): string {
 }
 
 export function parseCurrencyDraft(raw: string): number | null {
-  const clean = sanitizeCurrencyDraft(raw).trim();
+  const str = String(raw ?? '').trim();
+  if (/^\$?\s*-/.test(str)) return null;
+  const clean = sanitizeCurrencyDraft(str).trim();
   if (!clean || clean === '.') return null;
   const num = Number(clean);
-  return Number.isFinite(num) ? num : null;
+  if (!Number.isFinite(num) || num < 0 || num >= 1e15) return null;
+  return num;
 }
 
 export function formatCurrencyDraftOnBlur(raw: string): string {
@@ -26,6 +29,6 @@ export function formatCurrencyDraftOnBlur(raw: string): string {
 }
 
 export function formatCurrencyValue(n: number | null | undefined): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return '';
+  if (n === null || n === undefined || !Number.isFinite(n) || n < 0 || n >= 1e15) return '';
   return n.toFixed(2);
 }

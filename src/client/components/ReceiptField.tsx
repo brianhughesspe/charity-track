@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   ALLOWED_RECEIPT_MIMES,
   formatReceiptRefs,
@@ -15,6 +15,8 @@ interface ReceiptFieldProps {
   value: string;
   onChange: (nextValue: string) => void;
   onError: (msg: string) => void;
+  manualText?: string;
+  onManualTextChange?: (next: string) => void;
   label?: string;
   helperText?: string;
 }
@@ -69,23 +71,53 @@ export function ReceiptField({
   value,
   onChange,
   onError,
+  manualText: controlledManualText,
+  onManualTextChange,
   label = 'Receipts (Upload PDF/Photo or paste link/filename)',
   helperText,
 }: ReceiptFieldProps) {
   const [uploading, setUploading] = useState(false);
-  const [manualText, setManualText] = useState('');
+  const [internalManualText, setInternalManualText] = useState('');
+  const latestValueRef = useRef(value);
+  useEffect(() => {
+    latestValueRef.current = value;
+  }, [value]);
+
+  const manualText = controlledManualText !== undefined ? controlledManualText : internalManualText;
+  const setManualText = (next: string) => {
+    if (onManualTextChange) onManualTextChange(next);
+    else setInternalManualText(next);
+  };
 
   const refs = parseReceiptRefs(value);
   const atLimit = refs.length >= MAX_RECEIPTS_PER_DONATION;
 
   const appendRef = (newRef: string) => {
-    const next = formatReceiptRefs([...refs.map((r) => r.raw), newRef]);
+    const latestRefs = parseReceiptRefs(latestValueRef.current);
+    const existingRaw = latestRefs.map((r) => r.raw);
+    const incomingLines = String(newRef || '')
+      .split(/\r\n|\r|\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const uniqueIncoming = incomingLines.filter((line) => !existingRaw.includes(line));
+    if (incomingLines.length > 0 && uniqueIncoming.length === 0) {
+      onError('That receipt is already attached.');
+      return;
+    }
+    if (existingRaw.length + uniqueIncoming.length > MAX_RECEIPTS_PER_DONATION) {
+      onError(`At most ${MAX_RECEIPTS_PER_DONATION} receipts may be attached.`);
+    }
+    const next = formatReceiptRefs([...existingRaw, ...incomingLines]);
+    latestValueRef.current = next;
     onChange(next);
   };
 
   const removeAt = (idx: number) => {
-    const nextList = refs.filter((_, i) => i !== idx).map((r) => r.raw);
-    onChange(formatReceiptRefs(nextList));
+    const latestRefs = parseReceiptRefs(latestValueRef.current);
+    const nextList = latestRefs.filter((_, i) => i !== idx).map((r) => r.raw);
+    const next = formatReceiptRefs(nextList);
+    latestValueRef.current = next;
+    onChange(next);
   };
 
   const handleFileChange = async (e: Event) => {
@@ -94,7 +126,7 @@ export function ReceiptField({
     input.value = '';
     if (!file) return;
     onError('');
-    if (atLimit) {
+    if (parseReceiptRefs(latestValueRef.current).length >= MAX_RECEIPTS_PER_DONATION) {
       onError(`At most ${MAX_RECEIPTS_PER_DONATION} receipts may be attached.`);
       return;
     }
@@ -126,7 +158,7 @@ export function ReceiptField({
   const handleAddManual = () => {
     const trimmed = manualText.trim();
     if (!trimmed) return;
-    if (atLimit) {
+    if (parseReceiptRefs(latestValueRef.current).length >= MAX_RECEIPTS_PER_DONATION) {
       onError(`At most ${MAX_RECEIPTS_PER_DONATION} receipts may be attached.`);
       return;
     }
@@ -150,14 +182,18 @@ export function ReceiptField({
           {helperText && <p class={`text-[11px] ${ui.textMuted} mt-0.5`}>{helperText}</p>}
         </div>
         {!atLimit && (
-          <label class={`${ui.btnSecondary} !py-1 !px-3 !text-xs cursor-pointer`}>
+          <label
+            class={`${ui.btnSecondary} !py-1 !px-3 !text-xs focus-within:ring-2 focus-within:ring-emerald-500 ${
+              uploading ? 'opacity-60 cursor-wait' : 'cursor-pointer'
+            }`}
+          >
             <span>{uploading ? 'Uploading…' : 'Attach File (PDF/Image)'}</span>
             <input
               type="file"
               accept="application/pdf,image/jpeg,image/png,image/webp"
               disabled={uploading}
               onChange={handleFileChange}
-              class="hidden"
+              class="sr-only"
             />
           </label>
         )}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type {
   CatalogItem,
   CharityRecord,
@@ -9,7 +9,7 @@ import { matchBulkListToCatalog, type BulkMatchedRow } from '../../shared/bulkMa
 import { round2 } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
 import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
-import { generateClientBatchId } from '../guideBasket';
+import { deriveQualityForCatalogFmv, generateClientBatchId } from '../guideBasket';
 import { formatCurrency, todayIsoDate } from '../state';
 import { ui } from '../ui';
 import { CurrencyInput } from './CurrencyInput';
@@ -36,8 +36,13 @@ export function BulkUploadModal({
   const activeCharities = charities.filter((c) => !c.archived);
   const [charityId, setCharityId] = useState(selectedCharityId || activeCharities[0]?.charityId || '');
 
+  const prevSelectedCharityIdRef = useRef(selectedCharityId);
   useEffect(() => {
-    if (selectedCharityId) setCharityId(selectedCharityId);
+    const prevProp = prevSelectedCharityIdRef.current;
+    prevSelectedCharityIdRef.current = selectedCharityId;
+    if (selectedCharityId !== prevProp) {
+      setCharityId((cur) => (!cur || cur === prevProp ? selectedCharityId || '' : cur));
+    }
   }, [selectedCharityId]);
   const [donationDate, setDonationDate] = useState(todayIsoDate());
   const [defaultQuality, setDefaultQuality] = useState<GoodsQuality>('High');
@@ -171,7 +176,13 @@ export function BulkUploadModal({
               Paste a list or upload a .txt/.csv file to auto-match against your Valuation Guide.
             </p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            aria-label="Close"
+            class={ui.btnGhost}
+          >
             <IconClose />
           </button>
         </div>
@@ -357,7 +368,7 @@ export function BulkUploadModal({
                         </select>
                       </div>
 
-                      <div class="grid grid-cols-3 sm:col-span-6 gap-2">
+                      <div class="grid grid-cols-[64px_1fr_98px] sm:grid-cols-3 sm:col-span-6 gap-2">
                         <input
                           type="number"
                           min={1}
@@ -398,9 +409,16 @@ export function BulkUploadModal({
                           value={fmvDrafts[r.id] ?? (r.unitFmv > 0 ? formatCurrencyValue(r.unitFmv) : '')}
                           onValueChange={(next) => {
                             setFmvDrafts((prev) => ({ ...prev, [r.id]: next }));
-                            updateRow(r.id, { unitFmv: parseCurrencyDraft(next) ?? 0 });
+                            const parsed = parseCurrencyDraft(next);
+                            updateRow(r.id, {
+                              unitFmv: parsed ?? 0,
+                              quality:
+                                parsed !== null
+                                  ? deriveQualityForCatalogFmv(r.selectedItem, parsed)
+                                  : 'Custom',
+                            });
                           }}
-                          class="!py-1.5 !px-2 !text-xs"
+                          class="!py-1.5 !pr-2 !text-xs"
                         />
                       </div>
                     </div>
@@ -429,7 +447,7 @@ export function BulkUploadModal({
                 <strong class={`${ui.textAccent} tabular-nums`}>{formatCurrency(batchTotal)}</strong>
               </div>
               <div class="flex gap-2">
-                <button type="button" onClick={onClose} class={ui.btnSecondary}>
+                <button type="button" disabled={saving} onClick={onClose} class={ui.btnSecondary}>
                   Cancel
                 </button>
                 <button

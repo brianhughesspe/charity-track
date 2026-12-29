@@ -45,7 +45,7 @@ function parseSingleReceiptRef(trimmed: string): ParsedReceiptRef {
 export function parseReceiptRefs(raw: string | undefined | null): ParsedReceiptRef[] {
   const str = String(raw || '');
   if (!str.trim()) return [];
-  const lines = str.split(/\r?\n/);
+  const lines = str.split(/\r\n|\r|\n/);
   const seen = new Set<string>();
   const out: ParsedReceiptRef[] = [];
   for (const line of lines) {
@@ -62,7 +62,7 @@ export function formatReceiptRefs(refs: string[]): string {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const r of refs) {
-    const parts = String(r || '').split(/\r?\n/);
+    const parts = String(r || '').split(/\r\n|\r|\n/);
     for (const part of parts) {
       const trimmed = part.trim();
       if (!trimmed || seen.has(trimmed)) continue;

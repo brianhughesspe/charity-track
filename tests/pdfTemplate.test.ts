@@ -213,4 +213,48 @@ describe('pdfTemplate', () => {
     expect(html).toContain('page1.jpg, page2.jpg');
     expect(html).toContain('cash_a.pdf, cash_b.pdf');
   });
+
+  it('omits empty Receipt parenthesis when receiptRef contains only whitespace or newlines', () => {
+    const html = buildAnnualReceiptHtml({
+      taxYear: 2026,
+      donorName: 'Brian',
+      donorEmail: 'brian@example.com',
+      generatedDate: '2026-12-28',
+      charities: [
+        {
+          charityId: 'c1',
+          userId: 'u1',
+          name: 'Goodwill',
+          address: '',
+          ein: '',
+          defaultType: 'both',
+          archived: false,
+          createdAt: '',
+        },
+      ],
+      donations: [
+        {
+          donationId: 'd1',
+          userId: 'u1',
+          taxYear: 2026,
+          charityId: 'c1',
+          donationDate: '2026-05-01',
+          type: 'goods',
+          itemName: 'Shirt',
+          category: 'Clothing',
+          quality: 'High',
+          quantity: 1,
+          unitFmv: 12,
+          paymentType: '',
+          receiptRef: '   \n\r\n  ',
+          totalValue: 12,
+          notes: '',
+          sourceKey: '',
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+    });
+    expect(html).not.toContain('(Receipt:');
+  });
 });

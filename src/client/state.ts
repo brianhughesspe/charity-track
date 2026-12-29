@@ -85,7 +85,7 @@ export function mergeAndPruneDonations(
   const merged: DonationRecord[] = [];
   const seen = new Set<string>();
   for (const d of existing) {
-    if (deletedSet.has(d.donationId)) continue;
+    if (deletedSet.has(d.donationId) || seen.has(d.donationId)) continue;
     const replacement = savedById.get(d.donationId);
     if (replacement) {
       merged.push(replacement);
@@ -101,7 +101,15 @@ export function mergeAndPruneDonations(
       seen.add(s.donationId);
     }
   }
-  merged.sort((a, b) => b.donationDate.localeCompare(a.donationDate));
+  merged.sort((a, b) => {
+    const da = normalizeYmdDate(a.donationDate);
+    const db = normalizeYmdDate(b.donationDate);
+    if (da !== db) return da < db ? 1 : -1;
+    const ca = a.createdAt || '';
+    const cb = b.createdAt || '';
+    if (ca !== cb) return ca < cb ? 1 : -1;
+    return 0;
+  });
   return merged;
 }
 

@@ -114,11 +114,13 @@ export function DonationsTab({
   };
 
   const handleCopyReceipt = (ref: string) => {
-    try {
-      navigator.clipboard?.writeText(ref);
-      onCopyToast(`Copied receipt reference: ${ref}`);
-    } catch {
-      onCopyToast(ref);
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(ref)
+        .then(() => onCopyToast(`Copied receipt reference: ${ref}`))
+        .catch(() => onCopyToast(`Receipt reference: ${ref}`));
+    } else {
+      onCopyToast(`Receipt reference: ${ref}`);
     }
   };
 

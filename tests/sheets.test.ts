@@ -111,4 +111,20 @@ describe('ensureSchema', () => {
     expect(donations.rows[1][0]).toBe('d-legacy');
     expect(donations.rows[1][6]).toBe('Shirt');
   });
+
+  it('backfills an empty S1 header cell even when a data row already populates column 19', () => {
+    const ss = new FakeSpreadsheet();
+    const legacyHeaders = TABLE_HEADERS[TAB_NAMES.DONATIONS].slice(0, 18);
+    const donations = ss.insertSheet(TAB_NAMES.DONATIONS);
+    donations.appendRow(legacyHeaders);
+    donations.appendRow([
+      'd-with-batch', 'u1', 2026, 'c1', '2026-02-17', 'goods', 'Shirt', 'Clothing',
+      'High', 2, 12, '', '', 24, '', '', '2026-02-17T00:00:00Z', '2026-02-17T00:00:00Z', 'b-1',
+    ]);
+
+    expect(donations.getLastColumn()).toBe(19);
+    ensureSchema(ss, 'brian.hughesspe@gmail.com', '2026-12-28T00:00:00Z');
+    expect(donations.rows[0][18]).toBe('batch_id');
+    expect(donations.rows[1][18]).toBe('b-1');
+  });
 });

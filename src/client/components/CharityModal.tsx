@@ -97,10 +97,15 @@ export function CharityModal({
   };
 
   return (
-    <div class={nested ? ui.modalBackdropNested : ui.modalBackdrop}>
+    <div
+      class={nested ? ui.modalBackdropNested : ui.modalBackdrop}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="charity-modal-title"
+    >
       <div class={`${ui.modalPanel} max-w-lg`}>
         <div class={ui.modalHeader}>
-          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">
+          <h2 id="charity-modal-title" class="text-base font-bold text-slate-900 dark:text-slate-100">
             {initial ? 'Edit Charity' : 'Add Charity'}
           </h2>
           <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>

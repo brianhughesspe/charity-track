@@ -140,18 +140,21 @@ export function buildAnnualReceiptHtml(input: {
           </thead>
           <tbody>
             ${goods
-              .map(
-                (d) => `
+              .map((d) => {
+                const receiptLabels = parseReceiptRefs(d.receiptRef)
+                  .map((r) => r.label)
+                  .join(', ');
+                return `
             <tr style="border-bottom:1px solid #e2e8f0;">
               <td style="padding:5px 6px;">${escapeHtml(d.donationDate)}</td>
-              <td style="padding:5px 6px;">${escapeHtml(d.itemName)}${d.receiptRef ? ` <span style="color:#64748b;font-size:10px;">(Receipt: ${escapeHtml(parseReceiptRefs(d.receiptRef).map((r) => r.label).join(', '))})</span>` : ''}</td>
+              <td style="padding:5px 6px;">${escapeHtml(d.itemName)}${receiptLabels ? ` <span style="color:#64748b;font-size:10px;">(Receipt: ${escapeHtml(receiptLabels)})</span>` : ''}</td>
               <td style="padding:5px 6px;">${escapeHtml(d.category || 'General')}</td>
               <td style="padding:5px 6px;">${escapeHtml(d.quality || 'Custom')}</td>
               <td style="padding:5px 6px;text-align:right;">${d.quantity ?? 1}</td>
               <td style="padding:5px 6px;text-align:right;">${d.unitFmv !== null ? formatMoney(d.unitFmv) : '—'}</td>
               <td style="padding:5px 6px;text-align:right;font-weight:600;">${formatMoney(d.totalValue)}</td>
-            </tr>`,
-              )
+            </tr>`;
+              })
               .join('')}
             <tr style="background:#f8fafc;">
               <td colspan="6" style="padding:5px 6px;text-align:right;font-weight:700;color:#334155;">Goods Subtotal:</td>

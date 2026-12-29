@@ -30,7 +30,8 @@ export type DonationTimelineEntry = GoodsBasketEntry | CashDonationEntry;
 export function getGoodsBasketKey(d: DonationRecord): string {
   const bid = (d.batchId || '').trim();
   if (bid) return `batch:${bid}`;
-  return `legacy:${d.charityId}|${normalizeYmdDate(d.donationDate)}|${d.receiptRef || ''}`;
+  const normRef = (d.receiptRef || '').trim().replace(/\r\n|\r/g, '\n');
+  return `legacy:${d.charityId}|${normalizeYmdDate(d.donationDate)}|${normRef}`;
 }
 
 export function groupDonationsForView(donations: DonationRecord[]): DonationTimelineEntry[] {
@@ -71,6 +72,9 @@ export function groupDonationsForView(donations: DonationRecord[]): DonationTime
       basket.items.push(d);
       basket.total = round2(basket.total + d.totalValue);
       basket.totalQty += d.quantity ?? 1;
+      if (!basket.receiptRef && (d.receiptRef || '').trim()) {
+        basket.receiptRef = d.receiptRef;
+      }
       if ((d.createdAt || '') > basket.sortCreatedAt) {
         basket.sortCreatedAt = d.createdAt || '';
       }
@@ -78,9 +82,13 @@ export function groupDonationsForView(donations: DonationRecord[]): DonationTime
   }
 
   entries.sort((a, b) => {
-    const dateCmp = b.donationDate.localeCompare(a.donationDate);
-    if (dateCmp !== 0) return dateCmp;
-    return b.sortCreatedAt.localeCompare(a.sortCreatedAt);
+    if (a.donationDate !== b.donationDate) {
+      return a.donationDate < b.donationDate ? 1 : -1;
+    }
+    if (a.sortCreatedAt !== b.sortCreatedAt) {
+      return a.sortCreatedAt < b.sortCreatedAt ? 1 : -1;
+    }
+    return 0;
   });
 
   return entries;

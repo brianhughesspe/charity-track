@@ -7,6 +7,11 @@ import type {
   PaymentType,
 } from '../../shared/types';
 import { searchCatalogItems } from '../../shared/catalogTree';
+import {
+  formatReceiptRefs,
+  MAX_RECEIPTS_PER_DONATION,
+  parseReceiptRefs,
+} from '../../shared/receiptRef';
 import { round2 } from '../../shared/validation';
 import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
 import { deriveQualityForCatalogFmv } from '../guideBasket';
@@ -70,6 +75,7 @@ export function DonationModal({
   );
   const [typeaheadOpen, setTypeaheadOpen] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
+  const [pendingReceiptText, setPendingReceiptText] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -147,6 +153,25 @@ export function DonationModal({
 
   const submit = async (addAnother: boolean) => {
     setError('');
+    let effectiveReceiptRef = form.receiptRef;
+    if (!isGoodsEdit && pendingReceiptText.trim()) {
+      const existingRaw = parseReceiptRefs(form.receiptRef).map((r) => r.raw);
+      const pendingLines = pendingReceiptText
+        .split(/\r\n|\r|\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const merged = [...existingRaw];
+      for (const line of pendingLines) {
+        if (!merged.includes(line)) merged.push(line);
+      }
+      if (merged.length > MAX_RECEIPTS_PER_DONATION) {
+        setError(`You can attach up to ${MAX_RECEIPTS_PER_DONATION} receipts per donation.`);
+        return;
+      }
+      effectiveReceiptRef = formatReceiptRefs(merged);
+      setForm((prev) => ({ ...prev, receiptRef: effectiveReceiptRef }));
+      setPendingReceiptText('');
+    }
     setSaving(true);
     try {
       const payload: DonationInput = isGoodsEdit
@@ -174,13 +199,14 @@ export function DonationModal({
             type: 'cash',
             paymentType: form.paymentType,
             amount: form.amount,
-            receiptRef: form.receiptRef,
+            receiptRef: effectiveReceiptRef,
             notes: form.notes,
           };
 
       await onSubmitDonation(payload, addAnother);
       if (addAnother) {
         setForm((prev) => resetForSaveAndAddAnother(prev));
+        setPendingReceiptText('');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save donation.');
@@ -203,7 +229,13 @@ export function DonationModal({
           <h2 id="donation-modal-title" class="text-base font-bold text-slate-900 dark:text-slate-100">
             {title}
           </h2>
-          <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            aria-label="Close"
+            class={ui.btnGhost}
+          >
             <IconClose />
           </button>
         </div>
@@ -254,6 +286,9 @@ export function DonationModal({
                   <input
                     type="text"
                     value={form.itemName}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setTypeaheadOpen(false);
+                    }}
                     onInput={(e) => {
                       setSelectedCatalogItem(null);
                       setTypeaheadOpen(true);
@@ -517,6 +552,8 @@ export function DonationModal({
                 value={form.receiptRef}
                 onChange={(nextRef) => setForm((prev) => ({ ...prev, receiptRef: nextRef }))}
                 onError={setError}
+                manualText={pendingReceiptText}
+                onManualTextChange={setPendingReceiptText}
               />
 
               <div>
@@ -542,7 +579,7 @@ export function DonationModal({
             </span>
           </div>
           <div class="flex flex-wrap items-center justify-end gap-2">
-            <button type="button" onClick={onClose} class={ui.btnSecondary}>
+            <button type="button" disabled={saving} onClick={onClose} class={ui.btnSecondary}>
               Cancel
             </button>
             {mode === 'add-cash' && (

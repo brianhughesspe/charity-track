@@ -47,6 +47,7 @@ export function AdminPanel({
   const [promotingId, setPromotingId] = useState<string | null>(null);
   const [promoteDraft, setPromoteDraft] = useState<CatalogPromoteDraft | null>(null);
   const [promoteError, setPromoteError] = useState('');
+  const [promotingBusy, setPromotingBusy] = useState(false);
   const [showLevel4, setShowLevel4] = useState(false);
 
   const [baseYear, setBaseYear] = useState(2025);
@@ -56,6 +57,12 @@ export function AdminPanel({
   const [cpiPreview, setCpiPreview] = useState<CpiPreviewResult | null>(null);
   const [cpiBusy, setCpiBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [statusKind, setStatusKind] = useState<'success' | 'error'>('success');
+
+  const setStatus = (msg: string, kind: 'success' | 'error' = 'success') => {
+    setStatusKind(kind);
+    setStatusMsg(msg);
+  };
 
   const catalogTree = useMemo(() => buildCatalogTree(catalog), [catalog]);
 
@@ -67,7 +74,7 @@ export function AdminPanel({
         onSuggestionsCountChanged(list.length);
       })
       .catch((err) => {
-        setStatusMsg(err instanceof Error ? err.message : 'Failed to load suggestions.');
+        setStatus(err instanceof Error ? err.message : 'Failed to load suggestions.', 'error');
       })
       .finally(() => setLoadingSugs(false));
   }, [token]);
@@ -78,10 +85,10 @@ export function AdminPanel({
     try {
       const res = await api.adminSetSignupsEnabled(token, next);
       onAllowSignupsChanged(res.allowSignups);
-      setStatusMsg(`New user sign-ups ${res.allowSignups ? 'enabled' : 'paused'}.`);
+      setStatus(`New user sign-ups ${res.allowSignups ? 'enabled' : 'paused'}.`, 'success');
     } catch (err) {
       setSignups(prev);
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to update sign-up setting.');
+      setStatus(err instanceof Error ? err.message : 'Failed to update sign-up setting.', 'error');
     }
   };
 
@@ -105,23 +112,38 @@ export function AdminPanel({
     action: 'promote' | 'dismiss',
     payload?: PromoteSuggestionPayload
   ) => {
+    if (action === 'promote') {
+      setPromotingBusy(true);
+      setPromoteError('');
+      try {
+        await api.adminResolveSuggestion(token, s.suggestionId, 'promote', payload);
+        setSuggestions((cur) => {
+          const next = cur.filter((x) => x.suggestionId !== s.suggestionId);
+          onSuggestionsCountChanged(next.length);
+          return next;
+        });
+        if (promotingId === s.suggestionId) closePromoteEditor();
+        onCatalogMutated();
+        setStatus(`Promoted "${payload?.itemName || s.itemName}" to Valuation Guide.`, 'success');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to promote suggestion.';
+        setPromoteError(msg);
+        setStatus(msg, 'error');
+      } finally {
+        setPromotingBusy(false);
+      }
+      return;
+    }
+
     setSuggestions((cur) => {
       const next = cur.filter((x) => x.suggestionId !== s.suggestionId);
       onSuggestionsCountChanged(next.length);
       return next;
     });
     if (promotingId === s.suggestionId) closePromoteEditor();
-    setStatusMsg(
-      action === 'promote'
-        ? `Promoting "${payload?.itemName || s.itemName}" to Valuation Guide…`
-        : `Dismissed "${s.itemName}".`
-    );
+    setStatus(`Dismissed "${s.itemName}".`, 'success');
     try {
-      await api.adminResolveSuggestion(token, s.suggestionId, action, payload);
-      if (action === 'promote') {
-        onCatalogMutated();
-        setStatusMsg(`Promoted "${payload?.itemName || s.itemName}" to Valuation Guide.`);
-      }
+      await api.adminResolveSuggestion(token, s.suggestionId, 'dismiss');
     } catch (err) {
       setSuggestions((cur) => {
         if (cur.some((x) => x.suggestionId === s.suggestionId)) return cur;
@@ -129,7 +151,7 @@ export function AdminPanel({
         onSuggestionsCountChanged(restored.length);
         return restored;
       });
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to update suggestion.');
+      setStatus(err instanceof Error ? err.message : 'Failed to dismiss suggestion.', 'error');
     }
   };
 
@@ -156,7 +178,7 @@ export function AdminPanel({
       const res = await api.adminPreviewCpiRefresh(token, baseYear, targetYear, excludes, pct);
       setCpiPreview(res);
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to preview CPI-U refresh.');
+      setStatus(err instanceof Error ? err.message : 'Failed to preview CPI-U refresh.', 'error');
     } finally {
       setCpiBusy(false);
     }
@@ -170,9 +192,9 @@ export function AdminPanel({
       const res = await api.adminApplyCpiRefresh(token, cpiPreview.items, appliedYear);
       onCatalogMutated();
       setCpiPreview(null);
-      setStatusMsg(`Updated ${res.updatedCount} Valuation Guide items with CPI-${appliedYear}.`);
+      setStatus(`Updated ${res.updatedCount} Valuation Guide items with CPI-${appliedYear}.`, 'success');
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to apply CPI-U refresh.');
+      setStatus(err instanceof Error ? err.message : 'Failed to apply CPI-U refresh.', 'error');
     } finally {
       setCpiBusy(false);
     }
@@ -279,6 +301,7 @@ export function AdminPanel({
           <div class="space-y-1.5">
             <label class={ui.label}>Subcategory 1 (optional)</label>
             <select
+              disabled={!resolvedCat}
               value={draft.sub1}
               onChange={(e) => {
                 const val = (e.target as HTMLSelectElement).value;
@@ -442,6 +465,7 @@ export function AdminPanel({
           <div class="flex items-center gap-2">
             <button
               type="button"
+              disabled={promotingBusy}
               onClick={closePromoteEditor}
               class={`${ui.btnSecondary} !px-2.5 !py-1 !text-xs`}
             >
@@ -449,10 +473,11 @@ export function AdminPanel({
             </button>
             <button
               type="button"
+              disabled={promotingBusy}
               onClick={() => handleConfirmPromote(s)}
               class={`${ui.btnPrimary} !px-3 !py-1 !text-xs`}
             >
-              Confirm & Promote
+              {promotingBusy ? 'Promoting…' : 'Confirm & Promote'}
             </button>
           </div>
         </div>
@@ -461,17 +486,26 @@ export function AdminPanel({
   };
 
   return (
-    <div class={ui.modalBackdrop}>
+    <div
+      class={ui.modalBackdrop}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="admin-panel-title"
+    >
       <div class={`${ui.modalPanel} max-w-3xl`}>
         <div class={ui.modalHeader}>
-          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">Admin Panel</h2>
+          <h2 id="admin-panel-title" class="text-base font-bold text-slate-900 dark:text-slate-100">
+            Admin Panel
+          </h2>
           <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
             <IconClose />
           </button>
         </div>
 
         <div class={`${ui.modalBody} space-y-6`}>
-          {statusMsg && <div class={ui.alertSuccess}>{statusMsg}</div>}
+          {statusMsg && (
+            <div class={statusKind === 'error' ? ui.alertError : ui.alertSuccess}>{statusMsg}</div>
+          )}
 
           {/* Access control */}
           <section class={`${ui.surfaceSubtle} p-4 flex items-center justify-between gap-4`}>
@@ -506,7 +540,7 @@ export function AdminPanel({
                   const isPromoting = promotingId === s.suggestionId && promoteDraft !== null;
                   return (
                     <div key={s.suggestionId} class="px-4 py-3">
-                      <div class="flex items-center justify-between gap-3">
+                      <div class="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                         <div class="min-w-0">
                           <div class="text-sm font-semibold text-slate-900 dark:text-slate-100">
                             {s.itemName}

@@ -57,9 +57,13 @@ export function inferDefaultCatalogPlacement(
     (c) => c.toLowerCase() === suggestedCat.toLowerCase()
   );
 
-  // Try closest catalog item by full query or individual tokens (>2 chars)
+  const searchPool = exactCatMatch
+    ? catalog.filter((c) => c.category.toLowerCase() === exactCatMatch.toLowerCase())
+    : catalog;
+
+  // Try closest catalog item by full query or individual tokens (>=3 chars)
   let bestItem: CatalogItem | null = null;
-  const fullHits = searchCatalogItems(catalog, suggestion.itemName, 1);
+  const fullHits = searchCatalogItems(searchPool, suggestion.itemName, 1);
   if (fullHits.length > 0) {
     bestItem = fullHits[0];
   } else {
@@ -69,7 +73,7 @@ export function inferDefaultCatalogPlacement(
       .split(/\s+/)
       .filter((t) => t.length >= 3);
     for (let i = tokens.length - 1; i >= 0; i--) {
-      const hits = searchCatalogItems(catalog, tokens[i], 1);
+      const hits = searchCatalogItems(searchPool, tokens[i], 1);
       if (hits.length > 0) {
         bestItem = hits[0];
         break;
@@ -104,8 +108,8 @@ export function inferDefaultCatalogPlacement(
     newSub2: '',
     sub3,
     newSub3: '',
-    highValueStr: formatCurrencyValue(suggestion.suggestedHigh),
-    mediumValueStr: formatCurrencyValue(suggestion.suggestedMedium),
+    highValueStr: suggestion.suggestedHigh > 0 ? formatCurrencyValue(suggestion.suggestedHigh) : '',
+    mediumValueStr: suggestion.suggestedMedium > 0 ? formatCurrencyValue(suggestion.suggestedMedium) : '',
   };
 }
 
@@ -132,8 +136,18 @@ export function buildPromotePayload(
 
   const high = parseCurrencyDraft(draft.highValueStr);
   const medium = parseCurrencyDraft(draft.mediumValueStr);
-  if (high === null || high <= 0 || medium === null || medium <= 0) {
-    return { valid: false, error: 'High and Medium FMV values must be positive dollar amounts.' };
+  if (
+    high === null ||
+    round2(high) < 0.01 ||
+    round2(high) > 100000 ||
+    medium === null ||
+    round2(medium) < 0.01 ||
+    round2(medium) > 100000
+  ) {
+    return {
+      valid: false,
+      error: 'High and Medium FMV values must be between $0.01 and $100,000.00.',
+    };
   }
 
   const payload: PromoteSuggestionPayload = {

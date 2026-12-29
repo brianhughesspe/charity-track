@@ -109,5 +109,71 @@ describe('catalogPromote helpers', () => {
       mediumValueStr: '',
     });
     expect(bad.valid).toBe(false);
+
+    // Clears sub2/sub3 when sub1 is empty
+    const cleared = buildPromotePayload({
+      itemName: 'Desk',
+      category: 'Furniture',
+      newCategory: '',
+      sub1: '',
+      newSub1: '',
+      sub2: 'Desks',
+      newSub2: '',
+      sub3: 'Wood',
+      newSub3: '',
+      highValueStr: '50',
+      mediumValueStr: '25',
+    });
+    expect(cleared.valid).toBe(true);
+    if (cleared.valid) {
+      expect(cleared.payload.sub2).toBe('');
+      expect(cleared.payload.sub3).toBe('');
+    }
+
+    // Rejects empty itemName and sub-cent FMV
+    expect(
+      buildPromotePayload({
+        itemName: '   ',
+        category: 'Furniture',
+        newCategory: '',
+        sub1: '',
+        newSub1: '',
+        sub2: '',
+        newSub2: '',
+        sub3: '',
+        newSub3: '',
+        highValueStr: '50',
+        mediumValueStr: '25',
+      }).valid
+    ).toBe(false);
+    expect(
+      buildPromotePayload({
+        itemName: 'Desk',
+        category: 'Furniture',
+        newCategory: '',
+        sub1: '',
+        newSub1: '',
+        sub2: '',
+        newSub2: '',
+        sub3: '',
+        newSub3: '',
+        highValueStr: '0.001',
+        mediumValueStr: '25',
+      }).valid
+    ).toBe(false);
+  });
+
+  it('scopes subcategory inference to exactCatMatch and handles NEW_OPTION_SENTINEL in getSubOptionsAtPath', () => {
+    const inferred = inferDefaultCatalogPlacement(
+      CATALOG,
+      makeSug({ itemName: 'Office Desk Shirt', suggestedCategory: 'Clothing', suggestedHigh: 0, suggestedMedium: 0 })
+    );
+    expect(inferred.category).toBe('Clothing');
+    expect(inferred.sub1).toBe("Men's");
+    expect(inferred.highValueStr).toBe('');
+    expect(inferred.mediumValueStr).toBe('');
+
+    const tree = buildCatalogTree(CATALOG);
+    expect(getSubOptionsAtPath(tree, [NEW_OPTION_SENTINEL])).toEqual([]);
   });
 });

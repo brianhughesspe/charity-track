@@ -56,6 +56,7 @@ export function ReceiptViewerModal({
     setError('');
     setBlobUrl('');
     setPdfBytes(null);
+    setFilename(parsed.label || 'receipt');
     api
       .receiptGetFile(token, donation.donationId, receiptIndex)
       .then((res) => {
@@ -101,11 +102,19 @@ export function ReceiptViewerModal({
   const isPdfBlob = mimeType === 'application/pdf';
 
   return (
-    <div class={ui.modalBackdrop}>
+    <div
+      class={ui.modalBackdrop}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="receipt-viewer-title"
+    >
       <div class={`${ui.modalPanel} max-w-4xl`}>
         <div class={ui.modalHeader}>
           <div class="min-w-0">
-            <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+            <h2
+              id="receipt-viewer-title"
+              class="text-sm font-bold text-slate-900 dark:text-slate-100 truncate"
+            >
               {filename}
             </h2>
             <p class="text-xs text-slate-500 dark:text-slate-400 truncate">

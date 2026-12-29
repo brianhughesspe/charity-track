@@ -423,4 +423,73 @@ describe('Drive receipt upload, scoping, and cleanup', () => {
     handleDonationSaveBatch(adminToken, [], [batch.saved[1].donationId], deps);
     expect(drive.files.get(r1.fileId)?.trashed).toBe(true);
   });
+
+  it('rejects negative/float/NaN receiptIndex, empty receiptRef, and preserves receipts moved to another row in the same batch or shared across cash & goods', () => {
+    const ss = new FakeSpreadsheet();
+    const drive = new FakeDrive();
+    const props: PropertyStore = {
+      getProperty: (k) => (k === 'SESSION_SECRET' ? 'test-secret-32-chars-minimum-1234' : null),
+      setProperty: () => {},
+    };
+    const cache: CacheLike = { get: () => null, put: () => {}, remove: () => {} };
+    ensureSchema(ss, 'brian.hughesspe@gmail.com', '2026-01-01T00:00:00Z');
+    const adminUid = String(ss.getSheetByName(TAB_NAMES.USERS)!.rows[1][0]);
+    const hmac = (data: string, secret: string) =>
+      new Uint8Array(crypto.createHmac('sha256', secret).update(data).digest());
+    const nowMs = Date.parse('2026-12-28T17:00:00Z');
+    const adminToken = signSessionToken(
+      { uid: adminUid, email: 'brian.hughesspe@gmail.com', name: 'Brian', role: 'admin', tv: 1, exp: nowMs + 86400_000 },
+      'test-secret-32-chars-minimum-1234',
+      hmac
+    );
+    const deps: ApiDeps = {
+      ss, props, cache, hmac, drive,
+      nowMs: () => nowMs,
+      getLock: () => ({ waitLock: () => {}, releaseLock: () => {} }),
+    };
+
+    const charity = handleCharitySave(adminToken, { name: 'Goodwill' }, deps);
+    const r1 = handleReceiptUpload(
+      adminToken,
+      { filename: 'shared.pdf', mimeType: 'application/pdf', base64Data: Buffer.from('%PDF').toString('base64') },
+      deps
+    );
+    const noRec = handleDonationSave(
+      adminToken,
+      { charityId: charity.charityId, donationDate: '2026-06-10', type: 'cash', amount: 10, paymentType: 'Cash' },
+      deps
+    );
+    expect(() => handleReceiptGetFile(adminToken, noRec.donationId, 0, deps)).toThrow(/NOT_FOUND/);
+
+    const goodsA = handleDonationSave(
+      adminToken,
+      { charityId: charity.charityId, donationDate: '2026-06-10', type: 'goods', itemName: 'Shirt', quality: 'High', quantity: 1, unitFmv: 12, receiptRef: r1.receiptRef, batchId: 'b1' },
+      deps
+    );
+    expect(() => handleReceiptGetFile(adminToken, goodsA.donationId, -1, deps)).toThrow(/NOT_FOUND/);
+    expect(() => handleReceiptGetFile(adminToken, goodsA.donationId, 1.5, deps)).toThrow(/NOT_FOUND/);
+    expect(() => handleReceiptGetFile(adminToken, goodsA.donationId, Number.NaN, deps)).toThrow(/NOT_FOUND/);
+
+    // Same batch deletes goodsA AND creates goodsB referencing r1 -> r1 must NOT be trashed
+    const swapped = handleDonationSaveBatch(
+      adminToken,
+      [{ charityId: charity.charityId, donationDate: '2026-06-10', type: 'goods', itemName: 'Coat', quality: 'High', quantity: 1, unitFmv: 40, receiptRef: r1.receiptRef, batchId: 'b1' }],
+      [goodsA.donationId],
+      deps
+    );
+    expect(drive.files.get(r1.fileId)?.trashed).toBe(false);
+
+    // Cross-type refcount: cash row also references r1 -> deleting goodsB keeps r1 untrashed
+    const cashRow = handleDonationSave(
+      adminToken,
+      { charityId: charity.charityId, donationDate: '2026-06-10', type: 'cash', amount: 50, paymentType: 'Card', receiptRef: r1.receiptRef },
+      deps
+    );
+    handleDonationDelete(adminToken, swapped.saved[0].donationId, deps);
+    expect(drive.files.get(r1.fileId)?.trashed).toBe(false);
+
+    // Deleting the final cash row trashes r1
+    handleDonationDelete(adminToken, cashRow.donationId, deps);
+    expect(drive.files.get(r1.fileId)?.trashed).toBe(true);
+  });
 });

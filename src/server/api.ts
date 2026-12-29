@@ -581,10 +581,17 @@ export function handleDonationSaveBatch(
   });
 
   const deleteIdSet = new Set(safeDeleteIds);
+  const seenUpdateIds = new Set<string>();
   for (const item of validatedList) {
-    if (item.sanitized.donationId && deleteIdSet.has(item.sanitized.donationId)) {
+    const id = item.sanitized.donationId;
+    if (!id) continue;
+    if (deleteIdSet.has(id)) {
       throw new Error('VALIDATION_ERROR: A donation cannot be both updated and deleted in the same batch.');
     }
+    if (seenUpdateIds.has(id)) {
+      throw new Error('VALIDATION_ERROR: Duplicate donationId in batch.');
+    }
+    seenUpdateIds.add(id);
   }
 
   const ss = deps.ss ?? getActiveSpreadsheet();
@@ -980,11 +987,10 @@ export function handleReceiptGetFile(
     throw new Error('FORBIDDEN: You cannot view another user’s receipt.');
   }
   const refs = parseReceiptRefs(donation.receiptRef);
-  const idx = Number.isInteger(receiptIndex) ? receiptIndex : 0;
-  if (idx < 0 || idx >= refs.length) {
+  if (!Number.isInteger(receiptIndex) || receiptIndex < 0 || receiptIndex >= refs.length) {
     throw new Error('NOT_FOUND: Receipt not found on this donation.');
   }
-  return downloadReceiptFromDrive(refs[idx].raw, user, deps.drive);
+  return downloadReceiptFromDrive(refs[receiptIndex].raw, user, deps.drive);
 }
 
 export function handleAdminSetSignupsEnabled(
@@ -1047,21 +1053,47 @@ export function handleAdminResolveSuggestion(
             .setValues([['Effective High', 'Effective Medium', 'Active', 'Last Updated']]);
         }
 
-        const category = sanitizeSheetCell(payload?.category || existing.suggestedCategory || 'General');
+        const hasExplicitCategory = payload?.category !== undefined;
+        const trimmedPayloadCategory =
+          typeof payload?.category === 'string' ? payload.category.trim() : '';
+        if (hasExplicitCategory && !trimmedPayloadCategory) {
+          throw new Error('VALIDATION_ERROR: Category cannot be empty.');
+        }
+        const category = sanitizeSheetCell(
+          trimmedPayloadCategory || (existing.suggestedCategory || '').trim() || 'General'
+        );
+        if (!category) {
+          throw new Error('VALIDATION_ERROR: Category is required.');
+        }
+
+        const hasExplicitItemName = payload?.itemName !== undefined;
+        const trimmedPayloadItem =
+          typeof payload?.itemName === 'string' ? payload.itemName.trim() : '';
+        if (hasExplicitItemName && !trimmedPayloadItem) {
+          throw new Error('VALIDATION_ERROR: Item name cannot be empty.');
+        }
+        const itemName = sanitizeSheetCell(trimmedPayloadItem || (existing.itemName || '').trim());
+        if (!itemName) {
+          throw new Error('VALIDATION_ERROR: Item name is required.');
+        }
+
         const rawSub1 = sanitizeSheetCell(payload?.sub1 || '');
         const rawSub2 = sanitizeSheetCell(payload?.sub2 || '');
         const rawSub3 = sanitizeSheetCell(payload?.sub3 || '');
         const sub1 = rawSub1 || category;
         const sub2 = rawSub2 || sub1;
         const sub3 = rawSub3 || sub2;
-        const itemName = sanitizeSheetCell(payload?.itemName || existing.itemName);
+
         const rawHigh = Number(payload?.highValue ?? existing.suggestedHigh);
         const rawMedium = Number(payload?.mediumValue ?? existing.suggestedMedium);
-        if (!Number.isFinite(rawHigh) || rawHigh <= 0 || !Number.isFinite(rawMedium) || rawMedium <= 0) {
+        if (!Number.isFinite(rawHigh) || !Number.isFinite(rawMedium)) {
           throw new Error('VALIDATION_ERROR: Promoted High and Medium values must be positive numbers.');
         }
         const high = round2(rawHigh);
         const medium = round2(rawMedium);
+        if (high < 0.01 || high > 100000 || medium < 0.01 || medium > 100000) {
+          throw new Error('VALIDATION_ERROR: Promoted High and Medium values must be between $0.01 and $100,000.');
+        }
 
         appendTableRow(vgSheet, [
           category,

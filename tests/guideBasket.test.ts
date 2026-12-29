@@ -11,6 +11,7 @@ import {
   removeBasketLine,
   setBasketLineCondition,
   setBasketLineFmv,
+  setBasketLineNotes,
   stepCheckoutItemQty,
   stepGuideCatalogTier,
 } from '../src/client/guideBasket';
@@ -175,5 +176,87 @@ describe('guideBasket state logic', () => {
     expect(hasBasketConflict(unassigned, 'c1', null)).toBe(false);
     // Opening an existing basket for edit while unassigned new basket has items IS a conflict
     expect(hasBasketConflict(unassigned, 'c1', 'batch-1')).toBe(true);
+  });
+
+  it('keeps saved row at qty=0 when stepped down from Guide, reuses donationId on +1, and decrements active line when a 0-qty line precedes it', () => {
+    const existingRows: DonationRecord[] = [
+      {
+        donationId: 'd-saved', userId: 'u1', taxYear: 2026, charityId: 'c1',
+        donationDate: '2026-12-28', type: 'goods', itemName: "Men's Dress Shirt", category: 'Clothing',
+        quality: 'High', quantity: 1, unitFmv: 12, paymentType: '',
+        receiptRef: '', totalValue: 12, notes: '', sourceKey: '',
+        batchId: '', createdAt: '2026-12-28T10:00:00Z', updatedAt: '2026-12-28T10:00:00Z',
+      },
+    ];
+    let b = loadBasketFromExistingDropOff(existingRows, [SHIRT, TABLE], 'generated-batch', 'legacy:c1|2026-12-28|');
+    // Reopening same legacy basket via editingSourceKey has no conflict
+    expect(hasBasketConflict(b, 'c1', 'legacy:c1|2026-12-28|')).toBe(false);
+
+    // Stepping down saved row on Guide keeps it at qty 0 with donationId intact
+    b = stepGuideCatalogTier(b, SHIRT, 'High', -1);
+    expect(b.items).toHaveLength(1);
+    expect(b.items[0].quantity).toBe(0);
+    expect(b.items[0].donationId).toBe('d-saved');
+
+    // Stepping back up reuses the same donationId instead of creating a duplicate
+    b = stepGuideCatalogTier(b, SHIRT, 'High', 1);
+    expect(b.items).toHaveLength(1);
+    expect(b.items[0].quantity).toBe(1);
+    expect(b.items[0].donationId).toBe('d-saved');
+
+    // If a 0-qty saved line precedes an active line for the same (rowIndex, tier), stepping -1 decrements the active line
+    const withZeroFirst: typeof b = {
+      ...b,
+      items: [
+        { ...b.items[0], quantity: 0 },
+        { ...b.items[0], lineId: 'second-active', donationId: undefined, quantity: 2 },
+      ],
+    };
+    const decremented = stepGuideCatalogTier(withZeroFirst, SHIRT, 'High', -1);
+    expect(decremented.items[0].quantity).toBe(0);
+    expect(decremented.items[1].quantity).toBe(1);
+  });
+
+  it('handles deleting all lines, setBasketLineNotes, custom items, and category-disambiguated catalog matches', () => {
+    const tableKitchen: CatalogItem = {
+      ...TABLE,
+      rowIndex: 21,
+      category: 'Kitchen',
+      effectiveHigh: 90,
+      effectiveMedium: 45,
+    };
+    const existingRows: DonationRecord[] = [
+      {
+        donationId: 'd-k', userId: 'u1', taxYear: 2026, charityId: 'c1',
+        donationDate: '2026-12-28', type: 'goods', itemName: 'End Table', category: 'Kitchen',
+        quality: 'High', quantity: 1, unitFmv: 90, paymentType: '',
+        receiptRef: '', totalValue: 90, notes: '', sourceKey: '',
+        batchId: 'b-cat', createdAt: '', updatedAt: '',
+      },
+      {
+        donationId: 'd-custom', userId: 'u1', taxYear: 2026, charityId: 'c1',
+        donationDate: '2026-12-28', type: 'goods', itemName: 'Vintage Ukulele', category: '',
+        quality: 'High', quantity: 1, unitFmv: 35, paymentType: '',
+        receiptRef: 'r1.pdf', totalValue: 35, notes: '', sourceKey: '',
+        batchId: 'b-cat', createdAt: '', updatedAt: '',
+      },
+    ];
+    let b = loadBasketFromExistingDropOff(existingRows, [TABLE, tableKitchen], 'fb');
+    expect(b.items[0].catalogItem?.rowIndex).toBe(21);
+    expect(b.items[0].quality).toBe('High');
+    expect(b.items[1].catalogItem).toBeNull();
+    expect(b.items[1].isCustomItem).toBe(true);
+    expect(b.items[1].quality).toBe('Custom');
+    expect(b.receiptRef).toBe('r1.pdf');
+
+    b = setBasketLineNotes(b, b.items[0].lineId, 'Minor scratch');
+    expect(b.items[0].notes).toBe('Minor scratch');
+
+    // Removing all lines yields empty inputs and all originalDonationIds in deleteIds
+    b = removeBasketLine(b, b.items[0].lineId);
+    b = removeBasketLine(b, b.items[0].lineId);
+    const sync = buildBasketSyncPayload(b, 'unused');
+    expect(sync.inputs).toEqual([]);
+    expect(sync.deleteIds).toEqual(['d-k', 'd-custom']);
   });
 });
