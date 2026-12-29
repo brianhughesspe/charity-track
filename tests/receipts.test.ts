@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import crypto from 'node:crypto';
 import {
+  extractDriveFileIdFromUrl,
   formatDriveReceiptRef,
   parseReceiptRef,
   toDriveEmbedUrl,
@@ -26,29 +27,61 @@ import type { PropertyStore } from '../src/server/config';
 import type { CacheLike } from '../src/server/catalog';
 import { FakeSpreadsheet } from './sheets.test';
 
+function makeIter<T>(items: T[]) {
+  let i = 0;
+  return {
+    hasNext: () => i < items.length,
+    next: () => items[i++],
+  };
+}
+
 class FakeDrive implements DriveServiceLike {
-  files = new Map<string, { name: string; mime: string; bytes: number[]; trashed: boolean }>();
+  files = new Map<
+    string,
+    { name: string; mime: string; bytes: number[]; trashed: boolean; parentFolder?: DriveFolderLike }
+  >();
   nextId = 1;
 
-  private makeFolder(): DriveFolderLike {
+  private makeFolder(name: string, parent?: DriveFolderLike): DriveFolderLike {
+    const children = new Map<string, DriveFolderLike>();
     const folder: DriveFolderLike = {
-      getFoldersByName: () => ({ hasNext: () => false, next: () => folder }),
-      createFolder: () => folder,
+      getName: () => name,
+      getParents: () => makeIter(parent ? [parent] : []),
+      getFoldersByName: (childName: string) => {
+        const hit = children.get(childName);
+        return makeIter(hit ? [hit] : []);
+      },
+      createFolder: (childName: string) => {
+        const created = this.makeFolder(childName, folder);
+        children.set(childName, created);
+        return created;
+      },
       createFile: (blob: unknown) => {
         const b = blob as { bytes: number[]; mime: string; name: string };
         const id = `file-${this.nextId++}`;
-        this.files.set(id, { name: b.name, mime: b.mime, bytes: b.bytes, trashed: false });
+        this.files.set(id, {
+          name: b.name,
+          mime: b.mime,
+          bytes: b.bytes,
+          trashed: false,
+          parentFolder: folder,
+        });
         return this.getFileById(id);
       },
     };
     return folder;
   }
-  getRootFoldersByName() {
-    const f = this.makeFolder();
-    return { hasNext: () => false, next: () => f };
+
+  private roots = new Map<string, DriveFolderLike>();
+
+  getRootFoldersByName(name: string) {
+    const hit = this.roots.get(name);
+    return makeIter(hit ? [hit] : []);
   }
-  createRootFolder() {
-    return this.makeFolder();
+  createRootFolder(name: string) {
+    const f = this.makeFolder(name);
+    this.roots.set(name, f);
+    return f;
   }
   getFileById(id: string): DriveFileLike {
     const entry = this.files.get(id);
@@ -57,6 +90,7 @@ class FakeDrive implements DriveServiceLike {
       getId: () => id,
       getName: () => entry.name,
       getMimeType: () => entry.mime,
+      getParents: () => makeIter(entry.parentFolder ? [entry.parentFolder] : []),
       getBlob: () => ({ getBytes: () => entry.bytes, getContentType: () => entry.mime }),
       setTrashed: (t: boolean) => {
         entry.trashed = t;
@@ -76,7 +110,7 @@ class FakeDrive implements DriveServiceLike {
 }
 
 describe('receiptRef helpers', () => {
-  it('formats and parses drive refs, URLs, and plain text', () => {
+  it('formats and parses drive refs, anchored Drive URLs, and plain text', () => {
     const ref = formatDriveReceiptRef('abc123', 'salvation_army.pdf');
     expect(ref).toBe('drive:abc123|salvation_army.pdf');
     expect(parseReceiptRef(ref)).toEqual({
@@ -89,6 +123,15 @@ describe('receiptRef helpers', () => {
     expect(toDriveEmbedUrl('https://drive.google.com/file/d/xyz987/view')).toBe(
       'https://drive.google.com/file/d/xyz987/preview'
     );
+    expect(
+      extractDriveFileIdFromUrl('https://drive.google.com/open?usp=sharing&id=abc_987')
+    ).toBe('abc_987');
+    expect(
+      extractDriveFileIdFromUrl('https://evil.example/?x=drive.google.com/file/d/xyz987/view')
+    ).toBeNull();
+    expect(
+      extractDriveFileIdFromUrl('https://evil.drive.google.com/file/d/xyz987/view')
+    ).toBeNull();
     expect(parseReceiptRef('20260217_DAFGiving360.pdf').kind).toBe('text');
   });
 });
@@ -114,7 +157,7 @@ describe('Drive receipt upload, scoping, and cleanup', () => {
     ).toThrow(/5 MB/);
   });
 
-  it('persists receipt on goods donation, enforces ownership on receiptGetFile, and trashes file on delete', () => {
+  it('enforces multi-user isolation on drive refs, Drive URLs, and trashing', () => {
     const ss = new FakeSpreadsheet();
     const drive = new FakeDrive();
     const props: PropertyStore = {
@@ -151,6 +194,7 @@ describe('Drive receipt upload, scoping, and cleanup', () => {
     };
 
     const charity = handleCharitySave(adminToken, { name: 'Salvation Army' }, deps);
+    const userBCharity = handleCharitySave(userBToken, { name: 'Goodwill' }, deps);
     const uploaded = handleReceiptUpload(
       adminToken,
       {
@@ -177,18 +221,85 @@ describe('Drive receipt upload, scoping, and cleanup', () => {
     );
     expect(goods.receiptRef).toBe(uploaded.receiptRef);
 
-    // Owner can view/download
+    // Owner can view/download their own uploaded receipt
     const downloaded = handleReceiptGetFile(adminToken, goods.donationId, deps);
     expect(downloaded.filename).toBe('dropoff_slip.jpg');
     expect(downloaded.mimeType).toBe('image/jpeg');
     expect(Buffer.from(downloaded.base64Data, 'base64').toString('utf8')).toBe('fake-jpeg-bytes');
 
-    // User B is blocked from viewing User A's receipt
+    // User B is blocked from viewing Admin's donation receipt
     expect(() => handleReceiptGetFile(userBToken, goods.donationId, deps)).toThrow(/FORBIDDEN/);
 
-    // Deleting donation trashes the Drive file
+    // User B forging Admin's drive:<fileId> on their own donation is STILL blocked by folder ownership check
+    const forgedDriveDonation = handleDonationSave(
+      userBToken,
+      {
+        charityId: userBCharity.charityId,
+        donationDate: '2026-06-02',
+        type: 'cash',
+        paymentType: 'Cash',
+        amount: 10,
+        receiptRef: uploaded.receiptRef,
+      },
+      deps
+    );
+    expect(() => handleReceiptGetFile(userBToken, forgedDriveDonation.donationId, deps)).toThrow(
+      /FORBIDDEN/
+    );
+
+    // Deleting User B's forged donation must NOT trash Admin's Drive file
+    handleDonationDelete(userBToken, forgedDriveDonation.donationId, deps);
+    expect(drive.files.get(uploaded.fileId)?.trashed).toBe(false);
+
+    // Pre-existing personal Drive file in owner's Drive
+    drive.files.set('1PersonalTaxReturnId', {
+      name: '2026_charity_receipt.pdf',
+      mime: 'application/pdf',
+      bytes: Array.from(Buffer.from('%PDF-1.7-test')),
+      trashed: false,
+    });
+    const driveUrl = 'https://drive.google.com/file/d/1PersonalTaxReturnId/view?usp=sharing';
+
+    // Non-admin user pasting owner's Drive URL is blocked from server-side streaming
+    const userBUrlDonation = handleDonationSave(
+      userBToken,
+      {
+        charityId: userBCharity.charityId,
+        donationDate: '2026-06-03',
+        type: 'cash',
+        paymentType: 'Cash',
+        amount: 20,
+        receiptRef: driveUrl,
+      },
+      deps
+    );
+    expect(() => handleReceiptGetFile(userBToken, userBUrlDonation.donationId, deps)).toThrow(
+      /FORBIDDEN/
+    );
+
+    // Admin/owner CAN stream their own linked Drive URL
+    const adminUrlDonation = handleDonationSave(
+      adminToken,
+      {
+        charityId: charity.charityId,
+        donationDate: '2026-06-03',
+        type: 'cash',
+        paymentType: 'Cash',
+        amount: 50,
+        receiptRef: driveUrl,
+      },
+      deps
+    );
+    const streamed = handleReceiptGetFile(adminToken, adminUrlDonation.donationId, deps);
+    expect(streamed.filename).toBe('2026_charity_receipt.pdf');
+    expect(streamed.mimeType).toBe('application/pdf');
+    expect(Buffer.from(streamed.base64Data, 'base64').toString('utf8')).toBe('%PDF-1.7-test');
+
+    // Deleting Admin's own donation trashes Admin's uploaded Drive file
     handleDonationDelete(adminToken, goods.donationId, deps);
     expect(drive.files.get(uploaded.fileId)?.trashed).toBe(true);
-    expect(() => downloadReceiptFromDrive('plain.pdf', drive)).toThrow(/NOT_FOUND/);
+    expect(() =>
+      downloadReceiptFromDrive('plain.pdf', { userId: adminUid, role: 'admin' }, drive)
+    ).toThrow(/NOT_FOUND/);
   });
 });

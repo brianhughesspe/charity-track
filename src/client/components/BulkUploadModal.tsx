@@ -165,7 +165,7 @@ export function BulkUploadModal({
           </button>
         </div>
 
-        <div class="p-5 space-y-4">
+        <div class={`${ui.modalBody} space-y-4`}>
           {error && <div class={ui.alertError}>{error}</div>}
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -240,14 +240,6 @@ export function BulkUploadModal({
                 placeholder={"Examples:\n3 men's dress shirts\nEnd Table x2\n4 hardcover books (medium)\nJeans, 2"}
                 class={`${ui.input} font-mono text-xs`}
               />
-              <div class="flex justify-end gap-2 pt-1">
-                <button type="button" onClick={onClose} class={ui.btnSecondary}>
-                  Cancel
-                </button>
-                <button type="button" onClick={handleMatch} class={ui.btnPrimary}>
-                  Auto-Match Items
-                </button>
-              </div>
             </div>
           ) : (
             <div class="space-y-3">
@@ -264,7 +256,7 @@ export function BulkUploadModal({
                 </button>
               </div>
 
-              <div class="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 max-h-[46vh] overflow-y-auto overscroll-contain">
+              <div class="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800">
                 {rows.map((r) => (
                   <div
                     key={r.id}
@@ -399,25 +391,39 @@ export function BulkUploadModal({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+        </div>
 
-              <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <div class="text-sm">
-                  <span class={ui.textMuted}>Batch Total: </span>
-                  <strong class={`${ui.textAccent} tabular-nums`}>{formatCurrency(batchTotal)}</strong>
-                </div>
-                <div class="flex gap-2">
-                  <button type="button" onClick={onClose} class={ui.btnSecondary}>
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving || includedRows.length === 0}
-                    onClick={handleSave}
-                    class={ui.btnPrimary}
-                  >
-                    {saving ? 'Saving…' : `Save ${includedRows.length} Item${includedRows.length === 1 ? '' : 's'}`}
-                  </button>
-                </div>
+        {/* Pinned footer */}
+        <div class={ui.modalFooter}>
+          {step === 'input' ? (
+            <div class="flex justify-end gap-2">
+              <button type="button" onClick={onClose} class={ui.btnSecondary}>
+                Cancel
+              </button>
+              <button type="button" onClick={handleMatch} class={ui.btnPrimary}>
+                Auto-Match Items
+              </button>
+            </div>
+          ) : (
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="text-sm">
+                <span class={ui.textMuted}>Batch Total: </span>
+                <strong class={`${ui.textAccent} tabular-nums`}>{formatCurrency(batchTotal)}</strong>
+              </div>
+              <div class="flex gap-2">
+                <button type="button" onClick={onClose} class={ui.btnSecondary}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || includedRows.length === 0}
+                  onClick={handleSave}
+                  class={ui.btnPrimary}
+                >
+                  {saving ? 'Saving…' : `Save ${includedRows.length} Item${includedRows.length === 1 ? '' : 's'}`}
+                </button>
               </div>
             </div>
           )}

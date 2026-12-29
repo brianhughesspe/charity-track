@@ -39,14 +39,22 @@ export const ui = {
     'inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition',
 
   // Modals (solid translucent backdrop — prevents GPU scroll flicker)
+  // Full-screen on mobile (< sm) with pinned header/footer + scrollable body; centered card on sm+
   modalBackdrop:
-    'fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4',
+    'fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-0 sm:p-4',
   modalBackdropNested:
-    'fixed inset-0 z-[60] bg-slate-950/60 flex items-center justify-center p-3 sm:p-4',
+    'fixed inset-0 z-[60] bg-slate-950/60 flex items-center justify-center p-0 sm:p-4',
+  modalBackdropDialog:
+    'fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4',
   modalPanel:
-    'w-full bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 max-h-[92vh] overflow-y-auto overscroll-contain',
+    'w-full h-[100dvh] sm:h-auto sm:max-h-[90dvh] bg-white dark:bg-slate-900 rounded-none sm:rounded-2xl shadow-xl border-0 sm:border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden',
+  modalPanelDialog:
+    'w-full bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 max-h-[90dvh] flex flex-col overflow-hidden',
   modalHeader:
-    'sticky top-0 z-10 flex items-center justify-between px-5 py-4 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800',
+    'shrink-0 flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800',
+  modalBody: 'flex-1 overflow-y-auto overscroll-contain min-h-0 p-4 sm:p-6',
+  modalFooter:
+    'shrink-0 px-4 sm:px-5 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800',
 
   // Badges & alerts
   badgeGoods:

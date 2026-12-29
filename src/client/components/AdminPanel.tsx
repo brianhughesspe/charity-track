@@ -64,16 +64,29 @@ export function AdminPanel({
   };
 
   const handleResolve = async (s: CatalogSuggestion, action: 'promote' | 'dismiss') => {
+    setSuggestions((cur) => {
+      const next = cur.filter((x) => x.suggestionId !== s.suggestionId);
+      onSuggestionsCountChanged(next.length);
+      return next;
+    });
+    setStatusMsg(
+      action === 'promote'
+        ? `Promoting "${s.itemName}" to Valuation Guide…`
+        : `Dismissed "${s.itemName}".`
+    );
     try {
       await api.adminResolveSuggestion(token, s.suggestionId, action);
-      const next = suggestions.filter((x) => x.suggestionId !== s.suggestionId);
-      setSuggestions(next);
-      onSuggestionsCountChanged(next.length);
       if (action === 'promote') {
         onCatalogMutated();
         setStatusMsg(`Promoted "${s.itemName}" to Valuation Guide.`);
       }
     } catch (err) {
+      setSuggestions((cur) => {
+        if (cur.some((x) => x.suggestionId === s.suggestionId)) return cur;
+        const restored = [s, ...cur];
+        onSuggestionsCountChanged(restored.length);
+        return restored;
+      });
       setStatusMsg(err instanceof Error ? err.message : 'Failed to update suggestion.');
     }
   };
@@ -122,7 +135,7 @@ export function AdminPanel({
           </button>
         </div>
 
-        <div class="p-5 sm:p-6 space-y-6">
+        <div class={`${ui.modalBody} space-y-6`}>
           {statusMsg && <div class={ui.alertSuccess}>{statusMsg}</div>}
 
           {/* Access control */}
@@ -289,6 +302,12 @@ export function AdminPanel({
               </div>
             )}
           </section>
+        </div>
+
+        <div class={`${ui.modalFooter} flex justify-end`}>
+          <button type="button" onClick={onClose} class={ui.btnSecondary}>
+            Done
+          </button>
         </div>
       </div>
     </div>

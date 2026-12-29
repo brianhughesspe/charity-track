@@ -448,7 +448,7 @@ export function handleDonationSave(
         };
         updateTableRow(donationsSheet, idx + 2, donationToRow(updated));
         if (existing.receiptRef && existing.receiptRef !== updated.receiptRef) {
-          trashDriveReceiptBestEffort(existing.receiptRef, deps.drive);
+          trashDriveReceiptBestEffort(existing.receiptRef, user.userId, deps.drive);
         }
         return updated;
       }
@@ -635,7 +635,7 @@ export function handleDonationSaveBatch(
         recordCustomItemSuggestion(ss, cs.name, cs.category, cs.fmv, user.userId, nowIso);
       }
       for (const oldRef of receiptsToTrash) {
-        trashDriveReceiptBestEffort(oldRef, deps.drive);
+        trashDriveReceiptBestEffort(oldRef, user.userId, deps.drive);
       }
 
       return { saved };
@@ -712,7 +712,7 @@ export function handleDonationDelete(
       }
       deleteTableRow(sheet, idx + 2);
       if (existing.receiptRef) {
-        trashDriveReceiptBestEffort(existing.receiptRef, deps.drive);
+        trashDriveReceiptBestEffort(existing.receiptRef, user.userId, deps.drive);
       }
       return { deleted: true };
     },
@@ -877,7 +877,7 @@ export function handleReceiptGetFile(
   if (donation.userId !== user.userId) {
     throw new Error('FORBIDDEN: You cannot view another user’s receipt.');
   }
-  return downloadReceiptFromDrive(donation.receiptRef, deps.drive);
+  return downloadReceiptFromDrive(donation.receiptRef, user, deps.drive);
 }
 
 export function handleAdminSetSignupsEnabled(
