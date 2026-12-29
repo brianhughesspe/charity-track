@@ -219,6 +219,11 @@ export const api = {
     ),
   adminToggleCatalogItemActive: (token: string, rowIndex: number, active: boolean) =>
     runRpc<{ rowIndex: number; active: boolean }>('adminToggleCatalogItemActive', token, rowIndex, active),
+  adminReloadCatalogCache: (token: string) =>
+    runRpc<{ catalogHash: string; activeCount: number; totalCount: number }>(
+      'adminReloadCatalogCache',
+      token
+    ),
   adminPreviewCpiRefresh: (
     token: string,
     baseYear: number,

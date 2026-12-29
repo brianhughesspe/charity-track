@@ -15,6 +15,7 @@ function makeCatalogItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
     sub2: 'Living Room',
     sub3: 'Living Room',
     path: ['Furniture', 'Living Room'],
+    displayCategory: '',
     item: 'End Table',
     highValue: 25,
     mediumValue: 18,

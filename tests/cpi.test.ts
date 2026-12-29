@@ -10,6 +10,7 @@ function makeCatalogItem(overrides: Partial<CatalogItem>): CatalogItem {
     sub2: '',
     sub3: '',
     path: [overrides.category ?? 'Clothing'],
+    displayCategory: overrides.displayCategory ?? '',
     item: overrides.item ?? 'Sweater',
     highValue: 15,
     mediumValue: 8,

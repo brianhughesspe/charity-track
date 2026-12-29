@@ -76,7 +76,7 @@ describe('client state helpers', () => {
     const items: CatalogItem[] = [
       {
         rowIndex: 2, category: 'Furniture', sub1: 'Living Room', sub2: 'Living Room', sub3: 'Tables',
-        path: ['Furniture', 'Living Room', 'Tables'], item: 'End Table',
+        path: ['Furniture', 'Living Room', 'Tables'], displayCategory: '', item: 'End Table',
         highValue: 25, mediumValue: 18, high2025: 30, medium2025: 20,
         effectiveHigh: 30, effectiveMedium: 20, active: true, lastUpdated: '2025-merge',
       },

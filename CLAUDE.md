@@ -13,6 +13,8 @@ Multi-user charitable donation tracker (`https://charitytrack.hughesplex.uk`) bu
 - FMV 2025 merge CLI: `npm run merge:fmv -- --dry-run` (or `--apply`)
 - Legacy history seed CLI: `npm run seed:legacy -- --dry-run` (or `--apply`)
 - AI comp refresh CLI: `GEMINI_API_KEY=... npm run refresh:valuations -- --category "<name>" --limit 25`
+- Annual/restructure catalog audit CLI: `npm run audit:catalog -- [--mode annual|restructure] [--category "<name>"] [--validate diffs/<file>.json]`
+- Backup-first catalog apply CLI: `npm run apply:catalog -- --plan diffs/<file>.json [--apply]`
 
 ## Architecture & Invariants
 

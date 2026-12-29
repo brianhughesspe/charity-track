@@ -99,6 +99,7 @@ export interface CatalogItem {
   sub2: string;
   sub3: string;
   path: string[]; // Deduplicated hierarchy path
+  displayCategory: string; // Concise display label (Col N), blank falls back to path
   item: string;
   highValue: number | null;
   mediumValue: number | null;
@@ -137,7 +138,7 @@ export interface PromoteSuggestionPayload {
   category?: string;
   sub1?: string;
   sub2?: string;
-  sub3?: string;
+  displayCategory?: string;
   itemName?: string;
   highValue?: number;
   mediumValue?: number;

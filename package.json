@@ -14,7 +14,9 @@
     "typecheck": "tsc --noEmit",
     "merge:fmv": "tsx scripts/merge-fmv-2025.ts",
     "seed:legacy": "tsx scripts/seed-legacy-history.ts",
-    "refresh:valuations": "tsx scripts/refresh-valuations.ts"
+    "refresh:valuations": "tsx scripts/refresh-valuations.ts",
+    "audit:catalog": "tsx scripts/audit-catalog.ts",
+    "apply:catalog": "tsx scripts/apply-catalog-audit.ts"
   },
   "dependencies": {
     "preact": "^10.25.4"

@@ -4,6 +4,7 @@ import { signSessionToken } from '../src/shared/authToken';
 import {
   formatDateYmd,
   handleAdminListSuggestions,
+  handleAdminReloadCatalogCache,
   handleAdminResolveSuggestion,
   handleAppBootstrap,
   handleCharitySave,
@@ -407,7 +408,7 @@ describe('CharityTrack API handlers', () => {
     expect(tripRows.find((d) => d.itemName === 'Shirt')?.quantity).toBe(4);
   });
 
-  it('writes category, sub1, sub2, and sub3 when promoting custom suggestions', () => {
+  it('writes category, sub1, sub2, blank sub3, and Col N Display Category when promoting custom suggestions', () => {
     const { deps, ss, adminToken } = setupTwoUsers();
     const charity = handleCharitySave(adminToken, { name: 'Goodwill' }, deps);
     handleDonationSave(
@@ -435,7 +436,6 @@ describe('CharityTrack API handlers', () => {
         category: 'Furniture',
         sub1: 'Office',
         sub2: 'Desks',
-        sub3: '',
         itemName: 'Standing Desk Converter',
         highValue: 65,
         mediumValue: 40,
@@ -444,9 +444,11 @@ describe('CharityTrack API handlers', () => {
     );
     const vg = ss.getSheetByName(TAB_NAMES.VALUATION_GUIDE)!;
     const row = vg.rows[vg.rows.length - 1];
-    expect(row.slice(0, 5)).toEqual(['Furniture', 'Office', 'Desks', 'Desks', 'Standing Desk Converter']);
+    expect(row.slice(0, 5)).toEqual(['Furniture', 'Office', 'Desks', '', 'Standing Desk Converter']);
     expect(row[9]).toBe(65);
     expect(row[10]).toBe(40);
+    expect(row[13]).toBe('Furniture');
+    expect(vg.rows[0][13]).toBe('Display Category');
   });
 
   it('rejects duplicate donationIds, overlap with deleteIds, >50 batch limits, and preserves batchId on undefined', () => {
@@ -621,5 +623,81 @@ describe('CharityTrack API handlers', () => {
         deps
       )
     ).toThrow(/0\.01/);
+
+    expect(() =>
+      handleAdminResolveSuggestion(
+        adminToken,
+        pending[0].suggestionId,
+        'promote',
+        {
+          category: 'Kitchen',
+          displayCategory: '   ',
+          itemName: 'Toaster Oven',
+          highValue: 20,
+          mediumValue: 12,
+        },
+        deps
+      )
+    ).toThrow(/display category/i);
+
+    expect(() =>
+      handleAdminResolveSuggestion(
+        adminToken,
+        pending[0].suggestionId,
+        'promote',
+        {
+          category: 'Kitchen',
+          sub1: 'Kitchen',
+          itemName: 'Toaster Oven',
+          highValue: 20,
+          mediumValue: 12,
+        },
+        deps
+      )
+    ).toThrow(/repeat category/i);
+
+    expect(() =>
+      handleAdminResolveSuggestion(
+        adminToken,
+        pending[0].suggestionId,
+        'promote',
+        {
+          category: 'Kitchen',
+          itemName: 'Toaster Oven',
+          highValue: 10,
+          mediumValue: 20,
+        },
+        deps
+      )
+    ).toThrow(/greater than or equal/i);
+  });
+
+  it('appBootstrap v2 catalogHash invalidates on item rename or Display Category change and adminReloadCatalogCache refreshes', () => {
+    const { deps, ss, adminToken, userBToken } = setupTwoUsers();
+    const first = handleAppBootstrap(adminToken, '', deps);
+    expect(first.catalogHash.startsWith('v2:')).toBe(true);
+    expect(first.catalog).toHaveLength(1);
+
+    // Non-admin cannot call adminReloadCatalogCache
+    expect(() => handleAdminReloadCatalogCache(userBToken, deps)).toThrow(/FORBIDDEN/);
+
+    // Edit item name and Col N Display Category directly on the sheet (same rowCount, prices, lastUpdated)
+    const vg = ss.getSheetByName(TAB_NAMES.VALUATION_GUIDE)!;
+    vg.rows[0][13] = 'Display Category';
+    vg.rows[1][4] = 'Side End Table';
+    vg.rows[1][13] = 'Furniture & Decor';
+
+    // Admin reloads cache explicitly
+    const reloaded = handleAdminReloadCatalogCache(adminToken, deps);
+    expect(reloaded.activeCount).toBe(1);
+    expect(reloaded.totalCount).toBe(1);
+    expect(reloaded.catalogHash).not.toBe(first.catalogHash);
+
+    // Bootstrap with old hash now returns the fresh catalog with updated name & displayCategory
+    const second = handleAppBootstrap(adminToken, first.catalogHash, deps);
+    expect(second.catalogHash).toBe(reloaded.catalogHash);
+    expect(second.catalog).toHaveLength(1);
+    expect(second.catalog![0].item).toBe('Side End Table');
+    expect(second.catalog![0].displayCategory).toBe('Furniture & Decor');
   });
 });

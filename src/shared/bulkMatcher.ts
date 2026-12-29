@@ -1,5 +1,5 @@
 import type { CatalogItem, GoodsQuality } from './types';
-import { formatCatalogPath } from './catalogTree';
+import { formatCatalogDisplayCategory } from './catalogTree';
 
 export interface ParsedBulkLine {
   rawLine: string;
@@ -178,11 +178,13 @@ export function matchBulkListToCatalog(
   catalog: CatalogItem[],
   defaultQuality: GoodsQuality = 'High'
 ): BulkMatchedRow[] {
-  const activeCatalog = catalog.filter((c) => c.active);
+  const activeCatalog = catalog.filter((c) => c.active !== false);
   const indexed = activeCatalog.map((item) => {
     const itemNorm = item.item.toLowerCase().trim();
     const itemTokens = new Set(tokenize(item.item));
-    const fullTokens = new Set(tokenize(`${item.path.join(' ')} ${item.item}`));
+    const fullTokens = new Set(
+      tokenize(`${item.displayCategory || ''} ${item.path.join(' ')} ${item.item}`)
+    );
     return { item, itemNorm, itemTokens, fullTokens };
   });
 
@@ -241,7 +243,7 @@ export function matchBulkListToCatalog(
         selectedItem: best.item,
         candidates: top,
         itemName: best.item.item,
-        category: formatCatalogPath(best.item),
+        category: formatCatalogDisplayCategory(best.item),
         unitFmv: fmv,
         included: true,
       };
@@ -259,7 +261,7 @@ export function matchBulkListToCatalog(
         selectedItem: best.item,
         candidates: top,
         itemName: best.item.item,
-        category: formatCatalogPath(best.item),
+        category: formatCatalogDisplayCategory(best.item),
         unitFmv: fmv,
         included: true,
       };

@@ -25,6 +25,7 @@ const GAS_EXPORTS = [
   'adminListSuggestions',
   'adminResolveSuggestion',
   'adminToggleCatalogItemActive',
+  'adminReloadCatalogCache',
   'adminPreviewCpiRefresh',
   'adminApplyCpiRefresh',
 ];

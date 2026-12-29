@@ -8,8 +8,8 @@ export interface CacheLike {
   remove(key: string): void;
 }
 
-const CACHE_META_KEY = 'catalog_v1_meta';
-const CACHE_CHUNK_PREFIX = 'catalog_v1_chunk_';
+const CACHE_META_KEY = 'catalog_v2_meta';
+const CACHE_CHUNK_PREFIX = 'catalog_v2_chunk_';
 const CACHE_TTL_SEC = 6 * 60 * 60; // 6 hours
 const MAX_CHUNK_CHARS = 45_000; // Safe margin under Apps Script 100 KB UTF-8 byte cap
 
@@ -45,7 +45,8 @@ type CompactCatalogRow = [
   number, // effectiveHigh
   number, // effectiveMedium
   number, // active (1 | 0)
-  string // lastUpdated
+  string, // lastUpdated
+  string // displayCategory
 ];
 
 function toCompact(item: CatalogItem): CompactCatalogRow {
@@ -64,6 +65,7 @@ function toCompact(item: CatalogItem): CompactCatalogRow {
     item.effectiveMedium,
     item.active ? 1 : 0,
     item.lastUpdated,
+    item.displayCategory,
   ];
 }
 
@@ -83,6 +85,7 @@ function fromCompact(row: CompactCatalogRow): CatalogItem {
     effectiveMedium,
     activeNum,
     lastUpdated,
+    displayCategory,
   ] = row;
   return {
     rowIndex,
@@ -91,6 +94,7 @@ function fromCompact(row: CompactCatalogRow): CatalogItem {
     sub2,
     sub3,
     path: normalizeCatalogPath(category, sub1, sub2, sub3),
+    displayCategory: typeof displayCategory === 'string' ? displayCategory : '',
     item,
     highValue,
     mediumValue,
@@ -108,7 +112,7 @@ export function readCatalogFromSheet(ss: SpreadsheetLike = getActiveSpreadsheet(
   if (!sheet) return [];
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
-  const numCols = Math.min(Math.max(sheet.getLastColumn(), 9), 13);
+  const numCols = Math.min(Math.max(sheet.getLastColumn(), 9), 14);
   const values = sheet.getRange(2, 1, lastRow - 1, numCols).getValues();
 
   const items: CatalogItem[] = [];
@@ -135,6 +139,7 @@ export function readCatalogFromSheet(ss: SpreadsheetLike = getActiveSpreadsheet(
 
     const active = numCols >= 12 ? parseBooleanDefaultTrue(row[11]) : true;
     const lastUpdated = numCols >= 13 ? String(row[12] ?? '').trim() : '';
+    const displayCategory = numCols >= 14 ? String(row[13] ?? '').trim() : '';
 
     items.push({
       rowIndex: i + 2,
@@ -143,6 +148,7 @@ export function readCatalogFromSheet(ss: SpreadsheetLike = getActiveSpreadsheet(
       sub2,
       sub3,
       path: normalizeCatalogPath(category, sub1, sub2, sub3),
+      displayCategory,
       item: itemName,
       highValue,
       mediumValue,

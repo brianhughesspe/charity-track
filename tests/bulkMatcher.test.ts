@@ -10,6 +10,7 @@ const SAMPLE_CATALOG: CatalogItem[] = [
     sub2: 'Shirts',
     sub3: 'Shirts',
     path: ['Clothing, Footwear & Accessories', "Men's Clothing", 'Shirts'],
+    displayCategory: '',
     item: 'Dress Shirt',
     highValue: 16,
     mediumValue: 10,
@@ -27,6 +28,7 @@ const SAMPLE_CATALOG: CatalogItem[] = [
     sub2: 'Living Room',
     sub3: 'Living Room',
     path: ['Furniture, Lighting & Home Decor', 'Furniture', 'Living Room'],
+    displayCategory: '',
     item: 'End Table',
     highValue: 25,
     mediumValue: 18,
@@ -44,6 +46,7 @@ const SAMPLE_CATALOG: CatalogItem[] = [
     sub2: 'Books',
     sub3: 'Books',
     path: ['Books, Movies & Music', 'Books'],
+    displayCategory: '',
     item: 'Hardcover',
     highValue: 10,
     mediumValue: 6,
@@ -97,5 +100,26 @@ Vintage Synthesizer`);
     expect(rows[3].confidence).toBe('custom');
     expect(rows[3].selectedItem).toBeNull();
     expect(rows[3].itemName).toBe('Vintage Synthesizer');
+  });
+
+  it('populates matched category with concise displayCategory and matches displayCategory tokens', () => {
+    const withDisplay = SAMPLE_CATALOG.map((item) =>
+      item.rowIndex === 2
+        ? {
+            ...item,
+            category: 'Home',
+            sub1: 'Kitchen',
+            sub2: '',
+            sub3: '',
+            path: ['Home', 'Kitchen'],
+            displayCategory: 'Small Appliances',
+            item: 'Air Fryer',
+          }
+        : item
+    );
+    const rows = matchBulkListToCatalog('Small Appliances Air Fryer', withDisplay, 'High');
+    expect(rows[0].selectedItem?.rowIndex).toBe(2);
+    expect(rows[0].category).toBe('Small Appliances');
+    expect(rows[0].confidence).toBe('matched');
   });
 });

@@ -7,7 +7,7 @@ import type {
 import {
   buildCatalogMatchIndex,
   findCatalogMatchForDonation,
-  formatCatalogPath,
+  formatCatalogDisplayCategory,
 } from '../shared/catalogTree';
 import { round2 } from '../shared/validation';
 import { normalizeYmdDate, todayIsoDate } from './state';
@@ -95,7 +95,7 @@ export function loadBasketFromExistingDropOff(
       expectedUpdatedAt: r.updatedAt,
       catalogItem: matched,
       itemName: r.itemName,
-      category: matched ? formatCatalogPath(matched) : rawCat,
+      category: matched ? formatCatalogDisplayCategory(matched) : rawCat,
       quality,
       quantity: r.quantity ?? 1,
       unitFmv: fmv,
@@ -235,7 +235,7 @@ export function stepGuideCatalogTier(
     lineId,
     catalogItem,
     itemName: catalogItem.item,
-    category: formatCatalogPath(catalogItem),
+    category: formatCatalogDisplayCategory(catalogItem),
     quality: tier,
     quantity: 1,
     unitFmv: fmv,

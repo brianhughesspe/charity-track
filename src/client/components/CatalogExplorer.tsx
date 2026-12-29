@@ -1,6 +1,10 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { CatalogItem } from '../../shared/types';
-import { buildCatalogTree, formatCatalogPath, searchCatalogItems } from '../../shared/catalogTree';
+import {
+  buildCatalogTree,
+  formatCatalogDisplayCategory,
+  searchCatalogItems,
+} from '../../shared/catalogTree';
 import {
   getGuideItemSummary,
   getGuideTierQuantity,
@@ -166,7 +170,7 @@ export function CatalogExplorer({
               </div>
               {showPath && (
                 <div class={`text-xs ${ui.textMuted} truncate`}>
-                  {formatCatalogPath(item)}
+                  {formatCatalogDisplayCategory(item)}
                 </div>
               )}
             </div>
@@ -213,7 +217,7 @@ export function CatalogExplorer({
           </div>
           {showPath && (
             <div class="text-xs text-slate-500 dark:text-slate-400 truncate">
-              {formatCatalogPath(item)}
+              {formatCatalogDisplayCategory(item)}
             </div>
           )}
         </div>

@@ -9,7 +9,7 @@ import type {
 import {
   buildCatalogMatchIndex,
   findCatalogMatchForDonation,
-  formatCatalogPath,
+  formatCatalogDisplayCategory,
   searchCatalogItems,
 } from '../../shared/catalogTree';
 import {
@@ -72,7 +72,7 @@ export function DonationModal({
   const [form, setForm] = useState<DonationFormState>(() => ({
     ...initialForm,
     category: selectedCatalogItem
-      ? formatCatalogPath(selectedCatalogItem)
+      ? formatCatalogDisplayCategory(selectedCatalogItem)
       : initialForm.category,
     unitFmv:
       initialForm.unitFmv !== ''
@@ -120,7 +120,7 @@ export function DonationModal({
     setForm((prev) => ({
       ...prev,
       itemName: item.item,
-      category: formatCatalogPath(item),
+      category: formatCatalogDisplayCategory(item),
       quality,
       unitFmv: formatCurrencyValue(fmv),
       isCustomItem: false,
@@ -349,7 +349,7 @@ export function DonationModal({
                             {item.item}
                           </div>
                           <div class={`text-[11px] ${ui.textMuted} truncate`}>
-                            {formatCatalogPath(item)}
+                            {formatCatalogDisplayCategory(item)}
                           </div>
                         </div>
                         <div class="text-right tabular-nums shrink-0">
@@ -367,7 +367,7 @@ export function DonationModal({
 
                 {selectedCatalogItem ? (
                   <p class={`text-[11px] ${ui.textAccent} mt-1 font-medium`}>
-                    Matched Valuation Guide: {formatCatalogPath(selectedCatalogItem)}
+                    Matched Valuation Guide: {formatCatalogDisplayCategory(selectedCatalogItem)}
                   </p>
                 ) : (
                   form.isCustomItem &&

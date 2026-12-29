@@ -11,6 +11,7 @@ import {
   handleAdminApplyCpiRefresh,
   handleAdminListSuggestions,
   handleAdminPreviewCpiRefresh,
+  handleAdminReloadCatalogCache,
   handleAdminResolveSuggestion,
   handleAdminSetSignupsEnabled,
   handleAdminToggleCatalogItemActive,
@@ -164,6 +165,7 @@ const RPC_DISPATCH: Record<string, (...args: unknown[]) => unknown> = {
     ),
   adminToggleCatalogItemActive: (token, rowIndex, active) =>
     adminToggleCatalogItemActive(String(token || ''), Number(rowIndex), Boolean(active)),
+  adminReloadCatalogCache: (token) => adminReloadCatalogCache(String(token || '')),
   adminPreviewCpiRefresh: (token, baseYear, targetYear, excludes, manualPct) =>
     adminPreviewCpiRefresh(
       String(token || ''),
@@ -289,6 +291,10 @@ export function adminResolveSuggestion(
 
 export function adminToggleCatalogItemActive(token: string, rowIndex: number, active: boolean) {
   return handleAdminToggleCatalogItemActive(token, rowIndex, active);
+}
+
+export function adminReloadCatalogCache(token: string) {
+  return handleAdminReloadCatalogCache(token);
 }
 
 export function adminPreviewCpiRefresh(

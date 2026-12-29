@@ -6,7 +6,7 @@ import type {
   GoodsQuality,
 } from '../../shared/types';
 import { matchBulkListToCatalog, type BulkMatchedRow } from '../../shared/bulkMatcher';
-import { formatCatalogPath } from '../../shared/catalogTree';
+import { formatCatalogDisplayCategory } from '../../shared/catalogTree';
 import { round2 } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
 import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
@@ -351,7 +351,7 @@ export function BulkUploadModal({
                                   confidence: 'matched',
                                   quality: q,
                                   itemName: picked.item,
-                                  category: formatCatalogPath(picked),
+                                  category: formatCatalogDisplayCategory(picked),
                                   unitFmv: nextFmv,
                                 });
                                 setFmvDrafts((prev) => ({
@@ -365,7 +365,7 @@ export function BulkUploadModal({
                         >
                           {r.candidates.map((c) => (
                             <option key={c.item.rowIndex} value={String(c.item.rowIndex)}>
-                              {c.item.item} — {c.item.path.slice(-2).join(' › ')} ($
+                              {c.item.item} — {formatCatalogDisplayCategory(c.item)} ($
                               {c.item.effectiveHigh.toFixed(2)})
                             </option>
                           ))}
