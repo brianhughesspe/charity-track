@@ -49,10 +49,11 @@ class FakeDrive implements DriveServiceLike {
   >();
   nextId = 1;
 
-  private makeFolder(name: string, parent?: DriveFolderLike): DriveFolderLike {
+  private makeFolder(name: string, parent?: DriveFolderLike, isRoot = false): DriveFolderLike {
     const children = new Map<string, DriveFolderLike>();
     const folder: DriveFolderLike = {
       getName: () => name,
+      isAppRoot: () => isRoot,
       getParents: () => makeIter(parent ? [parent] : []),
       getFoldersByName: (childName: string) => {
         const hit = children.get(childName);
@@ -86,7 +87,7 @@ class FakeDrive implements DriveServiceLike {
     return makeIter(hit ? [hit] : []);
   }
   createRootFolder(name: string) {
-    const f = this.makeFolder(name);
+    const f = this.makeFolder(name, undefined, true);
     this.roots.set(name, f);
     return f;
   }
@@ -519,6 +520,7 @@ describe('createDriveRestService (Drive v3 REST client)', () => {
 
     const http: BinaryHttpFetcher = {
       fetch(url, params = {}) {
+        expect(params.muteHttpExceptions).toBe(true);
         const method = String(params.method || 'get').toLowerCase();
         const headers = (params.headers || {}) as Record<string, string>;
         const contentType = params.contentType ? String(params.contentType) : undefined;
@@ -579,29 +581,41 @@ describe('createDriveRestService (Drive v3 REST client)', () => {
             trashed: false,
           };
           store.set(id, rec);
-          return jsonRes(200, { id, name: rec.name, parents: rec.parents });
+          return jsonRes(200, {
+            id,
+            name: rec.name,
+            parents: rec.parents,
+            appProperties: rec.appProperties,
+          });
         }
 
         // 3) List folders (GET /drive/v3/files?q=...)
         if (method === 'get' && url.startsWith('https://www.googleapis.com/drive/v3/files?')) {
           const qMatch = url.match(/[?&]q=([^&]+)/);
           const q = qMatch ? decodeURIComponent(qMatch[1]) : '';
-          const nameMatch = q.match(/name = '((?:\\'|[^'])*)'/);
+          const nameMatch = q.match(/name = '((?:\\'|\\\\|[^'])*)'/);
           const wantedName = nameMatch ? nameMatch[1].replace(/\\'/g, "'").replace(/\\\\/g, '\\') : '';
-          const parentMatch = q.match(/'((?:\\'|[^'])*)' in parents/);
+          const parentMatch = q.match(/'((?:\\'|\\\\|[^'])*)' in parents/);
           const wantedParent = parentMatch ? parentMatch[1] : '';
-          const needsAppProp = q.includes("charityTrackRoot");
+          const needsRootProp = q.includes('charityTrackRoot');
+          const needsUserProp = q.includes('charityTrackUserFolder');
 
           const matched = Array.from(store.values()).filter((item) => {
             if (item.trashed) return false;
             if (item.mimeType !== 'application/vnd.google-apps.folder') return false;
             if (wantedName && item.name !== wantedName) return false;
             if (wantedParent && !(item.parents ?? []).includes(wantedParent)) return false;
-            if (needsAppProp && item.appProperties?.charityTrackRoot !== 'true') return false;
+            if (needsRootProp && item.appProperties?.charityTrackRoot !== 'true') return false;
+            if (needsUserProp && item.appProperties?.charityTrackUserFolder !== 'true') return false;
             return true;
           });
           return jsonRes(200, {
-            files: matched.map((m) => ({ id: m.id, name: m.name, parents: m.parents })),
+            files: matched.map((m) => ({
+              id: m.id,
+              name: m.name,
+              parents: m.parents,
+              appProperties: m.appProperties,
+            })),
           });
         }
 
@@ -651,6 +665,7 @@ describe('createDriveRestService (Drive v3 REST client)', () => {
             parents: rec.parents ?? [],
             trashed: Boolean(rec.trashed),
             size: rec.size,
+            appProperties: rec.appProperties,
           });
         }
 
@@ -770,5 +785,149 @@ describe('createDriveRestService (Drive v3 REST client)', () => {
     expect(() =>
       downloadReceiptFromDrive('drive:forged-file|secret.pdf', { userId: 'user-1', role: 'user' }, drive)
     ).toThrow(/FORBIDDEN/);
+  });
+
+  it('rejects manually-created CharityTrack Receipts/<userId> folders, recovers trashed cached root, enforces size cap pre-download, and escapes query strings', () => {
+    const { drive, calls, propMap, store } = makeMockRestEnv();
+
+    // Manually-created folder tree matching CharityTrack Receipts/user-1 WITHOUT appProperties
+    store.set('manual-root', {
+      id: 'manual-root',
+      name: 'CharityTrack Receipts',
+      mimeType: 'application/vnd.google-apps.folder',
+      trashed: false,
+    });
+    store.set('manual-user', {
+      id: 'manual-user',
+      name: 'user-1',
+      mimeType: 'application/vnd.google-apps.folder',
+      parents: ['manual-root'],
+      trashed: false,
+    });
+    store.set('manual-receipt', {
+      id: 'manual-receipt',
+      name: 'private.pdf',
+      mimeType: 'application/pdf',
+      parents: ['manual-user'],
+      bytes: Array.from(Buffer.from('%PDF')),
+      size: '4',
+    });
+
+    // Must fail closed on forged drive: ref inside manually-created folder
+    expect(() =>
+      downloadReceiptFromDrive(
+        'drive:manual-receipt|private.pdf',
+        { userId: 'user-1', role: 'user' },
+        drive
+      )
+    ).toThrow(/FORBIDDEN/);
+    trashDriveReceiptBestEffort('drive:manual-receipt|private.pdf', 'user-1', drive);
+    expect(store.get('manual-receipt')?.trashed).toBeUndefined();
+
+    // Stale/trashed cached root ID recovers by creating a fresh app-owned root folder
+    propMap.set('RECEIPTS_ROOT_FOLDER_ID', 'missing-root-id');
+    const up = uploadReceiptToDrive(
+      "o'brien\\u1",
+      {
+        filename: 'slip.png',
+        mimeType: 'image/png',
+        base64Data: Buffer.from([137, 80, 78, 71]).toString('base64'),
+      },
+      drive
+    );
+    const createdRootId = propMap.get('RECEIPTS_ROOT_FOLDER_ID')!;
+    expect(createdRootId).not.toBe('missing-root-id');
+    expect(store.get(createdRootId)?.appProperties).toEqual({ charityTrackRoot: 'true' });
+
+    // Second upload for same quote/backslash userId finds the tagged user subfolder cleanly
+    const up2 = uploadReceiptToDrive(
+      "o'brien\\u1",
+      {
+        filename: 'slip2.png',
+        mimeType: 'image/png',
+        base64Data: Buffer.from([137, 80, 78, 71]).toString('base64'),
+      },
+      drive
+    );
+    expect(store.get(up2.fileId)?.parents).toEqual(store.get(up.fileId)?.parents);
+
+    // Trashing parent folder causes ownership check to fail closed
+    const userFolderId = store.get(up.fileId)!.parents![0];
+    store.get(userFolderId)!.trashed = true;
+    expect(() =>
+      downloadReceiptFromDrive(up.receiptRef, { userId: "o'brien\\u1", role: 'user' }, drive)
+    ).toThrow(/FORBIDDEN/);
+
+    // Oversized file (>15 MB) rejected BEFORE calling ?alt=media
+    store.set('huge-file', {
+      id: 'huge-file',
+      name: 'video.pdf',
+      mimeType: 'application/pdf',
+      size: String(20 * 1024 * 1024),
+    });
+    const beforeMediaCalls = calls.filter((c) => c.url.includes('alt=media')).length;
+    expect(() =>
+      downloadReceiptFromDrive(
+        'https://drive.google.com/file/d/huge-file/view',
+        { userId: 'admin-1', role: 'admin' },
+        drive
+      )
+    ).toThrow(/too large for inline preview/i);
+    expect(calls.filter((c) => c.url.includes('alt=media')).length).toBe(beforeMediaCalls);
+
+    // Non-exportable Google Workspace item (e.g. Drive folder) throws VALIDATION_ERROR
+    store.set('gfolder-1', {
+      id: 'gfolder-1',
+      name: 'Some Folder',
+      mimeType: 'application/vnd.google-apps.folder',
+    });
+    expect(() =>
+      downloadReceiptFromDrive(
+        'https://drive.google.com/file/d/gfolder-1/view',
+        { userId: 'admin-1', role: 'admin' },
+        drive
+      )
+    ).toThrow(/VALIDATION_ERROR/);
+
+    // Invalid drive fileId like ".." rejected before any network fetch
+    const callsBeforeInvalid = calls.length;
+    expect(() =>
+      downloadReceiptFromDrive('drive:..|bad.pdf', { userId: 'user-1', role: 'user' }, drive)
+    ).toThrow(/NOT_FOUND/);
+    expect(calls.length).toBe(callsBeforeInvalid);
+  });
+
+  it('surfaces contextual errors for HTTP 401/403/404/500 and non-JSON responses', () => {
+    const makeErrDrive = (code: number, body: string) =>
+      createDriveRestService({
+        http: {
+          fetch: () => ({
+            getResponseCode: () => code,
+            getContentText: () => body,
+            getContent: () => [],
+          }),
+        },
+        getOAuthToken: () => 'tok',
+        props: { getProperty: () => null, setProperty: () => {} },
+        decodeBase64: (b) => Array.from(Buffer.from(b, 'base64')),
+        encodeBase64: (b) => Buffer.from(b).toString('base64'),
+        utf8ToBytes: (t) => Array.from(Buffer.from(t, 'utf8')),
+      });
+
+    expect(() => makeErrDrive(401, JSON.stringify({ error: { message: 'Invalid Credentials' } })).createRootFolder('x')).toThrow(
+      /permission error while creating receipt root folder \(HTTP 401\): Invalid Credentials/i
+    );
+    expect(() => makeErrDrive(403, '<html>Forbidden</html>').createRootFolder('x')).toThrow(
+      /permission error while creating receipt root folder \(HTTP 403\): <html>Forbidden<\/html>/i
+    );
+    expect(() =>
+      makeErrDrive(404, JSON.stringify({ error: { message: 'Parent deleted' } })).createRootFolder('x')
+    ).toThrow(/Google Drive error while creating receipt root folder \(HTTP 404\): Parent deleted/i);
+    expect(() => makeErrDrive(500, 'Internal error').getFileById('abc123')).toThrow(
+      /Google Drive error while loading receipt \(HTTP 500\)/i
+    );
+    expect(() => makeErrDrive(200, 'not-json').getFileById('abc123')).toThrow(
+      /malformed JSON response/i
+    );
   });
 });

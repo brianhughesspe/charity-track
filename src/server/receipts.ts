@@ -16,6 +16,7 @@ import type { PropertyStore } from './config';
 
 export interface DriveFolderLike {
   getName(): string;
+  isAppRoot?(): boolean;
   getParents(): { hasNext(): boolean; next(): DriveFolderLike };
   getFoldersByName(name: string): { hasNext(): boolean; next(): DriveFolderLike };
   createFolder(name: string): DriveFolderLike;
@@ -66,6 +67,7 @@ interface DriveApiFileMeta {
   parents?: string[];
   trashed?: boolean;
   size?: string;
+  appProperties?: Record<string, string>;
 }
 
 interface InternalRestBlob {
@@ -79,7 +81,14 @@ const ROOT_FOLDER_PROP_KEY = 'RECEIPTS_ROOT_FOLDER_ID';
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
+const VALID_DRIVE_FILE_ID_RE = /^[A-Za-z0-9_-]+$/;
 const MAX_STREAM_BYTES = 15 * 1024 * 1024; // 15 MB cap for streaming pre-existing receipts
+const EXPORTABLE_WORKSPACE_MIMES = new Set([
+  'application/vnd.google-apps.document',
+  'application/vnd.google-apps.spreadsheet',
+  'application/vnd.google-apps.presentation',
+  'application/vnd.google-apps.drawing',
+]);
 const BLOCKED_STREAM_MIMES = new Set([
   'text/html',
   'application/xhtml+xml',
@@ -100,8 +109,21 @@ function escapeDriveQueryValue(val: string): string {
   return val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
-function parseDriveApiError(code: number, bodyText: string, action: string): Error {
-  if (code === 404) {
+function parseJsonOrThrow<T>(text: string, action: string): T {
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`Google Drive error while ${action}: malformed JSON response.`);
+  }
+}
+
+function parseDriveApiError(
+  code: number,
+  bodyText: string,
+  action: string,
+  notFoundIsReceiptMissing = false
+): Error {
+  if (code === 404 && notFoundIsReceiptMissing) {
     return new Error('NOT_FOUND: Receipt file was not found in Google Drive.');
   }
   let detail = '';
@@ -171,26 +193,30 @@ export function createDriveRestService(runtime: DriveRestRuntime = {}): DriveSer
       method?: 'get' | 'post' | 'patch';
       contentType?: string;
       payload?: string | number[];
+      notFoundIsReceiptMissing?: boolean;
     } = {}
   ): T => {
     const res = fetchDrive(url, opts);
     const code = res.getResponseCode();
     const text = res.getContentText();
     if (code < 200 || code >= 300) {
-      throw parseDriveApiError(code, text, action);
+      throw parseDriveApiError(code, text, action, Boolean(opts.notFoundIsReceiptMissing));
     }
-    return JSON.parse(text) as T;
+    return parseJsonOrThrow<T>(text, action);
   };
 
   const fetchFolderMetaBestEffort = (folderId: string): DriveApiFileMeta | null => {
-    const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(folderId)}?fields=${encodeURIComponent('id,name,mimeType,parents,trashed')}`;
+    const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(folderId)}?fields=${encodeURIComponent('id,name,mimeType,parents,trashed,appProperties')}`;
     const res = fetchDrive(url, { method: 'get' });
     const code = res.getResponseCode();
     if (code === 403 || code === 404) return null;
     if (code < 200 || code >= 300) {
       throw parseDriveApiError(code, res.getContentText(), 'inspecting receipt folder');
     }
-    const meta = JSON.parse(res.getContentText()) as DriveApiFileMeta;
+    const meta = parseJsonOrThrow<DriveApiFileMeta>(
+      res.getContentText(),
+      'inspecting receipt folder'
+    );
     if (meta.trashed) return null;
     return meta;
   };
@@ -223,20 +249,27 @@ export function createDriveRestService(runtime: DriveRestRuntime = {}): DriveSer
       },
       getBlob: () => {
         const rawMime = String(meta.mimeType || '').trim().toLowerCase();
-        const isGoogleDoc = rawMime.startsWith('application/vnd.google-apps.');
-        if (!isGoogleDoc && meta.size && Number(meta.size) > MAX_STREAM_BYTES) {
+        const isWorkspaceItem = rawMime.startsWith('application/vnd.google-apps.');
+        if (isWorkspaceItem && !EXPORTABLE_WORKSPACE_MIMES.has(rawMime)) {
+          throw new Error(
+            'VALIDATION_ERROR: Inline preview is not supported for this Google Drive item.'
+          );
+        }
+        if (!isWorkspaceItem && meta.size && Number(meta.size) > MAX_STREAM_BYTES) {
           throw new Error('VALIDATION_ERROR: Receipt file is too large for inline preview.');
         }
-        const downloadUrl = isGoogleDoc
+        const downloadUrl = isWorkspaceItem
           ? `${DRIVE_API_BASE}/files/${encodeURIComponent(meta.id)}/export?mimeType=${encodeURIComponent('application/pdf')}`
           : `${DRIVE_API_BASE}/files/${encodeURIComponent(meta.id)}?alt=media`;
         const res = fetchDrive(downloadUrl, { method: 'get' });
         const code = res.getResponseCode();
         if (code < 200 || code >= 300) {
-          throw parseDriveApiError(code, res.getContentText(), 'downloading receipt');
+          throw parseDriveApiError(code, res.getContentText(), 'downloading receipt', true);
         }
         const bytes = res.getContent();
-        const contentType = isGoogleDoc ? 'application/pdf' : rawMime || 'application/octet-stream';
+        const contentType = isWorkspaceItem
+          ? 'application/pdf'
+          : rawMime || 'application/octet-stream';
         return {
           getBytes: () => bytes,
           getContentType: () => contentType,
@@ -248,6 +281,7 @@ export function createDriveRestService(runtime: DriveRestRuntime = {}): DriveSer
           method: 'patch',
           contentType: 'application/json; charset=UTF-8',
           payload: JSON.stringify({ trashed: Boolean(trashed) }),
+          notFoundIsReceiptMissing: true,
         });
       },
     };
@@ -257,6 +291,7 @@ export function createDriveRestService(runtime: DriveRestRuntime = {}): DriveSer
     let cachedParents: DriveFolderLike[] | null = null;
     return {
       getName: () => String(meta.name || ''),
+      isAppRoot: () => meta.appProperties?.charityTrackRoot === 'true',
       getParents: () => {
         if (cachedParents === null) {
           const iter = makeParentsIterator(meta.parents);
@@ -266,14 +301,14 @@ export function createDriveRestService(runtime: DriveRestRuntime = {}): DriveSer
         return makeArrayIterator(cachedParents);
       },
       getFoldersByName: (childName: string) => {
-        const q = `'${escapeDriveQueryValue(meta.id)}' in parents and name = '${escapeDriveQueryValue(childName)}' and mimeType = '${FOLDER_MIME}' and trashed = false`;
-        const url = `${DRIVE_API_BASE}/files?q=${encodeURIComponent(q)}&fields=${encodeURIComponent('files(id,name,parents)')}&pageSize=10`;
+        const q = `'${escapeDriveQueryValue(meta.id)}' in parents and name = '${escapeDriveQueryValue(childName)}' and mimeType = '${FOLDER_MIME}' and trashed = false and appProperties has { key='charityTrackUserFolder' and value='true' }`;
+        const url = `${DRIVE_API_BASE}/files?q=${encodeURIComponent(q)}&fields=${encodeURIComponent('files(id,name,parents,appProperties)')}&pageSize=10`;
         const data = fetchJson<{ files?: DriveApiFileMeta[] }>(url, 'finding user receipt folder');
         const list = Array.isArray(data.files) ? data.files.map(makeFolder) : [];
         return makeArrayIterator(list);
       },
       createFolder: (childName: string) => {
-        const url = `${DRIVE_API_BASE}/files?fields=${encodeURIComponent('id,name,parents')}`;
+        const url = `${DRIVE_API_BASE}/files?fields=${encodeURIComponent('id,name,parents,appProperties')}`;
         const created = fetchJson<DriveApiFileMeta>(url, 'creating user receipt folder', {
           method: 'post',
           contentType: 'application/json; charset=UTF-8',
@@ -281,6 +316,7 @@ export function createDriveRestService(runtime: DriveRestRuntime = {}): DriveSer
             name: childName,
             mimeType: FOLDER_MIME,
             parents: [meta.id],
+            appProperties: { charityTrackUserFolder: 'true' },
           }),
         });
         return makeFolder(created);
@@ -325,7 +361,8 @@ export function createDriveRestService(runtime: DriveRestRuntime = {}): DriveSer
             if (
               cachedMeta &&
               cachedMeta.mimeType === FOLDER_MIME &&
-              cachedMeta.name === name
+              cachedMeta.name === name &&
+              cachedMeta.appProperties?.charityTrackRoot === 'true'
             ) {
               return makeArrayIterator([makeFolder(cachedMeta)]);
             }
@@ -338,7 +375,7 @@ export function createDriveRestService(runtime: DriveRestRuntime = {}): DriveSer
       // Only match folders created by CharityTrack (`appProperties`) so `drive.file`
       // never collides with an unowned manually-created folder of the same name.
       const q = `name = '${escapeDriveQueryValue(name)}' and mimeType = '${FOLDER_MIME}' and trashed = false and appProperties has { key='charityTrackRoot' and value='true' }`;
-      const url = `${DRIVE_API_BASE}/files?q=${encodeURIComponent(q)}&fields=${encodeURIComponent('files(id,name,parents)')}&pageSize=10`;
+      const url = `${DRIVE_API_BASE}/files?q=${encodeURIComponent(q)}&fields=${encodeURIComponent('files(id,name,parents,appProperties)')}&pageSize=10`;
       const data = fetchJson<{ files?: DriveApiFileMeta[] }>(url, 'finding receipt root folder');
       const files = Array.isArray(data.files) ? data.files : [];
       if (files.length > 0 && name === ROOT_FOLDER_NAME && props) {
@@ -352,7 +389,7 @@ export function createDriveRestService(runtime: DriveRestRuntime = {}): DriveSer
     },
 
     createRootFolder: (name: string) => {
-      const url = `${DRIVE_API_BASE}/files?fields=${encodeURIComponent('id,name,parents')}`;
+      const url = `${DRIVE_API_BASE}/files?fields=${encodeURIComponent('id,name,parents,appProperties')}`;
       const created = fetchJson<DriveApiFileMeta>(url, 'creating receipt root folder', {
         method: 'post',
         contentType: 'application/json; charset=UTF-8',
@@ -373,8 +410,13 @@ export function createDriveRestService(runtime: DriveRestRuntime = {}): DriveSer
     },
 
     getFileById: (id: string) => {
+      if (!VALID_DRIVE_FILE_ID_RE.test(id)) {
+        throw new Error('NOT_FOUND: Receipt file was not found in Google Drive.');
+      }
       const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(id)}?fields=${encodeURIComponent('id,name,mimeType,parents,trashed,size')}`;
-      const meta = fetchJson<DriveApiFileMeta>(url, 'loading receipt');
+      const meta = fetchJson<DriveApiFileMeta>(url, 'loading receipt', {
+        notFoundIsReceiptMissing: true,
+      });
       if (meta.trashed) {
         throw new Error('NOT_FOUND: Receipt file was not found in Google Drive.');
       }
@@ -403,9 +445,9 @@ function getOrCreateUserFolder(userId: string, drive: DriveServiceLike): DriveFo
 }
 
 /**
- * Verifies a Drive file is a direct child of `CharityTrack Receipts/<userId>`.
- * Prevents cross-user exfiltration or trashing of arbitrary Drive files when
- * the Apps Script runs as USER_DEPLOYING.
+ * Verifies a Drive file is a direct child of the app-owned `CharityTrack Receipts/<userId>`
+ * folder. Prevents cross-user exfiltration or trashing of arbitrary Drive files (including
+ * manually-created folders with matching names) when Apps Script runs as USER_DEPLOYING.
  */
 function isFileInUserReceiptFolder(file: DriveFileLike, userId: string): boolean {
   const parents = file.getParents();
@@ -414,7 +456,9 @@ function isFileInUserReceiptFolder(file: DriveFileLike, userId: string): boolean
     if (parent.getName() !== userId) continue;
     const grandParents = parent.getParents();
     while (grandParents.hasNext()) {
-      if (grandParents.next().getName() === ROOT_FOLDER_NAME) {
+      const grandParent = grandParents.next();
+      const rootVerified = grandParent.isAppRoot ? grandParent.isAppRoot() : true;
+      if (grandParent.getName() === ROOT_FOLDER_NAME && rootVerified) {
         return true;
       }
     }

@@ -61,7 +61,7 @@ describe('Apps Script V8 Runtime Tripwires (CLAUDE.md invariants)', () => {
     const offenders: string[] = [];
     for (const f of files) {
       const code = stripComments(fs.readFileSync(f, 'utf8'));
-      if (/\bDriveApp\s*\./.test(code)) {
+      if (/\bDriveApp\b/.test(code)) {
         offenders.push(path.relative(process.cwd(), f));
       }
     }
