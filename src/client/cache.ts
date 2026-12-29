@@ -1,12 +1,26 @@
-import type { AuthMeResponse, CatalogItem, YearDonationsResponse } from '../shared/types';
+import type {
+  AuthMeResponse,
+  CatalogItem,
+  CharityRecord,
+  DonationRecord,
+} from '../shared/types';
 
-const PREFIX = 'charitytrack_cache_v1_';
-const ME_KEY = `${PREFIX}me`;
-const CATALOG_KEY = `${PREFIX}catalog`;
-
-function yearKey(userId: string, taxYear: number): string {
-  return `${PREFIX}year_${userId}_${taxYear}`;
+export interface CachedWorkspace {
+  me: AuthMeResponse;
+  availableYears: number[];
+  charities: CharityRecord[];
+  donations: DonationRecord[];
+  lastSelectedYear?: number;
 }
+
+export interface CachedCatalog {
+  hash: string;
+  items: CatalogItem[];
+}
+
+const PREFIX = 'charitytrack_cache_v2_';
+const WORKSPACE_KEY = `${PREFIX}workspace`;
+const CATALOG_KEY = `${PREFIX}catalog`;
 
 function readJson<T>(key: string): T | null {
   try {
@@ -27,23 +41,20 @@ function writeJson(key: string, value: unknown): void {
 }
 
 export const clientCache = {
-  getMe: (): AuthMeResponse | null => readJson<AuthMeResponse>(ME_KEY),
-  setMe: (me: AuthMeResponse): void => writeJson(ME_KEY, me),
+  getWorkspace: (): CachedWorkspace | null => readJson<CachedWorkspace>(WORKSPACE_KEY),
+  setWorkspace: (ws: CachedWorkspace): void => writeJson(WORKSPACE_KEY, ws),
 
-  getYear: (userId: string, taxYear: number): YearDonationsResponse | null =>
-    readJson<YearDonationsResponse>(yearKey(userId, taxYear)),
-  setYear: (userId: string, data: YearDonationsResponse): void =>
-    writeJson(yearKey(userId, data.taxYear), data),
-
-  getCatalog: (): CatalogItem[] | null => readJson<CatalogItem[]>(CATALOG_KEY),
-  setCatalog: (items: CatalogItem[]): void => writeJson(CATALOG_KEY, items),
+  getCatalog: (): CachedCatalog | null => readJson<CachedCatalog>(CATALOG_KEY),
+  setCatalog: (cat: CachedCatalog): void => writeJson(CATALOG_KEY, cat),
 
   clearAll: (): void => {
     try {
       const toRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith(PREFIX)) toRemove.push(k);
+        if (k && (k.startsWith(PREFIX) || k.startsWith('charitytrack_cache_v1_'))) {
+          toRemove.push(k);
+        }
       }
       for (const k of toRemove) localStorage.removeItem(k);
     } catch {

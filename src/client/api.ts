@@ -1,4 +1,5 @@
 import type {
+  AppBootstrapResponse,
   AuthMeResponse,
   CatalogItem,
   CatalogSuggestion,
@@ -169,6 +170,8 @@ export const api = {
   authExchangeCode: (code: string, state: string) =>
     runRpc<{ ok: boolean; token?: string; errorMessage?: string }>('authExchangeCode', code, state),
   authGetMe: (token: string) => runRpc<AuthMeResponse>('authGetMe', token),
+  appBootstrap: (token: string, knownCatalogHash = '') =>
+    runRpc<AppBootstrapResponse>('appBootstrap', token, knownCatalogHash),
   catalogGetItems: (token: string) => runRpc<CatalogItem[]>('catalogGetItems', token),
   donationsGetYear: (token: string, taxYear: number) =>
     runRpc<YearDonationsResponse>('donationsGetYear', token, taxYear),

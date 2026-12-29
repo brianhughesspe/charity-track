@@ -4,6 +4,7 @@ import { signSessionToken } from '../src/shared/authToken';
 import {
   handleAdminListSuggestions,
   handleAdminResolveSuggestion,
+  handleAppBootstrap,
   handleCharitySave,
   handleDonationDelete,
   handleDonationSave,
@@ -269,5 +270,36 @@ describe('CharityTrack API handlers', () => {
         deps
       )
     ).toThrow(/CONFLICT/);
+  });
+
+  it('appBootstrap returns all user years in one call and omits catalog when hash matches', () => {
+    const { deps, adminToken, userBToken } = setupTwoUsers();
+    const charity = handleCharitySave(adminToken, { name: 'Salvation Army' }, deps);
+    handleDonationSave(
+      adminToken,
+      { charityId: charity.charityId, donationDate: '2025-05-01', type: 'cash', amount: 100, paymentType: 'Cash' },
+      deps
+    );
+    handleDonationSave(
+      adminToken,
+      { charityId: charity.charityId, donationDate: '2026-05-01', type: 'cash', amount: 200, paymentType: 'Cash' },
+      deps
+    );
+
+    const first = handleAppBootstrap(adminToken, '', deps);
+    expect(first.donations).toHaveLength(2);
+    expect(first.availableYears).toEqual(expect.arrayContaining([2026, 2025]));
+    expect(first.catalog).toHaveLength(1);
+    expect(first.catalogHash).toBeTruthy();
+
+    // Second call with matching hash omits catalog payload
+    const second = handleAppBootstrap(adminToken, first.catalogHash, deps);
+    expect(second.catalog).toBeUndefined();
+    expect(second.donations).toHaveLength(2);
+
+    // User B sees 0 donations
+    const userB = handleAppBootstrap(userBToken, '', deps);
+    expect(userB.donations).toHaveLength(0);
+    expect(userB.charities).toHaveLength(0);
   });
 });

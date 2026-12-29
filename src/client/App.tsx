@@ -5,7 +5,6 @@ import type {
   CharityRecord,
   DonationInput,
   DonationRecord,
-  YearDonationsResponse,
 } from '../shared/types';
 import { validateDonationInput } from '../shared/validation';
 import {
@@ -15,7 +14,7 @@ import {
   initialOAuthQuery,
   setStoredToken,
 } from './api';
-import { clientCache } from './cache';
+import { clientCache, type CachedWorkspace } from './cache';
 import { DonationWriteQueue } from './writeQueue';
 import {
   computeClientSummary,
@@ -23,6 +22,7 @@ import {
   downloadBase64Pdf,
   type DonationFormState,
 } from './state';
+import { BrandLogo } from './components/BrandLogo';
 import { LoginView } from './components/LoginView';
 import { TopBar } from './components/TopBar';
 import { KpiStrip } from './components/KpiStrip';
@@ -36,19 +36,27 @@ import { ReceiptViewerModal } from './components/ReceiptViewerModal';
 
 type ActiveTab = 'donations' | 'charities' | 'valuation';
 
+function computeAvailableYears(donations: DonationRecord[]): number[] {
+  const set = new Set<number>([new Date().getFullYear()]);
+  for (const d of donations) {
+    if (d.taxYear > 0) set.add(d.taxYear);
+  }
+  return Array.from(set).sort((a, b) => b - a);
+}
+
 export function App() {
   const initialToken = getStoredToken();
-  const cachedMe = initialToken ? clientCache.getMe() : null;
+  const cachedWs = initialToken ? clientCache.getWorkspace() : null;
+  const cachedCat = initialToken ? clientCache.getCatalog() : null;
   const currentYear = new Date().getFullYear();
-  const cachedYear =
-    cachedMe ? clientCache.getYear(cachedMe.user.userId, currentYear) : null;
-  const cachedCatalog = initialToken ? clientCache.getCatalog() : null;
 
   const [token, setToken] = useState<string>(initialToken);
-  const [me, setMe] = useState<AuthMeResponse | null>(cachedMe);
-  const [authLoading, setAuthLoading] = useState<boolean>(
-    Boolean((initialToken && !cachedMe) || (initialOAuthQuery.code && initialOAuthQuery.state))
+  const [exchangingOAuth, setExchangingOAuth] = useState<boolean>(
+    Boolean(initialOAuthQuery.code && initialOAuthQuery.state)
   );
+  const [workspace, setWorkspace] = useState<CachedWorkspace | null>(cachedWs);
+  const [authLoading, setAuthLoading] = useState<boolean>(Boolean(initialToken && !cachedWs));
+  const [syncing, setSyncing] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string>(() =>
     initialOAuthQuery.error
       ? initialOAuthQuery.error === 'access_denied'
@@ -60,13 +68,11 @@ export function App() {
   const clientNonceRef = useRef<string>(
     `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
   );
-  const yearReqIdRef = useRef<number>(0);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('donations');
-  const [taxYear, setTaxYear] = useState<number>(cachedYear?.taxYear ?? currentYear);
-  const [yearData, setYearData] = useState<YearDonationsResponse | null>(cachedYear);
-  const [yearLoading, setYearLoading] = useState<boolean>(Boolean(initialToken && !cachedYear));
-  const [catalog, setCatalog] = useState<CatalogItem[]>(cachedCatalog ?? []);
+  const [taxYear, setTaxYear] = useState<number>(cachedWs?.lastSelectedYear ?? currentYear);
+  const [catalog, setCatalog] = useState<CatalogItem[]>(cachedCat?.items ?? []);
+  const [catalogHash, setCatalogHash] = useState<string>(cachedCat?.hash ?? '');
   const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
   const [pendingWrites, setPendingWrites] = useState<number>(0);
 
@@ -82,6 +88,11 @@ export function App() {
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 3500);
+  };
+
+  const saveWorkspace = (next: CachedWorkspace) => {
+    setWorkspace(next);
+    clientCache.setWorkspace(next);
   };
 
   // Serialized FIFO batching write queue per session token
@@ -102,7 +113,7 @@ export function App() {
   useEffect(() => {
     if (!initialOAuthQuery.code || !initialOAuthQuery.state) return;
     let cancelled = false;
-    setAuthLoading(true);
+    setExchangingOAuth(true);
     api
       .authExchangeCode(initialOAuthQuery.code, initialOAuthQuery.state)
       .then((res) => {
@@ -113,13 +124,14 @@ export function App() {
           setToken(res.token);
         } else {
           setAuthError(res.errorMessage || 'Google Sign-In failed.');
-          setAuthLoading(false);
         }
       })
       .catch((err) => {
         if (cancelled) return;
         setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed.');
-        setAuthLoading(false);
+      })
+      .finally(() => {
+        if (!cancelled) setExchangingOAuth(false);
       });
     return () => {
       cancelled = true;
@@ -128,7 +140,7 @@ export function App() {
 
   // Pre-fetch OAuth URL while logged out
   useEffect(() => {
-    if (token) return;
+    if (token || exchangingOAuth) return;
     let cancelled = false;
     const fetchUrl = () => {
       api
@@ -146,117 +158,69 @@ export function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
+  }, [token, exchangingOAuth]);
+
+  // Single-RPC bootstrap (loads me + ALL years of donations/charities + delta catalog in 1 call!)
+  const refreshAll = async (t: string, knownHash: string) => {
+    setSyncing(true);
+    try {
+      const boot = await api.appBootstrap(t, knownHash);
+      const nextWs: CachedWorkspace = {
+        me: boot.me,
+        availableYears: boot.availableYears,
+        charities: boot.charities,
+        donations: boot.donations,
+        lastSelectedYear: taxYear,
+      };
+      saveWorkspace(nextWs);
+      if (boot.catalog) {
+        setCatalog(boot.catalog);
+        setCatalogHash(boot.catalogHash);
+        clientCache.setCatalog({ hash: boot.catalogHash, items: boot.catalog });
+      } else if (boot.catalogHash) {
+        setCatalogHash(boot.catalogHash);
+      }
+      setAuthLoading(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Session expired. Please sign in again.';
+      if (msg.includes('UNAUTHORIZED')) {
+        setStoredToken('');
+        clientCache.clearAll();
+        setToken('');
+        setWorkspace(null);
+        setAuthError(msg);
+      } else {
+        showToast(msg);
+      }
+      setAuthLoading(false);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!token) {
+      setWorkspace(null);
+      setAuthLoading(false);
+      return;
+    }
+    if (!workspace) setAuthLoading(true);
+    void refreshAll(token, catalogHash);
   }, [token]);
 
-  const applyYearData = (userId: string, data: YearDonationsResponse) => {
-    setYearData(data);
-    setTaxYear(data.taxYear);
-    clientCache.setYear(userId, data);
-  };
-
-  const loadYear = async (t: string, year: number, userId?: string) => {
-    const reqId = ++yearReqIdRef.current;
-    const uid = userId || me?.user.userId;
-    if (uid) {
-      const cached = clientCache.getYear(uid, year);
-      if (cached) {
-        setYearData(cached);
-        setTaxYear(cached.taxYear);
-      } else {
-        setYearLoading(true);
-      }
-    }
-    try {
-      const data = await api.donationsGetYear(t, year);
-      if (reqId !== yearReqIdRef.current) return;
-      if (uid) {
-        applyYearData(uid, data);
-      } else {
-        setYearData(data);
-        setTaxYear(data.taxYear);
-      }
-    } catch (err) {
-      if (reqId !== yearReqIdRef.current) return;
-      showToast(err instanceof Error ? err.message : 'Failed to load donations.');
-    } finally {
-      if (reqId === yearReqIdRef.current) setYearLoading(false);
-    }
-  };
-
-  const loadCatalog = async (t: string) => {
-    if (catalog.length === 0) setCatalogLoading(true);
+  const reloadCatalog = async (t: string) => {
+    setCatalogLoading(true);
     try {
       const items = await api.catalogGetItems(t);
       setCatalog(items);
-      clientCache.setCatalog(items);
+      setCatalogHash('');
+      clientCache.setCatalog({ hash: '', items });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load Valuation Guide.');
+      showToast(err instanceof Error ? err.message : 'Failed to reload Valuation Guide.');
     } finally {
       setCatalogLoading(false);
     }
   };
-
-  // Parallel stale-while-revalidate boot when token changes
-  useEffect(() => {
-    if (!token) {
-      setMe(null);
-      setYearData(null);
-      setAuthLoading(false);
-      return;
-    }
-    let cancelled = false;
-    if (!me) setAuthLoading(true);
-
-    // Fire all 3 RPCs in parallel so cold load takes 1 round-trip instead of 2
-    const mePromise = api.authGetMe(token);
-    const yearPromise = api.donationsGetYear(token, taxYear);
-    const catalogPromise = api.catalogGetItems(token);
-
-    mePromise
-      .then((res) => {
-        if (cancelled) return;
-        setMe(res);
-        clientCache.setMe(res);
-        setAuthLoading(false);
-
-        yearPromise
-          .then((data) => {
-            if (cancelled) return;
-            applyYearData(res.user.userId, data);
-            setYearLoading(false);
-          })
-          .catch((err) => {
-            if (cancelled) return;
-            setYearLoading(false);
-            showToast(err instanceof Error ? err.message : 'Failed to load donations.');
-          });
-
-        catalogPromise
-          .then((items) => {
-            if (cancelled) return;
-            setCatalog(items);
-            clientCache.setCatalog(items);
-            setCatalogLoading(false);
-          })
-          .catch(() => {
-            if (!cancelled) setCatalogLoading(false);
-          });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setStoredToken('');
-        clientCache.clearAll();
-        setToken('');
-        setMe(null);
-        setYearData(null);
-        setAuthLoading(false);
-        setAuthError(err instanceof Error ? err.message : 'Session expired. Please sign in again.');
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [token]);
 
   const handleSignIn = async () => {
     setAuthError('');
@@ -281,9 +245,16 @@ export function App() {
     setStoredToken('');
     clientCache.clearAll();
     setToken('');
-    setMe(null);
-    setYearData(null);
+    setWorkspace(null);
     setCatalog([]);
+    setCatalogHash('');
+  };
+
+  const handleYearChange = (year: number) => {
+    setTaxYear(year);
+    if (workspace) {
+      saveWorkspace({ ...workspace, lastSelectedYear: year });
+    }
   };
 
   const handleExportPdf = async () => {
@@ -301,7 +272,7 @@ export function App() {
 
   const openAddDonation = (prefill?: Partial<DonationFormState>) => {
     const defaultCharityId =
-      yearData?.charities.find((c) => !c.archived)?.charityId || '';
+      workspace?.charities.find((c) => !c.archived)?.charityId || '';
     setDonationModalForm({
       ...createInitialDonationForm(defaultCharityId),
       ...prefill,
@@ -328,15 +299,16 @@ export function App() {
     });
   };
 
-  // Optimistic batched save via serialized FIFO write queue
   const handleSubmitDonation = async (payload: DonationInput, keepOpen: boolean) => {
+    if (!workspace) return;
     const validated = validateDonationInput(payload);
     if (!validated.valid) {
       throw new Error(validated.errors.join(' '));
     }
 
-    const uid = me!.user.userId;
-    const tempId = payload.donationId || `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const uid = workspace.me.user.userId;
+    const tempId =
+      payload.donationId || `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const s = validated.sanitized;
     const optimisticRecord: DonationRecord = {
       donationId: tempId,
@@ -359,93 +331,86 @@ export function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    const previousYearData = yearData;
-    if (yearData && validated.taxYear === yearData.taxYear) {
-      const exists = yearData.donations.some((d) => d.donationId === tempId);
-      const nextDonations = exists
-        ? yearData.donations.map((d) => (d.donationId === tempId ? optimisticRecord : d))
-        : [optimisticRecord, ...yearData.donations];
-      nextDonations.sort((a, b) => b.donationDate.localeCompare(a.donationDate));
-      applyYearData(uid, {
-        ...yearData,
-        donations: nextDonations,
-        summary: computeClientSummary(nextDonations),
-      });
-    } else if (yearData && payload.donationId && validated.taxYear !== yearData.taxYear) {
-      // Moved out of current tax year
-      const nextDonations = yearData.donations.filter((d) => d.donationId !== payload.donationId);
-      const years = Array.from(new Set([...yearData.availableYears, validated.taxYear])).sort(
-        (a, b) => b - a
-      );
-      applyYearData(uid, {
-        ...yearData,
-        availableYears: years,
-        donations: nextDonations,
-        summary: computeClientSummary(nextDonations),
-      });
-    }
+    const previousWs = workspace;
+    const exists = workspace.donations.some((d) => d.donationId === tempId);
+    const nextDonations = exists
+      ? workspace.donations.map((d) => (d.donationId === tempId ? optimisticRecord : d))
+      : [optimisticRecord, ...workspace.donations];
+    nextDonations.sort((a, b) => b.donationDate.localeCompare(a.donationDate));
+    saveWorkspace({
+      ...workspace,
+      availableYears: computeAvailableYears(nextDonations),
+      donations: nextDonations,
+    });
 
     if (!keepOpen) setDonationModalForm(null);
 
     try {
       const saved = await writeQueue.enqueue(payload);
-      setYearData((cur) => {
-        if (!cur || saved.taxYear !== cur.taxYear) return cur;
-        const nextDonations = cur.donations.map((d) =>
+      setWorkspace((cur) => {
+        if (!cur) return cur;
+        const reconciled = cur.donations.map((d) =>
           d.donationId === tempId || d.donationId === saved.donationId ? saved : d
         );
-        const updated: YearDonationsResponse = {
+        const updated: CachedWorkspace = {
           ...cur,
-          donations: nextDonations,
-          summary: computeClientSummary(nextDonations),
+          availableYears: computeAvailableYears(reconciled),
+          donations: reconciled,
         };
-        clientCache.setYear(uid, updated);
+        clientCache.setWorkspace(updated);
         return updated;
       });
-      if (saved.taxYear !== taxYear) {
-        void loadYear(token, saved.taxYear, uid);
-      }
       showToast('Donation saved.');
     } catch (err) {
-      // Roll back optimistic state on server failure or conflict
-      if (previousYearData) {
-        applyYearData(uid, previousYearData);
-      }
+      saveWorkspace(previousWs);
       const msg = err instanceof Error ? err.message : 'Failed to save donation.';
       showToast(msg);
       if (msg.includes('CONFLICT')) {
-        void loadYear(token, taxYear, uid);
+        void refreshAll(token, catalogHash);
       }
       if (keepOpen) throw err;
     }
   };
 
   const handleDeleteDonation = async (d: DonationRecord) => {
+    if (!workspace) return;
     if (d.donationId.startsWith('temp-')) {
       showToast('Still syncing this item—try again in a moment.');
       return;
     }
     if (!confirm(`Delete this ${d.type} donation (${d.itemName || d.paymentType})?`)) return;
-    const prev = yearData;
-    const uid = me!.user.userId;
-    if (yearData) {
-      const nextDonations = yearData.donations.filter((x) => x.donationId !== d.donationId);
-      applyYearData(uid, {
-        ...yearData,
-        donations: nextDonations,
-        summary: computeClientSummary(nextDonations),
-      });
-    }
+    const prev = workspace;
+    const nextDonations = workspace.donations.filter((x) => x.donationId !== d.donationId);
+    saveWorkspace({
+      ...workspace,
+      availableYears: computeAvailableYears(nextDonations),
+      donations: nextDonations,
+    });
     try {
       await api.donationDelete(token, d.donationId);
       showToast('Donation deleted.');
     } catch (err) {
-      if (prev) applyYearData(uid, prev);
+      saveWorkspace(prev);
       showToast(err instanceof Error ? err.message : 'Failed to delete donation.');
     }
   };
 
-  if (!token || (!me && !authLoading)) {
+  // Clean signing-in transition screen while exchanging OAuth code
+  if (exchangingOAuth) {
+    return (
+      <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 p-4">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 px-8 py-7 flex flex-col items-center gap-3 text-center max-w-xs w-full">
+          <BrandLogo size="md" />
+          <div class="text-sm font-semibold text-slate-900">Signing you in to CharityTrack…</div>
+          <div class="w-36 h-1.5 rounded-full bg-emerald-100 overflow-hidden">
+            <div class="w-1/2 h-full bg-emerald-600 rounded-full animate-pulse" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!token || (!workspace && !authLoading)) {
     return (
       <LoginView
         loading={authLoading}
@@ -456,11 +421,11 @@ export function App() {
     );
   }
 
-  if (!me) {
+  if (!workspace) {
     return (
       <div class="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div class="w-full max-w-4xl space-y-6 animate-pulse">
-          <div class="h-12 bg-white rounded-2xl border border-slate-200" />
+          <div class="h-14 bg-white rounded-2xl border border-slate-200" />
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div class="h-28 bg-white rounded-2xl border border-slate-200" />
             <div class="h-28 bg-white rounded-2xl border border-slate-200" />
@@ -472,19 +437,25 @@ export function App() {
     );
   }
 
-  const charities = yearData?.charities ?? [];
-  const donations = yearData?.donations ?? [];
-  const summary = yearData?.summary ?? computeClientSummary(donations);
-  const availableYears = yearData?.availableYears ?? [taxYear];
+  const me: AuthMeResponse = workspace.me;
+  const charities = workspace.charities;
+  const availableYears = workspace.availableYears;
+  const activeYear = availableYears.includes(taxYear) ? taxYear : availableYears[0];
+  const yearDonations = useMemo(
+    () => workspace.donations.filter((d) => d.taxYear === activeYear),
+    [workspace.donations, activeYear]
+  );
+  const summary = useMemo(() => computeClientSummary(yearDonations), [yearDonations]);
 
   return (
     <div class="min-h-screen bg-slate-50 pb-16">
       <TopBar
         me={me}
-        taxYear={taxYear}
+        taxYear={activeYear}
         availableYears={availableYears}
         exportingPdf={exportingPdf}
-        onYearChange={(y) => loadYear(token, y, me.user.userId)}
+        syncing={syncing || pendingWrites > 0}
+        onYearChange={handleYearChange}
         onAddDonation={() => openAddDonation()}
         onExportPdf={handleExportPdf}
         onOpenAdmin={() => setAdminOpen(true)}
@@ -499,7 +470,7 @@ export function App() {
           </div>
         )}
 
-        <KpiStrip taxYear={taxYear} summary={summary} />
+        <KpiStrip taxYear={activeYear} summary={summary} />
 
         {/* Navigation tabs */}
         <div class="flex items-center gap-1 border-b border-slate-200 mb-6">
@@ -525,81 +496,70 @@ export function App() {
           ))}
         </div>
 
-        {yearLoading && !yearData ? (
-          <div class="space-y-3 animate-pulse">
-            <div class="h-14 bg-white rounded-2xl border border-slate-200" />
-            <div class="h-44 bg-white rounded-2xl border border-slate-200" />
-          </div>
-        ) : (
-          <>
-            {activeTab === 'donations' && (
-              <DonationsTab
-                charities={charities}
-                donations={donations}
-                onEdit={handleEditDonation}
-                onDelete={handleDeleteDonation}
-                onViewReceipt={(d) => setViewerDonation(d)}
-                onAddFirst={() => openAddDonation()}
-                onCopyToast={showToast}
-              />
-            )}
+        {activeTab === 'donations' && (
+          <DonationsTab
+            charities={charities}
+            donations={yearDonations}
+            onEdit={handleEditDonation}
+            onDelete={handleDeleteDonation}
+            onViewReceipt={(d) => setViewerDonation(d)}
+            onAddFirst={() => openAddDonation()}
+            onCopyToast={showToast}
+          />
+        )}
 
-            {activeTab === 'charities' && (
-              <CharitiesTab
-                charities={charities}
-                donations={donations}
-                onAddCharity={() => setCharityModalTarget(null)}
-                onEditCharity={(c) => setCharityModalTarget(c)}
-                onToggleArchive={async (c) => {
-                  try {
-                    const updated = await api.charityArchive(token, c.charityId, !c.archived);
-                    if (yearData) {
-                      applyYearData(me.user.userId, {
-                        ...yearData,
-                        charities: yearData.charities.map((x) =>
-                          x.charityId === updated.charityId ? updated : x
-                        ),
-                      });
-                    }
-                    showToast(updated.archived ? 'Charity archived.' : 'Charity restored.');
-                  } catch (err) {
-                    showToast(err instanceof Error ? err.message : 'Failed to update charity.');
-                  }
-                }}
-              />
-            )}
+        {activeTab === 'charities' && (
+          <CharitiesTab
+            charities={charities}
+            donations={yearDonations}
+            onAddCharity={() => setCharityModalTarget(null)}
+            onEditCharity={(c) => setCharityModalTarget(c)}
+            onToggleArchive={async (c) => {
+              try {
+                const updated = await api.charityArchive(token, c.charityId, !c.archived);
+                saveWorkspace({
+                  ...workspace,
+                  charities: workspace.charities.map((x) =>
+                    x.charityId === updated.charityId ? updated : x
+                  ),
+                });
+                showToast(updated.archived ? 'Charity archived.' : 'Charity restored.');
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'Failed to update charity.');
+              }
+            }}
+          />
+        )}
 
-            {activeTab === 'valuation' && (
-              <ValuationTab
-                items={catalog}
-                loading={catalogLoading}
-                isAdmin={me.user.role === 'admin'}
-                onDonateItem={(item) =>
-                  openAddDonation({
-                    type: 'goods',
-                    itemName: item.item,
-                    category: item.category,
-                    quality: 'High',
-                    unitFmv: String(item.effectiveHigh),
-                    isCustomItem: false,
-                  })
-                }
-                onToggleActive={async (item) => {
-                  try {
-                    await api.adminToggleCatalogItemActive(token, item.rowIndex, !item.active);
-                    const next = catalog.map((x) =>
-                      x.rowIndex === item.rowIndex ? { ...x, active: !item.active } : x
-                    );
-                    setCatalog(next);
-                    clientCache.setCatalog(next);
-                    showToast(item.active ? `Hidden "${item.item}".` : `Restored "${item.item}".`);
-                  } catch (err) {
-                    showToast(err instanceof Error ? err.message : 'Failed to update catalog item.');
-                  }
-                }}
-              />
-            )}
-          </>
+        {activeTab === 'valuation' && (
+          <ValuationTab
+            items={catalog}
+            loading={catalogLoading && catalog.length === 0}
+            isAdmin={me.user.role === 'admin'}
+            onDonateItem={(item) =>
+              openAddDonation({
+                type: 'goods',
+                itemName: item.item,
+                category: item.category,
+                quality: 'High',
+                unitFmv: String(item.effectiveHigh),
+                isCustomItem: false,
+              })
+            }
+            onToggleActive={async (item) => {
+              try {
+                await api.adminToggleCatalogItemActive(token, item.rowIndex, !item.active);
+                const next = catalog.map((x) =>
+                  x.rowIndex === item.rowIndex ? { ...x, active: !item.active } : x
+                );
+                setCatalog(next);
+                clientCache.setCatalog({ hash: '', items: next });
+                showToast(item.active ? `Hidden "${item.item}".` : `Restored "${item.item}".`);
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'Failed to update catalog item.');
+              }
+            }}
+          />
         )}
       </main>
 
@@ -622,15 +582,13 @@ export function App() {
           onClose={() => setCharityModalTarget(undefined)}
           onSaved={(saved) => {
             setCharityModalTarget(undefined);
-            if (yearData) {
-              const exists = yearData.charities.some((c) => c.charityId === saved.charityId);
-              applyYearData(me.user.userId, {
-                ...yearData,
-                charities: exists
-                  ? yearData.charities.map((c) => (c.charityId === saved.charityId ? saved : c))
-                  : [...yearData.charities, saved],
-              });
-            }
+            const exists = workspace.charities.some((c) => c.charityId === saved.charityId);
+            saveWorkspace({
+              ...workspace,
+              charities: exists
+                ? workspace.charities.map((c) => (c.charityId === saved.charityId ? saved : c))
+                : [...workspace.charities, saved],
+            });
             if (donationModalForm) {
               setDonationModalForm((prev) => (prev ? { ...prev, charityId: saved.charityId } : prev));
             }
@@ -645,11 +603,11 @@ export function App() {
           allowSignups={me.allowSignups ?? true}
           onClose={() => setAdminOpen(false)}
           onAllowSignupsChanged={(allowSignups) =>
-            setMe((prev) => (prev ? { ...prev, allowSignups } : prev))
+            saveWorkspace({ ...workspace, me: { ...workspace.me, allowSignups } })
           }
-          onCatalogMutated={() => loadCatalog(token)}
+          onCatalogMutated={() => reloadCatalog(token)}
           onSuggestionsCountChanged={(pendingSuggestionsCount) =>
-            setMe((prev) => (prev ? { ...prev, pendingSuggestionsCount } : prev))
+            saveWorkspace({ ...workspace, me: { ...workspace.me, pendingSuggestionsCount } })
           }
         />
       )}

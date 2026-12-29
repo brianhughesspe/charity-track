@@ -1,3 +1,5 @@
+import { BrandLogo } from './BrandLogo';
+
 interface LoginViewProps {
   loading: boolean;
   error: string;
@@ -7,7 +9,7 @@ interface LoginViewProps {
 
 export function LoginView({ loading, error, loginUrl, onSignIn }: LoginViewProps) {
   const buttonClass =
-    'w-full flex items-center justify-center gap-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-medium py-3 px-4 transition shadow-sm';
+    'w-full flex items-center justify-center gap-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-medium py-3 px-4 transition shadow-sm cursor-pointer';
   const googleIcon = (
     <svg class="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
       <path
@@ -32,10 +34,8 @@ export function LoginView({ loading, error, loginUrl, onSignIn }: LoginViewProps
   return (
     <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 p-4">
       <div class="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
-        <div class="flex items-center gap-3 mb-6">
-          <div class="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-xl shadow-sm">
-            CT
-          </div>
+        <div class="flex items-center gap-3.5 mb-6">
+          <BrandLogo size="md" />
           <div>
             <h1 class="text-2xl font-bold tracking-tight text-slate-900">CharityTrack</h1>
             <p class="text-sm text-slate-500">Annual Charitable Donation Tracker</p>
@@ -44,8 +44,8 @@ export function LoginView({ loading, error, loginUrl, onSignIn }: LoginViewProps
 
         <p class="text-sm text-slate-600 leading-relaxed mb-6">
           Track cash and itemized goods donations using Fair Market Values, look up IRS 501(c)(3)
-          charities, and export a tax-ready annual PDF receipt. Your donations stay completely
-          private to your account.
+          charities, attach receipts, and export a tax-ready annual PDF summary. Your donations
+          stay completely private to your account.
         </p>
 
         {error && (
@@ -62,7 +62,7 @@ export function LoginView({ loading, error, loginUrl, onSignIn }: LoginViewProps
         ) : (
           <button type="button" disabled={loading} onClick={onSignIn} class={buttonClass}>
             {googleIcon}
-            {loading ? 'Preparing Google Sign-In…' : 'Sign in with Google'}
+            {loading ? 'Connecting to Google…' : 'Sign in with Google'}
           </button>
         )}
       </div>

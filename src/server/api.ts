@@ -1,4 +1,5 @@
 import type {
+  AppBootstrapResponse,
   AuthMeResponse,
   CatalogItem,
   CatalogSuggestion,
@@ -200,6 +201,13 @@ export function computeYearSummary(donations: DonationRecord[]): YearSummary {
 
 export function handleAuthGetMe(token: string, deps: ApiDeps = {}): AuthMeResponse {
   const user = requireSession(token, deps);
+  return buildAuthMeForUser(user, deps);
+}
+
+function buildAuthMeForUser(
+  user: ReturnType<typeof requireSession>,
+  deps: ApiDeps = {}
+): AuthMeResponse {
   const resp: AuthMeResponse = {
     user: {
       userId: user.userId,
@@ -209,7 +217,7 @@ export function handleAuthGetMe(token: string, deps: ApiDeps = {}): AuthMeRespon
     },
   };
   if (user.role === 'admin') {
-    const cfg = getAppConfig(deps.props, deps.getServiceUrl);
+    const cfg = getAppConfig(deps.props, deps.getServiceUrl, deps.getLock);
     resp.allowSignups = cfg.allowSignups;
     const ss = deps.ss ?? getActiveSpreadsheet();
     const sugSheet = ss.getSheetByName(TAB_NAMES.SUGGESTIONS);
@@ -222,6 +230,58 @@ export function handleAuthGetMe(token: string, deps: ApiDeps = {}): AuthMeRespon
     }
   }
   return resp;
+}
+
+function computeCatalogHash(items: CatalogItem[]): string {
+  let acc = 0;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    acc = (acc * 31 + it.rowIndex + Math.round(it.effectiveHigh * 100) + (it.active ? 1 : 0)) | 0;
+  }
+  const lastTag = items.length > 0 ? items[items.length - 1].lastUpdated : '';
+  return `v1:${items.length}:${acc >>> 0}:${lastTag}`;
+}
+
+export function handleAppBootstrap(
+  token: string,
+  knownCatalogHash = '',
+  deps: ApiDeps = {}
+): AppBootstrapResponse {
+  const user = requireSession(token, deps);
+  const ss = deps.ss ?? getActiveSpreadsheet();
+  const cfg = getAppConfig(deps.props, deps.getServiceUrl, deps.getLock);
+  ensureSchema(ss, cfg.adminEmail);
+
+  const me = buildAuthMeForUser(user, deps);
+  const charitiesSheet = ss.getSheetByName(TAB_NAMES.CHARITIES)!;
+  const donationsSheet = ss.getSheetByName(TAB_NAMES.DONATIONS)!;
+
+  const charities = readTableRows(charitiesSheet)
+    .map(rowToCharity)
+    .filter((c) => c.userId === user.userId);
+
+  const donations = readTableRows(donationsSheet)
+    .map(rowToDonation)
+    .filter((d) => d.userId === user.userId)
+    .sort((a, b) => b.donationDate.localeCompare(a.donationDate));
+
+  const yearSet = new Set<number>([new Date().getFullYear()]);
+  for (const d of donations) {
+    if (d.taxYear > 0) yearSet.add(d.taxYear);
+  }
+  const availableYears = Array.from(yearSet).sort((a, b) => b - a);
+
+  const catalogItems = getCatalogItems(user.role === 'admin', ss, deps.cache);
+  const catalogHash = computeCatalogHash(catalogItems);
+
+  return {
+    me,
+    availableYears,
+    charities,
+    donations,
+    catalogHash,
+    ...(knownCatalogHash && knownCatalogHash === catalogHash ? {} : { catalog: catalogItems }),
+  };
 }
 
 export function handleCatalogGetItems(token: string, deps: ApiDeps = {}): CatalogItem[] {

@@ -8,6 +8,7 @@ const GAS_EXPORTS = [
   'authGetLoginUrl',
   'authExchangeCode',
   'authGetMe',
+  'appBootstrap',
   'catalogGetItems',
   'donationsGetYear',
   'donationSave',

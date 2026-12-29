@@ -227,6 +227,15 @@ export interface AuthMeResponse {
   pendingSuggestionsCount?: number;
 }
 
+export interface AppBootstrapResponse {
+  me: AuthMeResponse;
+  availableYears: number[];
+  charities: CharityRecord[];
+  donations: DonationRecord[];
+  catalogHash: string;
+  catalog?: CatalogItem[];
+}
+
 export type ApiErrorCode =
   | 'UNAUTHORIZED'
   | 'FORBIDDEN'

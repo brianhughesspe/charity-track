@@ -13,6 +13,7 @@ import {
   handleAdminResolveSuggestion,
   handleAdminSetSignupsEnabled,
   handleAdminToggleCatalogItemActive,
+  handleAppBootstrap,
   handleAuthGetMe,
   handleCatalogGetItems,
   handleCharityArchive,
@@ -117,6 +118,8 @@ const RPC_DISPATCH: Record<string, (...args: unknown[]) => unknown> = {
   authExchangeCode: (code, state) =>
     authExchangeCode(String(code || ''), String(state || '')),
   authGetMe: (token) => authGetMe(String(token || '')),
+  appBootstrap: (token, knownCatalogHash) =>
+    appBootstrap(String(token || ''), String(knownCatalogHash || '')),
   catalogGetItems: (token) => catalogGetItems(String(token || '')),
   donationsGetYear: (token, year) => donationsGetYear(String(token || ''), Number(year)),
   donationSave: (token, input) => donationSave(String(token || ''), input as DonationInput),
@@ -194,6 +197,10 @@ export function authExchangeCode(code: string, state: string) {
 
 export function authGetMe(token: string) {
   return handleAuthGetMe(token);
+}
+
+export function appBootstrap(token: string, knownCatalogHash?: string) {
+  return handleAppBootstrap(token, knownCatalogHash || '');
 }
 
 export function catalogGetItems(token: string) {

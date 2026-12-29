@@ -1,11 +1,13 @@
 import { useState } from 'preact/hooks';
 import type { AuthMeResponse } from '../../shared/types';
+import { BrandLogo } from './BrandLogo';
 
 interface TopBarProps {
   me: AuthMeResponse;
   taxYear: number;
   availableYears: number[];
   exportingPdf: boolean;
+  syncing?: boolean;
   onYearChange: (year: number) => void;
   onAddDonation: () => void;
   onExportPdf: () => void;
@@ -18,6 +20,7 @@ export function TopBar({
   taxYear,
   availableYears,
   exportingPdf,
+  syncing = false,
   onYearChange,
   onAddDonation,
   onExportPdf,
@@ -31,11 +34,14 @@ export function TopBar({
 
   return (
     <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+      {syncing && (
+        <div class="h-0.5 w-full bg-emerald-100 overflow-hidden">
+          <div class="h-full w-1/3 bg-emerald-600 animate-pulse" />
+        </div>
+      )}
       <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
-          <div class="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold text-sm shrink-0">
-            CT
-          </div>
+          <BrandLogo size="sm" />
           <span class="font-bold text-lg tracking-tight text-slate-900 truncate">CharityTrack</span>
           <select
             aria-label="Tax Year"
