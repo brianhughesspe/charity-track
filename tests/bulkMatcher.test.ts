@@ -598,4 +598,93 @@ Vintage Synthesizer`);
     );
     expect(compoundBulk.map((r) => r.selectedItem?.rowIndex)).toEqual([720, 721, 722, 723]);
   });
+
+  it('parses spelled-out leading quantities without breaking compound product names and matches -ies plurals like hoodies', () => {
+    const parsed = parseBulkLines(
+      [
+        "three men's hoodies",
+        'a dozen coffee mugs',
+        'dozen plates',
+        'two end tables',
+        "three piece men's suit",
+        'three-piece suit',
+        'two piece swimsuit',
+        'four slice toaster',
+        '4 slice toaster',
+        'two person tent',
+        'five drawer dresser',
+      ].join('\n')
+    );
+
+    expect(parsed.map((p) => [p.quantity, p.itemQuery])).toEqual([
+      [3, "men's hoodies"],
+      [12, 'coffee mugs'],
+      [12, 'plates'],
+      [2, 'end tables'],
+      [1, "three piece men's suit"],
+      [1, 'three-piece suit'],
+      [1, 'two piece swimsuit'],
+      [1, 'four slice toaster'],
+      [1, '4 slice toaster'],
+      [1, 'two person tent'],
+      [1, 'five drawer dresser'],
+    ]);
+
+    const hoodieCatalog: CatalogItem[] = [
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 801,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Sweaters & Sweatshirts',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Sweaters & Sweatshirts'],
+        displayCategory: "Men's Clothing",
+        item: 'Hoodie',
+        effectiveHigh: 18,
+        effectiveMedium: 12,
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 802,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Sweaters & Sweatshirts',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Sweaters & Sweatshirts'],
+        displayCategory: "Men's Clothing",
+        item: 'Sweatshirt / Fleece Pullover',
+        effectiveHigh: 22,
+        effectiveMedium: 15,
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 803,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Suits',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Suits'],
+        displayCategory: "Men's Clothing",
+        item: 'Three-Piece Suit',
+        effectiveHigh: 48.94,
+        effectiveMedium: 34.26,
+      },
+    ];
+
+    const matched = matchBulkListToCatalog(
+      "three men's hoodies\nthree piece men's suit\nthree-piece suit",
+      hoodieCatalog,
+      'High'
+    );
+    expect(matched[0].quantity).toBe(3);
+    expect(matched[0].selectedItem?.rowIndex).toBe(801);
+    expect(matched[0].confidence).toBe('matched');
+    expect(matched[0].candidates.map((c) => c.item.rowIndex)).toContain(802);
+
+    expect(matched[1].quantity).toBe(1);
+    expect(matched[1].selectedItem?.rowIndex).toBe(803);
+    expect(matched[2].quantity).toBe(1);
+    expect(matched[2].selectedItem?.rowIndex).toBe(803);
+  });
 });

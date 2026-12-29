@@ -193,7 +193,43 @@ function matchTermAgainstSet(
  * - "- 4 hardcover books (medium)"
  * - "Dress Shirt, 3, High"
  */
-const UNIT_WORDS = new Set(['inch', 'inches', 'in', 'ft', 'foot', 'feet', 'gb', 'mb', 'tb', 'lb', 'lbs', 'oz', 'qt', 'gal', 'mm', 'cm', 'w', 'v', 'disc', 'piece', 'pc']);
+const UNIT_WORDS = new Set([
+  'inch', 'inches', 'in', 'ft', 'foot', 'feet',
+  'gb', 'mb', 'tb', 'lb', 'lbs', 'oz', 'qt', 'quart', 'quarts', 'gal', 'gallon', 'gallons',
+  'mm', 'cm', 'w', 'watt', 'watts', 'v', 'volt', 'volts',
+  'disc', 'discs', 'piece', 'pieces', 'pc', 'pcs',
+  'slice', 'slices', 'drawer', 'drawers', 'tier', 'tiers', 'burner', 'burners',
+  'person', 'people', 'man', 'seat', 'seats', 'seater', 'speed', 'speeds',
+  'cup', 'cups', 'pack', 'packs', 'poster', 'wheel', 'wheels', 'wheeler',
+  'door', 'doors', 'slot', 'slots', 'port', 'ports', 'channel', 'channels',
+  'shelf', 'shelves', 'story', 'stories', 'way', 'step', 'steps', 'ply', 'band',
+]);
+
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+};
 
 function splitCsvLine(line: string, delim: string): string[] {
   if (delim === '\t') return line.split('\t').map((p) => p.trim());
@@ -234,6 +270,7 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
     if (!line) continue;
 
     let quantity = 1;
+    let hasExplicitQty = false;
     let qualityOverride: GoodsQuality | undefined;
     let itemQuery = line;
 
@@ -254,9 +291,11 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
         if (Number.isInteger(p2Num) && p2Num >= 1 && p2Num <= 10000) {
           itemQuery = parts[0];
           quantity = p2Num;
+          hasExplicitQty = true;
           qualityOverride = parseQual(parts[2]);
         } else if (Number.isInteger(p1Num) && p1Num >= 1 && p1Num <= 10000 && parts[1]) {
           quantity = p1Num;
+          hasExplicitQty = true;
           itemQuery = parts[1];
           qualityOverride = parseQual(parts[2]);
         }
@@ -272,14 +311,15 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
 
     // Trailing "x3" / "x 3" / "(3)"
     const trailQty = /(?:\s*[x×]\s*(\d+)|\s*\((\d+)\))\s*$/i.exec(itemQuery);
-    if (trailQty) {
+    if (!hasExplicitQty && trailQty) {
       const n = Number(trailQty[1] || trailQty[2]);
       if (Number.isInteger(n) && n >= 1 && n <= 10000) {
         quantity = n;
+        hasExplicitQty = true;
         itemQuery = itemQuery.slice(0, trailQty.index).trim();
       }
-    } else {
-      // Leading "3 dress shirts" or "3x dress shirts" (skip dimension prefixes like "42 inch TV")
+    } else if (!hasExplicitQty) {
+      // Leading "3 dress shirts" or "3x dress shirts" (skip dimension/compound prefixes like "42 inch TV", "4 slice toaster")
       const leadQty = /^(\d+)\s*([x×])?\s+(.+)$/i.exec(itemQuery);
       if (leadQty) {
         const n = Number(leadQty[1]);
@@ -288,7 +328,32 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
         const isDimension = !leadQty[2] && UNIT_WORDS.has(firstWord);
         if (!isDimension && Number.isInteger(n) && n >= 1 && n <= 10000) {
           quantity = n;
+          hasExplicitQty = true;
           itemQuery = rest;
+        }
+      } else {
+        // Leading "(a) dozen (of) ..." or spelled-out number word ("three men's hoodies")
+        const dozenMatch = /^(?:a\s+)?dozen(?:\s+of)?\s+(.+)$/i.exec(itemQuery);
+        if (dozenMatch) {
+          const rest = dozenMatch[1].trim();
+          const firstWord = rest.split(/\s+/)[0]?.toLowerCase().replace(/[^a-z]/g, '') || '';
+          if (rest && !UNIT_WORDS.has(firstWord)) {
+            quantity = 12;
+            hasExplicitQty = true;
+            itemQuery = rest;
+          }
+        } else {
+          const wordQtyMatch = /^([a-z]+)\s+(.+)$/i.exec(itemQuery);
+          if (wordQtyMatch) {
+            const n = NUMBER_WORDS[wordQtyMatch[1].toLowerCase()];
+            const rest = wordQtyMatch[2].trim();
+            const firstWord = rest.split(/\s+/)[0]?.toLowerCase().replace(/[^a-z]/g, '') || '';
+            if (n !== undefined && rest && !UNIT_WORDS.has(firstWord)) {
+              quantity = n;
+              hasExplicitQty = true;
+              itemQuery = rest;
+            }
+          }
         }
       }
     }

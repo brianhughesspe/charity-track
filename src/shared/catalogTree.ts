@@ -322,6 +322,23 @@ const SEARCH_TOKEN_ALIASES: Record<string, string> = {
   pjs: 'pj',
   pajama: 'pajamas',
   sweatpant: 'sweatpants',
+  hoodies: 'hoodie',
+  hoody: 'hoodie',
+  onesies: 'onesie',
+  beanies: 'beanie',
+  booties: 'bootie',
+  neckties: 'necktie',
+  movies: 'movie',
+  cookies: 'cookie',
+  barbies: 'barbie',
+  walkies: 'walkie',
+  talkies: 'talkie',
+  goalies: 'goalie',
+  rotisseries: 'rotisserie',
+  boogies: 'boogie',
+  footies: 'footie',
+  nighties: 'nightie',
+  brownies: 'brownie',
 };
 
 const SEARCH_KEEP_PLURAL = new Set([
