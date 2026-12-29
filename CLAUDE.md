@@ -21,7 +21,7 @@ Multi-user charitable donation tracker (`https://charitytrack.hughesplex.uk`) bu
 - **Sheets concurrency & date safety:** All mutating sheet operations run under `withScriptLock` + `SpreadsheetApp.flush()`. All `donation_date` values read from Sheets are normalized through `formatDateYmd()` so JS `Date` objects never leak raw GMT strings into UI or `<input type="date">`.
 - **Batched writes:** Client donation saves flow through `DonationWriteQueue` → `donationSaveBatch` (max 50/batch, 1 lock, 1 bulk write) with `expectedUpdatedAt` optimistic concurrency conflict detection.
 - **Untouched legacy tabs:** `2022`, `2023`, `2025`, `2026`, and `Lookup` are read-only archive tabs never modified by the web app.
-- **Apps Script V8 has no `URL` global:** Never use `new URL(...)` in `src/server/` or `src/shared/` — it passes in Node/Vitest and browsers but throws `ReferenceError` at runtime in Apps Script V8. Use pure anchored regexes instead.
+- **Apps Script V8 has no `URL` global:** Never use `new URL(...)` or `new URLSearchParams(...)` in `src/server/` or `src/shared/` — enforced by `tests/appsScriptTripwire.test.ts` (passes in Node/Vitest and browsers but throws `ReferenceError` at runtime in Apps Script V8). Use pure anchored regexes instead.
 - **Drive receipt isolation & mobile PDF rendering:** Uploaded `drive:` receipts must be verified inside `CharityTrack Receipts/<userId>` before streaming or trashing; linked Google Drive URL streaming (`drive.readonly`) is restricted to `user.role === 'admin'`. Mobile PDFs render inline to `<canvas>` via `PdfCanvasViewer` (on-demand PDF.js) because Android Chromium/Brave does not render `blob:` PDFs in `<iframe>`.
 
 ## UI & Style Rules (Pinned by `tests/styleTripwire.test.ts`)
@@ -35,4 +35,4 @@ Multi-user charitable donation tracker (`https://charitytrack.hughesplex.uk`) bu
 ## Release Flow
 
 - Non-trivial changes (50+ non-test lines, UI changes, or auth/data/concurrency paths) go on a feature branch, pass `npm test`, `npm run typecheck`, `npm run build`, and a fresh code review before merging to `main`.
-- Pushing/merging to `main` triggers `.github/workflows/deploy.yml`, which runs tests, builds, pushes to the pinned Apps Script deployment, and deploys `dist-pages/` (`index.html` + `favicon.ico`) to Cloudflare Pages (`https://charitytrack.hughesplex.uk`). Always watch the Actions run until green.
+- Pushing/merging to `main` triggers `.github/workflows/deploy.yml`, which runs tests, builds, pushes to the pinned Apps Script deployment, and deploys `dist-pages/` (`dist/index.html` + all `src/client/public/*` PWA assets: `manifest.webmanifest`, `icon-*.png`, `favicon.ico`) to Cloudflare Pages (`https://charitytrack.hughesplex.uk`). Keep `build.copyPublicDir: false` in `vite.config.ts` so non-Apps-Script public files never pollute `dist/` before `clasp push`. Always watch the Actions run until green.
