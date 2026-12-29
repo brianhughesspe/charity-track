@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { CatalogSuggestion, CpiPreviewResult } from '../../shared/types';
+import { useScrollLock } from '../hooks';
 import { api } from '../api';
 import { formatCurrency } from '../state';
+import { ui } from '../ui';
+import { IconClose } from './Icons';
+import { Switch } from './Switch';
 
 interface AdminPanelProps {
   token: string;
@@ -20,6 +24,7 @@ export function AdminPanel({
   onCatalogMutated,
   onSuggestionsCountChanged,
 }: AdminPanelProps) {
+  useScrollLock(true);
   const [signups, setSignups] = useState(allowSignups);
   const [suggestions, setSuggestions] = useState<CatalogSuggestion[]>([]);
   const [loadingSugs, setLoadingSugs] = useState(true);
@@ -108,57 +113,54 @@ export function AdminPanel({
   };
 
   return (
-    <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="w-full max-w-3xl bg-white rounded-2xl shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-        <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <h2 class="text-base font-bold text-slate-900">Admin Panel</h2>
-          <button type="button" onClick={onClose} class="text-slate-400 hover:text-slate-700 text-lg">
-            ✕
+    <div class={ui.modalBackdrop}>
+      <div class={`${ui.modalPanel} max-w-3xl`}>
+        <div class={ui.modalHeader}>
+          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">Admin Panel</h2>
+          <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
+            <IconClose />
           </button>
         </div>
 
-        <div class="p-6 space-y-6">
-          {statusMsg && (
-            <div class="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-800">
-              {statusMsg}
-            </div>
-          )}
+        <div class="p-5 sm:p-6 space-y-6">
+          {statusMsg && <div class={ui.alertSuccess}>{statusMsg}</div>}
 
           {/* Access control */}
-          <section class="rounded-xl border border-slate-200 p-4 flex items-center justify-between gap-4">
+          <section class={`${ui.surfaceSubtle} p-4 flex items-center justify-between gap-4`}>
             <div>
-              <h3 class="text-sm font-bold text-slate-900">Allow New Sign-ups</h3>
-              <p class="text-xs text-slate-500">
+              <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Allow New Sign-ups
+              </h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400">
                 Master kill-switch. When off, existing users can still sign in, but new Google
                 accounts are blocked.
               </p>
             </div>
-            <label class="inline-flex items-center cursor-pointer">
-              <input
-                type="checkbox"
-                checked={signups}
-                onChange={(e) => handleToggleSignups((e.target as HTMLInputElement).checked)}
-                class="w-5 h-5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-              />
-            </label>
+            <Switch
+              checked={signups}
+              onChange={handleToggleSignups}
+              label="Allow new sign-ups"
+            />
           </section>
 
           {/* Suggested items */}
           <section class="space-y-3">
-            <h3 class="text-sm font-bold text-slate-900">
+            <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">
               Suggested Custom Items ({suggestions.length})
             </h3>
             {loadingSugs ? (
-              <p class="text-xs text-slate-500">Loading suggestions…</p>
+              <p class={`text-xs ${ui.textMuted}`}>Loading suggestions…</p>
             ) : suggestions.length === 0 ? (
-              <p class="text-xs text-slate-500">No pending custom item suggestions.</p>
+              <p class={`text-xs ${ui.textMuted}`}>No pending custom item suggestions.</p>
             ) : (
-              <div class="rounded-xl border border-slate-200 divide-y divide-slate-100">
+              <div class={`rounded-xl border border-slate-200 dark:border-slate-800 ${ui.divider}`}>
                 {suggestions.map((s) => (
                   <div key={s.suggestionId} class="flex items-center justify-between gap-3 px-4 py-3">
                     <div class="min-w-0">
-                      <div class="text-sm font-semibold text-slate-900">{s.itemName}</div>
-                      <div class="text-xs text-slate-500">
+                      <div class="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {s.itemName}
+                      </div>
+                      <div class={`text-xs ${ui.textMuted}`}>
                         {s.suggestedCategory} · High {formatCurrency(s.suggestedHigh)} / Med{' '}
                         {formatCurrency(s.suggestedMedium)} · Donated {s.timesDonated}×
                       </div>
@@ -167,14 +169,14 @@ export function AdminPanel({
                       <button
                         type="button"
                         onClick={() => handleResolve(s, 'dismiss')}
-                        class="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                        class={`${ui.btnSecondary} !px-2.5 !py-1 !text-xs`}
                       >
                         Dismiss
                       </button>
                       <button
                         type="button"
                         onClick={() => handleResolve(s, 'promote')}
-                        class="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1 text-xs font-semibold text-white"
+                        class={`${ui.btnPrimary} !px-3 !py-1 !text-xs`}
                       >
                         Promote
                       </button>
@@ -186,10 +188,12 @@ export function AdminPanel({
           </section>
 
           {/* Annual CPI-U Inflation Refresh */}
-          <section class="rounded-xl border border-slate-200 p-4 space-y-3">
+          <section class={`${ui.surfaceSubtle} p-4 space-y-3`}>
             <div>
-              <h3 class="text-sm font-bold text-slate-900">Annual CPI-U Valuation Refresh</h3>
-              <p class="text-xs text-slate-500">
+              <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Annual CPI-U Valuation Refresh
+              </h3>
+              <p class={`text-xs ${ui.textMuted}`}>
                 Fetches BLS CPI-U inflation (or uses a manual % override) and previews upward-only
                 MAX updates before writing.
               </p>
@@ -197,56 +201,52 @@ export function AdminPanel({
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Base Year</label>
+                <label class={ui.label}>Base Year</label>
                 <input
                   type="number"
                   value={baseYear}
                   onInput={(e) => setBaseYear(Number((e.target as HTMLInputElement).value))}
-                  class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                  class={`${ui.input} !py-1.5 !text-xs`}
                 />
               </div>
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Target Year</label>
+                <label class={ui.label}>Target Year</label>
                 <input
                   type="number"
                   value={targetYear}
                   onInput={(e) => setTargetYear(Number((e.target as HTMLInputElement).value))}
-                  class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                  class={`${ui.input} !py-1.5 !text-xs`}
                 />
               </div>
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">
-                  Manual % Override (optional)
-                </label>
+                <label class={ui.label}>Manual % Override (optional)</label>
                 <input
                   type="number"
                   step="0.1"
                   value={manualPct}
                   onInput={(e) => setManualPct((e.target as HTMLInputElement).value)}
                   placeholder="e.g. 3.2"
-                  class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                  class={`${ui.input} !py-1.5 !text-xs`}
                 />
               </div>
             </div>
 
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">
-                Exclude Categories (comma-separated)
-              </label>
+              <label class={ui.label}>Exclude Categories (comma-separated)</label>
               <input
                 type="text"
                 value={excludeText}
                 onInput={(e) => setExcludeText((e.target as HTMLInputElement).value)}
-                class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                class={`${ui.input} !py-1.5 !text-xs`}
               />
             </div>
 
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={cpiBusy}
                 onClick={handlePreviewCpi}
-                class="rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 px-3.5 py-1.5 text-xs font-semibold text-white"
+                class={`${ui.btnSecondary} !px-3.5 !py-1.5 !text-xs`}
               >
                 {cpiBusy ? 'Working…' : 'Preview CPI-U Update'}
               </button>
@@ -255,7 +255,7 @@ export function AdminPanel({
                   type="button"
                   disabled={cpiBusy}
                   onClick={handleApplyCpi}
-                  class="rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 px-3.5 py-1.5 text-xs font-semibold text-white"
+                  class={`${ui.btnPrimary} !px-3.5 !py-1.5 !text-xs`}
                 >
                   Apply to {cpiPreview.affectedCount} Items (+{cpiPreview.pctIncrease}%)
                 </button>
@@ -263,23 +263,24 @@ export function AdminPanel({
             </div>
 
             {cpiPreview && !cpiPreview.ok && (
-              <div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
+              <div class="rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
                 {cpiPreview.errorMessage}
               </div>
             )}
 
             {cpiPreview?.ok && (
-              <div class="text-xs text-slate-600">
+              <div class={`text-xs ${ui.textSecondary}`}>
                 Preview ({cpiPreview.source.toUpperCase()} +{cpiPreview.pctIncrease}%):{' '}
-                <strong>{cpiPreview.affectedCount}</strong> items will increase.
+                <strong class="text-slate-900 dark:text-slate-100">{cpiPreview.affectedCount}</strong>{' '}
+                items will increase.
                 {cpiPreview.items.length > 0 && (
-                  <div class="mt-2 max-h-40 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+                  <div class={`mt-2 max-h-40 overflow-y-auto overscroll-contain rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 ${ui.divider}`}>
                     {cpiPreview.items.slice(0, 25).map((item) => (
                       <div key={item.rowIndex} class="flex justify-between px-3 py-1.5">
                         <span class="truncate pr-2">{item.item}</span>
                         <span class="tabular-nums shrink-0">
                           {formatCurrency(item.currentHigh)} →{' '}
-                          <strong class="text-emerald-700">{formatCurrency(item.proposedHigh)}</strong>
+                          <strong class={ui.textAccent}>{formatCurrency(item.proposedHigh)}</strong>
                         </span>
                       </div>
                     ))}

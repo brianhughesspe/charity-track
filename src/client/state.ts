@@ -114,6 +114,42 @@ export function formatCurrency(amount: number): string {
   }).format(amount || 0);
 }
 
+const MONTH_MAP: Record<string, string> = {
+  jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+  jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
+};
+
+export function normalizeYmdDate(raw: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const isoPrefix = /^(\d{4}-\d{2}-\d{2})(?:T|$)/.exec(s);
+  if (isoPrefix) return isoPrefix[1];
+  // Parse verbose JS Date strings ("Tue Feb 17 2026 00:00:00 GMT-0600...") without TZ shift
+  const verbose = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{4})\b/i.exec(s);
+  if (verbose) {
+    const mm = MONTH_MAP[verbose[1].toLowerCase()];
+    const dd = verbose[2].padStart(2, '0');
+    return `${verbose[3]}-${mm}-${dd}`;
+  }
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export function formatDisplayDate(raw: string): string {
+  const ymd = normalizeYmdDate(raw);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+  if (!m) return raw || '';
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(dt);
+}
+
 export function launchOAuthFlow(
   authUrl: string,
   openPopup: (url: string) => Window | null = (u) =>

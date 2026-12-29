@@ -94,6 +94,47 @@ function charityToRow(c: CharityRecord): unknown[] {
   ];
 }
 
+const MONTH_MAP: Record<string, string> = {
+  jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+  jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
+};
+
+export function formatDateYmd(raw: unknown): string {
+  if (raw === null || raw === undefined || raw === '') return '';
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    if (typeof Utilities !== 'undefined' && Utilities.formatDate) {
+      const tz =
+        typeof Session !== 'undefined' && Session.getScriptTimeZone
+          ? Session.getScriptTimeZone()
+          : 'America/Chicago';
+      return Utilities.formatDate(raw, tz, 'yyyy-MM-dd');
+    }
+    const y = raw.getFullYear();
+    const m = String(raw.getMonth() + 1).padStart(2, '0');
+    const d = String(raw.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const str = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const isoPrefix = /^(\d{4}-\d{2}-\d{2})T/.exec(str);
+  if (isoPrefix) return isoPrefix[1];
+  // Parse literal month/day/year from verbose JS Date strings without local TZ shift
+  const verbose = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{4})\b/i.exec(str);
+  if (verbose) {
+    const mm = MONTH_MAP[verbose[1].toLowerCase()];
+    const dd = verbose[2].padStart(2, '0');
+    return `${verbose[3]}-${mm}-${dd}`;
+  }
+  const parsed = new Date(str);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return str;
+}
+
 function rowToDonation(row: unknown[]): DonationRecord {
   const type = (String(row[5] || 'goods') === 'cash' ? 'cash' : 'goods') as DonationType;
   return {
@@ -101,7 +142,7 @@ function rowToDonation(row: unknown[]): DonationRecord {
     userId: String(row[1] ?? ''),
     taxYear: Number(row[2] ?? 0),
     charityId: String(row[3] ?? ''),
-    donationDate: String(row[4] ?? ''),
+    donationDate: formatDateYmd(row[4]),
     type,
     itemName: String(row[6] ?? ''),
     category: String(row[7] ?? ''),

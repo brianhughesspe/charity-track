@@ -15,11 +15,14 @@ import {
   setStoredToken,
 } from './api';
 import { clientCache, type CachedWorkspace } from './cache';
+import { applyTheme, getStoredTheme, type ThemeMode } from './theme';
+import { ui } from './ui';
 import { DonationWriteQueue } from './writeQueue';
 import {
   computeClientSummary,
   createInitialDonationForm,
   downloadBase64Pdf,
+  normalizeYmdDate,
   type DonationFormState,
 } from './state';
 import { BrandLogo } from './components/BrandLogo';
@@ -31,8 +34,12 @@ import { CharitiesTab } from './components/CharitiesTab';
 import { ValuationTab } from './components/ValuationTab';
 import { DonationModal } from './components/DonationModal';
 import { CharityModal } from './components/CharityModal';
+import { BulkUploadModal } from './components/BulkUploadModal';
+import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { AdminPanel } from './components/AdminPanel';
 import { ReceiptViewerModal } from './components/ReceiptViewerModal';
+import { SpeedDialFab } from './components/SpeedDialFab';
+import { IconCharities, IconDonations, IconGuide } from './components/Icons';
 
 type ActiveTab = 'donations' | 'charities' | 'valuation';
 
@@ -50,6 +57,7 @@ export function App() {
   const cachedCat = initialToken ? clientCache.getCatalog() : null;
   const currentYear = new Date().getFullYear();
 
+  const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
   const [token, setToken] = useState<string>(initialToken);
   const [exchangingOAuth, setExchangingOAuth] = useState<boolean>(
     Boolean(initialOAuthQuery.code && initialOAuthQuery.state)
@@ -80,10 +88,24 @@ export function App() {
   const [charityModalTarget, setCharityModalTarget] = useState<CharityRecord | null | undefined>(
     undefined
   );
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkCharityId, setBulkCharityId] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<DonationRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [viewerDonation, setViewerDonation] = useState<DonationRecord | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [toast, setToast] = useState('');
+
+  // Keep Light / Dark / Follow System synchronized with OS media query
+  useEffect(() => {
+    applyTheme(theme);
+    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyTheme('system');
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, [theme]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -95,7 +117,6 @@ export function App() {
     clientCache.setWorkspace(next);
   };
 
-  // Serialized FIFO batching write queue per session token
   const writeQueue = useMemo(
     () =>
       new DonationWriteQueue(
@@ -109,7 +130,6 @@ export function App() {
     [token]
   );
 
-  // Complete direct OAuth callback on custom domain (charitytrack.hughesplex.uk/?code=...&state=...)
   useEffect(() => {
     if (!initialOAuthQuery.code || !initialOAuthQuery.state) return;
     let cancelled = false;
@@ -138,7 +158,6 @@ export function App() {
     };
   }, []);
 
-  // Pre-fetch OAuth URL while logged out
   useEffect(() => {
     if (token || exchangingOAuth) return;
     let cancelled = false;
@@ -148,9 +167,7 @@ export function App() {
         .then((res) => {
           if (!cancelled) setLoginUrl(res.url);
         })
-        .catch(() => {
-          // Will surface if user clicks Sign In
-        });
+        .catch(() => {});
     };
     fetchUrl();
     const timer = window.setInterval(fetchUrl, 8 * 60 * 1000);
@@ -160,7 +177,6 @@ export function App() {
     };
   }, [token, exchangingOAuth]);
 
-  // Single-RPC bootstrap (loads me + ALL years of donations/charities + delta catalog in 1 call!)
   const refreshAll = async (t: string, knownHash: string) => {
     setSyncing(true);
     try {
@@ -262,9 +278,9 @@ export function App() {
     try {
       const pdf = await api.receiptGeneratePdf(token, taxYear);
       downloadBase64Pdf(pdf.filename, pdf.base64Pdf);
-      showToast(`Downloaded ${pdf.filename}`);
+      showToast(`Exported ${pdf.filename}`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to generate PDF.');
+      showToast(err instanceof Error ? err.message : 'Failed to export PDF.');
     } finally {
       setExportingPdf(false);
     }
@@ -285,7 +301,7 @@ export function App() {
       expectedUpdatedAt: d.updatedAt,
       type: d.type,
       charityId: d.charityId,
-      donationDate: d.donationDate,
+      donationDate: normalizeYmdDate(d.donationDate),
       itemName: d.itemName,
       category: d.category,
       quality: d.quality || 'High',
@@ -372,13 +388,55 @@ export function App() {
     }
   };
 
-  const handleDeleteDonation = async (d: DonationRecord) => {
-    if (!workspace) return;
+  // All hooks MUST run unconditionally before any early return (Rules of Hooks)
+  const availableYears = workspace?.availableYears ?? [currentYear];
+  const activeYear = availableYears.includes(taxYear) ? taxYear : availableYears[0];
+  const yearDonations = useMemo(
+    () => (workspace ? workspace.donations.filter((d) => d.taxYear === activeYear) : []),
+    [workspace, activeYear]
+  );
+  const summary = useMemo(() => computeClientSummary(yearDonations), [yearDonations]);
+
+  const handleSaveBulk = async (inputs: DonationInput[]) => {
+    if (!workspace || inputs.length === 0) return;
+    const savedAll: DonationRecord[] = [];
+    setPendingWrites((c) => c + 1);
+    try {
+      for (let i = 0; i < inputs.length; i += 50) {
+        const chunk = inputs.slice(i, i + 50);
+        const res = await api.donationSaveBatch(token, chunk);
+        savedAll.push(...res.saved);
+      }
+    } finally {
+      setPendingWrites((c) => Math.max(0, c - 1));
+      if (savedAll.length > 0) {
+        setWorkspace((cur) => {
+          if (!cur) return cur;
+          const merged = [...savedAll, ...cur.donations].sort((a, b) =>
+            b.donationDate.localeCompare(a.donationDate)
+          );
+          const updated: CachedWorkspace = {
+            ...cur,
+            availableYears: computeAvailableYears(merged),
+            donations: merged,
+          };
+          clientCache.setWorkspace(updated);
+          return updated;
+        });
+      }
+    }
+    showToast(`Added ${savedAll.length} donations.`);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!workspace || !deleteTarget) return;
+    const d = deleteTarget;
     if (d.donationId.startsWith('temp-')) {
       showToast('Still syncing this item—try again in a moment.');
+      setDeleteTarget(null);
       return;
     }
-    if (!confirm(`Delete this ${d.type} donation (${d.itemName || d.paymentType})?`)) return;
+    setDeleting(true);
     const prev = workspace;
     const nextDonations = workspace.donations.filter((x) => x.donationId !== d.donationId);
     saveWorkspace({
@@ -388,21 +446,25 @@ export function App() {
     });
     try {
       await api.donationDelete(token, d.donationId);
+      setDeleteTarget(null);
       showToast('Donation deleted.');
     } catch (err) {
       saveWorkspace(prev);
       showToast(err instanceof Error ? err.message : 'Failed to delete donation.');
+    } finally {
+      setDeleting(false);
     }
   };
 
-  // Clean signing-in transition screen while exchanging OAuth code
   if (exchangingOAuth) {
     return (
-      <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 p-4">
-        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 px-8 py-7 flex flex-col items-center gap-3 text-center max-w-xs w-full">
+      <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 p-4">
+        <div class={`${ui.card} px-8 py-7 flex flex-col items-center gap-3 text-center max-w-xs w-full`}>
           <BrandLogo size="md" />
-          <div class="text-sm font-semibold text-slate-900">Signing you in to CharityTrack…</div>
-          <div class="w-36 h-1.5 rounded-full bg-emerald-100 overflow-hidden">
+          <div class="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Signing you in to CharityTrack…
+          </div>
+          <div class="w-36 h-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950 overflow-hidden">
             <div class="w-1/2 h-full bg-emerald-600 rounded-full animate-pulse" />
           </div>
         </div>
@@ -423,15 +485,15 @@ export function App() {
 
   if (!workspace) {
     return (
-      <div class="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div class={`${ui.page} flex items-center justify-center p-6`}>
         <div class="w-full max-w-4xl space-y-6 animate-pulse">
-          <div class="h-14 bg-white rounded-2xl border border-slate-200" />
+          <div class={`h-14 ${ui.card}`} />
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div class="h-28 bg-white rounded-2xl border border-slate-200" />
-            <div class="h-28 bg-white rounded-2xl border border-slate-200" />
-            <div class="h-28 bg-white rounded-2xl border border-slate-200" />
+            <div class={`h-28 ${ui.card}`} />
+            <div class={`h-28 ${ui.card}`} />
+            <div class={`h-28 ${ui.card}`} />
           </div>
-          <div class="h-64 bg-white rounded-2xl border border-slate-200" />
+          <div class={`h-64 ${ui.card}`} />
         </div>
       </div>
     );
@@ -439,32 +501,32 @@ export function App() {
 
   const me: AuthMeResponse = workspace.me;
   const charities = workspace.charities;
-  const availableYears = workspace.availableYears;
-  const activeYear = availableYears.includes(taxYear) ? taxYear : availableYears[0];
-  const yearDonations = useMemo(
-    () => workspace.donations.filter((d) => d.taxYear === activeYear),
-    [workspace.donations, activeYear]
-  );
-  const summary = useMemo(() => computeClientSummary(yearDonations), [yearDonations]);
+
+  const navItems = [
+    { id: 'donations' as const, label: 'Donations', icon: IconDonations },
+    { id: 'charities' as const, label: 'Charities', icon: IconCharities },
+    { id: 'valuation' as const, label: 'Guide', fullLabel: 'Valuation Guide', icon: IconGuide },
+  ];
 
   return (
-    <div class="min-h-screen bg-slate-50 pb-16">
+    <div class={`${ui.page} pb-28 sm:pb-24`}>
       <TopBar
         me={me}
         taxYear={activeYear}
         availableYears={availableYears}
         exportingPdf={exportingPdf}
         syncing={syncing || pendingWrites > 0}
+        theme={theme}
+        onThemeChange={setTheme}
         onYearChange={handleYearChange}
-        onAddDonation={() => openAddDonation()}
         onExportPdf={handleExportPdf}
         onOpenAdmin={() => setAdminOpen(true)}
         onSignOut={handleSignOut}
       />
 
-      <main class="max-w-6xl mx-auto px-4 sm:px-6 pt-6">
+      <main class="max-w-6xl mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6">
         {pendingWrites > 0 && (
-          <div class="mb-4 inline-flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-medium text-emerald-800">
+          <div class="mb-4 inline-flex items-center gap-2 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-3 py-1 text-xs font-medium text-emerald-800 dark:text-emerald-300">
             <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             Syncing {pendingWrites} update{pendingWrites > 1 ? 's' : ''} to Google Sheets…
           </div>
@@ -472,26 +534,20 @@ export function App() {
 
         <KpiStrip taxYear={activeYear} summary={summary} />
 
-        {/* Navigation tabs */}
-        <div class="flex items-center gap-1 border-b border-slate-200 mb-6">
-          {(
-            [
-              ['donations', 'Donations'],
-              ['charities', 'Charities'],
-              ['valuation', 'Valuation Guide'],
-            ] as const
-          ).map(([id, label]) => (
+        {/* Desktop top tabs (hidden on mobile where bottom tab bar owns nav) */}
+        <div class="hidden sm:flex items-center gap-1 border-b border-slate-200 dark:border-slate-800 mb-6">
+          {navItems.map((t) => (
             <button
-              key={id}
+              key={t.id}
               type="button"
-              onClick={() => setActiveTab(id)}
+              onClick={() => setActiveTab(t.id)}
               class={`px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition ${
-                activeTab === id
-                  ? 'border-emerald-600 text-emerald-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+                activeTab === t.id
+                  ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
-              {label}
+              {t.fullLabel || t.label}
             </button>
           ))}
         </div>
@@ -501,7 +557,7 @@ export function App() {
             charities={charities}
             donations={yearDonations}
             onEdit={handleEditDonation}
-            onDelete={handleDeleteDonation}
+            onDelete={(d) => setDeleteTarget(d)}
             onViewReceipt={(d) => setViewerDonation(d)}
             onAddFirst={() => openAddDonation()}
             onCopyToast={showToast}
@@ -563,6 +619,39 @@ export function App() {
         )}
       </main>
 
+      {/* Expandable Speed-Dial FAB across all tabs */}
+      <SpeedDialFab
+        onAddDonation={() => openAddDonation()}
+        onAddCharity={() => setCharityModalTarget(null)}
+        onBulkAdd={() => setBulkOpen(true)}
+      />
+
+      {/* Mobile 3-tab bottom navigation bar (< sm) */}
+      <nav
+        aria-label="Primary navigation"
+        class="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-3 py-1.5"
+      >
+        {navItems.map((t) => {
+          const Icon = t.icon;
+          const active = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              class={`flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-semibold transition ${
+                active
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Icon class="w-5 h-5" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
       {donationModalForm && (
         <DonationModal
           token={token}
@@ -575,10 +664,22 @@ export function App() {
         />
       )}
 
+      {bulkOpen && (
+        <BulkUploadModal
+          charities={charities}
+          catalog={catalog}
+          selectedCharityId={bulkCharityId}
+          onClose={() => setBulkOpen(false)}
+          onRequestNewCharity={() => setCharityModalTarget(null)}
+          onSaveBulk={handleSaveBulk}
+        />
+      )}
+
       {charityModalTarget !== undefined && (
         <CharityModal
           token={token}
           initial={charityModalTarget}
+          nested={Boolean(donationModalForm || bulkOpen)}
           onClose={() => setCharityModalTarget(undefined)}
           onSaved={(saved) => {
             setCharityModalTarget(undefined);
@@ -592,8 +693,20 @@ export function App() {
             if (donationModalForm) {
               setDonationModalForm((prev) => (prev ? { ...prev, charityId: saved.charityId } : prev));
             }
+            if (bulkOpen) {
+              setBulkCharityId(saved.charityId);
+            }
             showToast(`Saved ${saved.name}.`);
           }}
+        />
+      )}
+
+      {deleteTarget && (
+        <ConfirmDeleteModal
+          donation={deleteTarget}
+          deleting={deleting}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={handleConfirmDelete}
         />
       )}
 
@@ -621,7 +734,7 @@ export function App() {
       )}
 
       {toast && (
-        <div class="fixed bottom-5 right-5 z-50 rounded-xl bg-slate-900 text-white px-4 py-2.5 text-xs font-medium shadow-lg">
+        <div class="fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-24 z-[70] rounded-xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-2.5 text-xs font-medium shadow-lg border border-slate-700/60">
           {toast}
         </div>
       )}

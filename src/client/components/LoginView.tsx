@@ -1,3 +1,4 @@
+import { ui } from '../ui';
 import { BrandLogo } from './BrandLogo';
 
 interface LoginViewProps {
@@ -9,7 +10,7 @@ interface LoginViewProps {
 
 export function LoginView({ loading, error, loginUrl, onSignIn }: LoginViewProps) {
   const buttonClass =
-    'w-full flex items-center justify-center gap-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-medium py-3 px-4 transition shadow-sm cursor-pointer';
+    'w-full flex items-center justify-center gap-3 rounded-xl bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-700 disabled:opacity-60 text-white font-medium py-3 px-4 transition shadow-sm cursor-pointer';
   const googleIcon = (
     <svg class="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
       <path
@@ -32,27 +33,27 @@ export function LoginView({ loading, error, loginUrl, onSignIn }: LoginViewProps
   );
 
   return (
-    <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 p-4">
-      <div class="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
+    <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 p-4">
+      <div class="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 p-8">
         <div class="flex items-center gap-3.5 mb-6">
           <BrandLogo size="md" />
           <div>
-            <h1 class="text-2xl font-bold tracking-tight text-slate-900">CharityTrack</h1>
-            <p class="text-sm text-slate-500">Annual Charitable Donation Tracker</p>
+            <h1 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              CharityTrack
+            </h1>
+            <p class="text-sm text-slate-500 dark:text-slate-400">
+              Annual Charitable Donation Tracker
+            </p>
           </div>
         </div>
 
-        <p class="text-sm text-slate-600 leading-relaxed mb-6">
+        <p class="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mb-6">
           Track cash and itemized goods donations using Fair Market Values, look up IRS 501(c)(3)
           charities, attach receipts, and export a tax-ready annual PDF summary. Your donations
           stay completely private to your account.
         </p>
 
-        {error && (
-          <div class="mb-5 rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700">
-            {error}
-          </div>
-        )}
+        {error && <div class={`mb-5 ${ui.alertError}`}>{error}</div>}
 
         {loginUrl && !loading ? (
           <a href={loginUrl} target="_top" rel="noopener" class={buttonClass}>

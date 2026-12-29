@@ -1,4 +1,5 @@
 import type { CatalogItem } from '../../shared/types';
+import { ui } from '../ui';
 import { CatalogExplorer } from './CatalogExplorer';
 
 interface ValuationTabProps {
@@ -18,17 +19,19 @@ export function ValuationTab({
 }: ValuationTabProps) {
   if (loading) {
     return (
-      <div class="rounded-2xl bg-white border border-slate-200 p-10 text-center text-sm text-slate-500">
+      <div class={`${ui.card} p-10 text-center text-sm text-slate-500 dark:text-slate-400`}>
         Loading Fair Market Value guide…
       </div>
     );
   }
 
   return (
-    <div class="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm">
+    <div class={`${ui.card} p-4 sm:p-5`}>
       <div class="mb-4">
-        <h2 class="text-base font-bold text-slate-900">Fair Market Value Guide & Explorer</h2>
-        <p class="text-xs text-slate-500 mt-0.5">
+        <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">
+          Fair Market Value Guide & Explorer
+        </h2>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
           Search by keyword or walk through categories to find items and donate them in one click.
         </p>
       </div>

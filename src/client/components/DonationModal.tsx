@@ -13,13 +13,16 @@ import {
   MAX_RECEIPT_BYTES,
   parseReceiptRef,
 } from '../../shared/receiptRef';
+import { useScrollLock } from '../hooks';
 import { api } from '../api';
 import {
   formatCurrency,
   resetForSaveAndAddAnother,
   type DonationFormState,
 } from '../state';
+import { ui } from '../ui';
 import { CatalogExplorer } from './CatalogExplorer';
+import { IconClose } from './Icons';
 
 interface DonationModalProps {
   token: string;
@@ -42,6 +45,7 @@ export function DonationModal({
   onSubmitDonation,
   onRequestNewCharity,
 }: DonationModalProps) {
+  useScrollLock(true);
   const [form, setForm] = useState<DonationFormState>(initialForm);
   const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(() =>
     initialForm.itemName
@@ -212,20 +216,20 @@ export function DonationModal({
   };
 
   return (
-    <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="w-full max-w-2xl bg-white rounded-2xl shadow-xl border border-slate-200 max-h-[92vh] overflow-y-auto">
-        <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <h2 class="text-base font-bold text-slate-900">
+    <div class={ui.modalBackdrop}>
+      <div class={`${ui.modalPanel} max-w-2xl`}>
+        <div class={ui.modalHeader}>
+          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">
             {form.donationId ? 'Edit Donation' : 'Add Donation'}
           </h2>
-          <button type="button" onClick={onClose} class="text-slate-400 hover:text-slate-700 text-lg">
-            ✕
+          <button type="button" onClick={onClose} aria-label="Close" class={ui.btnGhost}>
+            <IconClose />
           </button>
         </div>
 
-        <div class="p-6 space-y-5">
+        <div class="p-5 sm:p-6 space-y-5">
           {/* Segmented Goods | Cash switch */}
-          <div class="grid grid-cols-2 rounded-xl bg-slate-100 p-1">
+          <div class="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
             {(['goods', 'cash'] as const).map((t) => (
               <button
                 key={t}
@@ -233,8 +237,8 @@ export function DonationModal({
                 onClick={() => setForm((prev) => ({ ...prev, type: t }))}
                 class={`py-2 rounded-lg text-sm font-semibold transition ${
                   form.type === t
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {t === 'goods' ? 'Goods (Non-Cash)' : 'Cash Donation'}
@@ -242,21 +246,17 @@ export function DonationModal({
             ))}
           </div>
 
-          {error && (
-            <div class="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700">
-              {error}
-            </div>
-          )}
+          {error && <div class={ui.alertError}>{error}</div>}
 
           {/* Charity + Date */}
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <div class="flex items-center justify-between mb-1">
-                <label class="text-xs font-semibold text-slate-700">Charity *</label>
+                <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">Charity *</label>
                 <button
                   type="button"
                   onClick={onRequestNewCharity}
-                  class="text-xs font-semibold text-emerald-700 hover:underline"
+                  class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
                 >
                   + New Charity
                 </button>
@@ -266,7 +266,7 @@ export function DonationModal({
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, charityId: (e.target as HTMLSelectElement).value }))
                 }
-                class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                class={`${ui.select} w-full`}
               >
                 <option value="">Select a charity…</option>
                 {activeCharities.map((c) => (
@@ -278,14 +278,14 @@ export function DonationModal({
             </div>
 
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Donation Date *</label>
+              <label class={ui.label}>Donation Date *</label>
               <input
                 type="date"
                 value={form.donationDate}
                 onInput={(e) =>
                   setForm((prev) => ({ ...prev, donationDate: (e.target as HTMLInputElement).value }))
                 }
-                class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                class={ui.input}
               />
             </div>
           </div>
@@ -294,11 +294,13 @@ export function DonationModal({
             <div class="space-y-4">
               <div>
                 <div class="flex items-center justify-between mb-1">
-                  <label class="text-xs font-semibold text-slate-700">Item Description *</label>
+                  <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Item Description *
+                  </label>
                   <button
                     type="button"
                     onClick={() => setShowExplorer((v) => !v)}
-                    class="text-xs font-semibold text-emerald-700 hover:underline"
+                    class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
                   >
                     {showExplorer ? 'Hide Valuation Explorer' : 'Search / Browse Valuation Guide'}
                   </button>
@@ -316,17 +318,17 @@ export function DonationModal({
                     }));
                   }}
                   placeholder="Pick from Valuation Guide or type any custom item…"
-                  class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  class={ui.input}
                 />
                 {form.isCustomItem && form.itemName.trim() && (
-                  <p class="text-[11px] text-slate-500 mt-1">
+                  <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                     Custom item — will be saved immediately and suggested for the Valuation Guide.
                   </p>
                 )}
               </div>
 
               {showExplorer && (
-                <div class="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div class={`${ui.surfaceSubtle} p-3`}>
                   <CatalogExplorer
                     items={catalog}
                     actionLabel="Select"
@@ -338,7 +340,7 @@ export function DonationModal({
 
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Condition</label>
+                  <label class={ui.label}>Condition</label>
                   <div class="grid grid-cols-3 gap-1">
                     {(['High', 'Medium', 'Custom'] as GoodsQuality[]).map((q) => (
                       <button
@@ -347,8 +349,8 @@ export function DonationModal({
                         onClick={() => handleQualityChange(q)}
                         class={`py-1.5 rounded-lg text-xs font-semibold border transition ${
                           form.quality === q
-                            ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
-                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-500 text-emerald-800 dark:text-emerald-300'
+                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
                         }`}
                       >
                         {q}
@@ -358,7 +360,7 @@ export function DonationModal({
                 </div>
 
                 <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Quantity *</label>
+                  <label class={ui.label}>Quantity *</label>
                   <input
                     type="number"
                     min={1}
@@ -368,12 +370,12 @@ export function DonationModal({
                     onInput={(e) =>
                       setForm((prev) => ({ ...prev, quantity: (e.target as HTMLInputElement).value }))
                     }
-                    class="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    class={`${ui.input} !py-1.5 tabular-nums`}
                   />
                 </div>
 
                 <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Unit FMV ($) *</label>
+                  <label class={ui.label}>Unit FMV ($) *</label>
                   <input
                     type="number"
                     min={0.01}
@@ -383,7 +385,7 @@ export function DonationModal({
                     onInput={(e) =>
                       setForm((prev) => ({ ...prev, unitFmv: (e.target as HTMLInputElement).value }))
                     }
-                    class="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    class={`${ui.input} !py-1.5 tabular-nums`}
                   />
                 </div>
               </div>
@@ -392,7 +394,7 @@ export function DonationModal({
             <div class="space-y-4">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Amount ($) *</label>
+                  <label class={ui.label}>Amount ($) *</label>
                   <input
                     type="number"
                     min={0.01}
@@ -403,12 +405,12 @@ export function DonationModal({
                       setForm((prev) => ({ ...prev, amount: (e.target as HTMLInputElement).value }))
                     }
                     placeholder="150.00"
-                    class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    class={`${ui.input} tabular-nums`}
                   />
                 </div>
 
                 <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Payment Type</label>
+                  <label class={ui.label}>Payment Type</label>
                   <select
                     value={form.paymentType}
                     onChange={(e) =>
@@ -417,7 +419,7 @@ export function DonationModal({
                         paymentType: (e.target as HTMLSelectElement).value as PaymentType,
                       }))
                     }
-                    class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    class={`${ui.select} w-full`}
                   >
                     {PAYMENT_TYPES.map((pt) => (
                       <option key={pt} value={pt}>
@@ -431,12 +433,12 @@ export function DonationModal({
           )}
 
           {/* Shared Receipt upload / link / reference (both Goods & Cash) */}
-          <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+          <div class={`${ui.surfaceSubtle} p-3.5 space-y-2.5`}>
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <label class="text-xs font-semibold text-slate-700">
+              <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Receipt (Upload PDF/Photo or paste link/filename)
               </label>
-              <label class="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700 cursor-pointer transition">
+              <label class={`${ui.btnSecondary} !py-1 !px-3 !text-xs cursor-pointer`}>
                 <span>{uploadingReceipt ? 'Uploading…' : 'Attach File (PDF/Image)'}</span>
                 <input
                   type="file"
@@ -448,14 +450,14 @@ export function DonationModal({
               </label>
             </div>
             {parseReceiptRef(form.receiptRef).kind === 'drive' ? (
-              <div class="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-800">
+              <div class={`${ui.alertSuccess} flex items-center justify-between gap-2`}>
                 <span class="truncate font-medium">
                   Attached: {parseReceiptRef(form.receiptRef).label}
                 </span>
                 <button
                   type="button"
                   onClick={() => setForm((prev) => ({ ...prev, receiptRef: '' }))}
-                  class="text-emerald-700 hover:text-rose-700 font-semibold shrink-0"
+                  class="text-emerald-700 dark:text-emerald-300 hover:text-rose-600 dark:hover:text-rose-400 font-semibold shrink-0"
                 >
                   Remove
                 </button>
@@ -468,37 +470,33 @@ export function DonationModal({
                   setForm((prev) => ({ ...prev, receiptRef: (e.target as HTMLInputElement).value }))
                 }
                 placeholder="Optional: paste a Google Drive URL or filename (e.g. 20260217_receipt.pdf)"
-                class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                class={`${ui.input} !text-xs`}
               />
             )}
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">Notes (optional)</label>
+            <label class={ui.label}>Notes (optional)</label>
             <input
               type="text"
               value={form.notes}
               onInput={(e) =>
                 setForm((prev) => ({ ...prev, notes: (e.target as HTMLInputElement).value }))
               }
-              class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              class={ui.input}
             />
           </div>
 
           {/* Footer with live total */}
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
             <div>
-              <span class="text-xs text-slate-500">Total Value: </span>
-              <span class="text-base font-bold text-emerald-700 tabular-nums">
+              <span class={`text-xs ${ui.textMuted}`}>Total Value: </span>
+              <span class={`text-base font-bold ${ui.textAccent} tabular-nums`}>
                 {formatCurrency(liveTotal)}
               </span>
             </div>
             <div class="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                class="rounded-xl border border-slate-200 px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-              >
+              <button type="button" onClick={onClose} class={ui.btnSecondary}>
                 Cancel
               </button>
               {!form.donationId && (
@@ -506,7 +504,7 @@ export function DonationModal({
                   type="button"
                   disabled={saving}
                   onClick={() => submit(true)}
-                  class="rounded-xl border border-emerald-600 text-emerald-700 hover:bg-emerald-50 disabled:opacity-60 px-3.5 py-2 text-sm font-semibold"
+                  class="rounded-xl border border-emerald-600 dark:border-emerald-500 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 disabled:opacity-60 px-3.5 py-2 text-sm font-semibold transition"
                 >
                   Save & Add Another
                 </button>
@@ -515,7 +513,7 @@ export function DonationModal({
                 type="button"
                 disabled={saving}
                 onClick={() => submit(false)}
-                class="rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white"
+                class={ui.btnPrimary}
               >
                 {saving ? 'Saving…' : 'Save'}
               </button>
