@@ -70,7 +70,7 @@ export function CatalogExplorer({
 
     return (
       <div
-        class={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1 md:w-[208px] md:shrink-0 transition ${
+        class={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1 lg:w-[220px] lg:shrink-0 transition ${
           qty > 0
             ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800'
             : 'bg-slate-50/80 dark:bg-slate-800/55 border-slate-200 dark:border-slate-800'
@@ -89,9 +89,9 @@ export function CatalogExplorer({
           </span>
         </div>
 
-        <div class="w-[82px] flex justify-end shrink-0">
+        <div class="min-w-[86px] flex justify-end shrink-0">
           {qty > 0 ? (
-            <div class="inline-flex items-center gap-0.5 h-[30px] p-0.5 rounded-full bg-emerald-600 text-white shadow-sm tabular-nums">
+            <div class="inline-flex items-center gap-0.5 h-[30px] p-0.5 rounded-full bg-emerald-700 text-white shadow-sm tabular-nums">
               <button
                 type="button"
                 aria-label={`Decrease ${item.item} ${tier}`}
@@ -100,7 +100,7 @@ export function CatalogExplorer({
               >
                 −
               </button>
-              <span class="min-w-[22px] text-center text-xs font-extrabold text-white">
+              <span class="min-w-[26px] px-0.5 text-center text-xs font-extrabold text-white">
                 {qty}
               </span>
               <button
@@ -127,6 +127,20 @@ export function CatalogExplorer({
     );
   };
 
+  const renderItemSum = (totalQuantity: number, totalValue: number, visibilityClass: string) => (
+    <div
+      aria-label={`${totalQuantity} in basket, ${formatCurrency(totalValue)}`}
+      class={`${visibilityClass} items-center justify-end gap-1.5 tabular-nums whitespace-nowrap`}
+    >
+      <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">
+        {totalQuantity}
+      </span>
+      <span class={`text-[13px] font-extrabold ${ui.textAccent}`}>
+        {formatCurrency(totalValue)}
+      </span>
+    </div>
+  );
+
   const renderItemRow = (item: CatalogItem, showPath: boolean) => {
     if (mode === 'storefront' && onStepTier) {
       const itemSummary = getGuideItemSummary(basketItems, item.rowIndex);
@@ -134,7 +148,7 @@ export function CatalogExplorer({
       return (
         <div
           key={item.rowIndex}
-          class={`flex flex-col md:flex-row md:items-center md:justify-between gap-2 md:gap-3 px-3.5 sm:px-4 py-2.5 md:py-2 transition ${
+          class={`flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-3 px-3.5 sm:px-4 py-2.5 lg:py-2 transition ${
             hasAny
               ? 'bg-emerald-50/40 dark:bg-emerald-950/25'
               : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
@@ -158,16 +172,7 @@ export function CatalogExplorer({
             </div>
 
             <div class="flex items-center gap-2 shrink-0">
-              {hasAny && (
-                <div class="md:hidden inline-flex items-center gap-1.5 tabular-nums">
-                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">
-                    {itemSummary.totalQuantity}
-                  </span>
-                  <span class={`text-[13px] font-extrabold ${ui.textAccent}`}>
-                    {formatCurrency(itemSummary.totalValue)}
-                  </span>
-                </div>
-              )}
+              {hasAny && renderItemSum(itemSummary.totalQuantity, itemSummary.totalValue, 'lg:hidden inline-flex')}
               {isAdmin && onToggleActive && !compact && (
                 <button
                   type="button"
@@ -180,20 +185,11 @@ export function CatalogExplorer({
             </div>
           </div>
 
-          <div class="hidden md:flex items-center justify-end gap-1.5 w-[108px] shrink-0 tabular-nums">
-            {hasAny && (
-              <>
-                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">
-                  {itemSummary.totalQuantity}
-                </span>
-                <span class={`text-[13px] font-extrabold ${ui.textAccent}`}>
-                  {formatCurrency(itemSummary.totalValue)}
-                </span>
-              </>
-            )}
+          <div class="hidden lg:flex items-center justify-end w-[124px] shrink-0">
+            {hasAny && renderItemSum(itemSummary.totalQuantity, itemSummary.totalValue, 'inline-flex')}
           </div>
 
-          <div class="flex flex-col md:flex-row gap-1.5 md:gap-2 shrink-0">
+          <div class="flex flex-col lg:flex-row gap-1.5 lg:gap-2 shrink-0">
             {renderTierControl(item, 'High')}
             {renderTierControl(item, 'Medium')}
           </div>

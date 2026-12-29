@@ -411,5 +411,47 @@ describe('guideBasket state logic', () => {
       totalQuantity: 2,
       totalValue: 24,
     });
+
+    // Ignores standalone custom items (catalogItem: null) and treats non-finite/negative FMVs as 0
+    const withEdgeLines = [
+      ...b.items,
+      {
+        lineId: 'custom-1',
+        catalogItem: null,
+        itemName: 'Vintage Lamp',
+        category: '',
+        quality: 'Custom' as const,
+        quantity: 2,
+        unitFmv: 40,
+        isCustomItem: true,
+        notes: '',
+      },
+      {
+        lineId: 'bad-fmv-1',
+        catalogItem: SHIRT,
+        itemName: SHIRT.item,
+        category: SHIRT.category,
+        quality: 'Custom' as const,
+        quantity: 1,
+        unitFmv: Number.NaN,
+        isCustomItem: false,
+        notes: '',
+      },
+      {
+        lineId: 'neg-fmv-1',
+        catalogItem: SHIRT,
+        itemName: SHIRT.item,
+        category: SHIRT.category,
+        quality: 'Custom' as const,
+        quantity: 1,
+        unitFmv: -5,
+        isCustomItem: false,
+        notes: '',
+      },
+    ];
+    expect(getGuideItemSummary(withEdgeLines, SHIRT.rowIndex)).toEqual({
+      totalQuantity: 4,
+      totalValue: 24,
+    });
   });
 });
