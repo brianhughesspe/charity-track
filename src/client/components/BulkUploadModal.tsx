@@ -56,7 +56,9 @@ export function BulkUploadModal({
   useScrollLock(true);
   const isBasketMode = Boolean(basketContext && onApplyToBasket);
   const activeCharities = charities.filter((c) => !c.archived);
-  const [charityId, setCharityId] = useState(selectedCharityId || activeCharities[0]?.charityId || '');
+  const [charityId, setCharityId] = useState(
+    selectedCharityId || (activeCharities.length === 1 ? activeCharities[0].charityId : '')
+  );
 
   const prevSelectedCharityIdRef = useRef(selectedCharityId);
   useEffect(() => {
