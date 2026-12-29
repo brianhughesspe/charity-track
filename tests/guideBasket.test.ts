@@ -1,0 +1,179 @@
+import { describe, it, expect } from 'vitest';
+import type { CatalogItem, DonationRecord } from '../src/shared/types';
+import {
+  addCustomItemToBasket,
+  buildBasketSyncPayload,
+  computeBasketTotals,
+  createEmptyBasket,
+  getGuideTierQuantity,
+  hasBasketConflict,
+  loadBasketFromExistingDropOff,
+  removeBasketLine,
+  setBasketLineCondition,
+  setBasketLineFmv,
+  stepCheckoutItemQty,
+  stepGuideCatalogTier,
+} from '../src/client/guideBasket';
+
+const SHIRT: CatalogItem = {
+  rowIndex: 10,
+  category: 'Clothing',
+  sub1: "Men's",
+  sub2: "Men's",
+  sub3: "Men's",
+  path: ['Clothing', "Men's"],
+  item: "Men's Dress Shirt",
+  highValue: 12,
+  mediumValue: 6,
+  high2025: 12,
+  medium2025: 6,
+  effectiveHigh: 12,
+  effectiveMedium: 6,
+  active: true,
+  lastUpdated: '2025',
+};
+
+const TABLE: CatalogItem = {
+  rowIndex: 20,
+  category: 'Furniture',
+  sub1: 'Living Room',
+  sub2: 'Living Room',
+  sub3: 'Living Room',
+  path: ['Furniture', 'Living Room'],
+  item: 'End Table',
+  highValue: 50,
+  mediumValue: 25,
+  high2025: 50,
+  medium2025: 25,
+  effectiveHigh: 50,
+  effectiveMedium: 25,
+  active: true,
+  lastUpdated: '2025',
+};
+
+describe('guideBasket state logic', () => {
+  it('stepGuideCatalogTier adds High and Medium separately for the same catalog item and removes unsaved line at 0', () => {
+    let b = createEmptyBasket('2026-12-28');
+    b = stepGuideCatalogTier(b, SHIRT, 'High', 1);
+    b = stepGuideCatalogTier(b, SHIRT, 'High', 1);
+    b = stepGuideCatalogTier(b, SHIRT, 'Medium', 1);
+
+    expect(b.items).toHaveLength(2);
+    expect(getGuideTierQuantity(b.items, SHIRT.rowIndex, 'High')).toBe(2);
+    expect(getGuideTierQuantity(b.items, SHIRT.rowIndex, 'Medium')).toBe(1);
+    expect(computeBasketTotals(b.items)).toEqual({
+      activeLineCount: 2,
+      zeroLineCount: 0,
+      totalQuantity: 3,
+      totalValue: 30,
+    });
+
+    // Dropping unsaved Medium line from 1 -> 0 on the Guide removes it
+    b = stepGuideCatalogTier(b, SHIRT, 'Medium', -1);
+    expect(b.items).toHaveLength(1);
+    expect(getGuideTierQuantity(b.items, SHIRT.rowIndex, 'Medium')).toBe(0);
+  });
+
+  it('stepCheckoutItemQty clamps at 0 without removing the row, while removeBasketLine deletes explicitly', () => {
+    let b = createEmptyBasket('2026-12-28');
+    b = stepGuideCatalogTier(b, SHIRT, 'High', 1);
+    const lineId = b.items[0].lineId;
+
+    b = stepCheckoutItemQty(b, lineId, -1);
+    expect(b.items).toHaveLength(1);
+    expect(b.items[0].quantity).toBe(0);
+    expect(computeBasketTotals(b.items)).toEqual({
+      activeLineCount: 0,
+      zeroLineCount: 1,
+      totalQuantity: 0,
+      totalValue: 0,
+    });
+
+    // Stepping below 0 stays 0
+    b = stepCheckoutItemQty(b, lineId, -1);
+    expect(b.items[0].quantity).toBe(0);
+
+    // Stepping back up restores it
+    b = stepCheckoutItemQty(b, lineId, 1);
+    expect(b.items[0].quantity).toBe(1);
+
+    // Explicit trash deletes it
+    b = removeBasketLine(b, lineId);
+    expect(b.items).toHaveLength(0);
+  });
+
+  it('setBasketLineCondition snaps FMV to High/Med and setBasketLineFmv derives Custom when overridden', () => {
+    let b = createEmptyBasket('2026-12-28');
+    b = stepGuideCatalogTier(b, TABLE, 'High', 1);
+    const lineId = b.items[0].lineId;
+
+    b = setBasketLineCondition(b, lineId, 'Medium');
+    expect(b.items[0].quality).toBe('Medium');
+    expect(b.items[0].unitFmv).toBe(25);
+
+    b = setBasketLineFmv(b, lineId, 33.5);
+    expect(b.items[0].quality).toBe('Custom');
+    expect(b.items[0].unitFmv).toBe(33.5);
+
+    // Typing exact High price snaps quality back to High
+    b = setBasketLineFmv(b, lineId, 50);
+    expect(b.items[0].quality).toBe('High');
+  });
+
+  it('reopens an existing drop-off, preserves editingBatchId, omits 0-qty new items, and puts 0-qty/removed saved rows into deleteIds', () => {
+    const existingRows: DonationRecord[] = [
+      {
+        donationId: 'd1', userId: 'u1', taxYear: 2026, charityId: 'c1',
+        donationDate: '2026-12-28', type: 'goods', itemName: "Men's Dress Shirt", category: 'Clothing',
+        quality: 'High', quantity: 2, unitFmv: 12, paymentType: '',
+        receiptRef: 'drive:f1|p1.jpg', totalValue: 24, notes: 'Clean', sourceKey: '',
+        batchId: 'batch-existing', createdAt: '2026-12-28T10:00:00Z', updatedAt: '2026-12-28T10:00:00Z',
+      },
+      {
+        donationId: 'd2', userId: 'u1', taxYear: 2026, charityId: 'c1',
+        donationDate: '2026-12-28', type: 'goods', itemName: 'End Table', category: 'Furniture',
+        quality: 'Medium', quantity: 1, unitFmv: 25, paymentType: '',
+        receiptRef: 'drive:f1|p1.jpg', totalValue: 25, notes: '', sourceKey: '',
+        batchId: 'batch-existing', createdAt: '2026-12-28T10:00:00Z', updatedAt: '2026-12-28T10:00:00Z',
+      },
+    ];
+
+    let b = loadBasketFromExistingDropOff(existingRows, [SHIRT, TABLE], 'fallback-batch');
+    expect(b.editingBatchId).toBe('batch-existing');
+    expect(b.originalDonationIds).toEqual(['d1', 'd2']);
+    expect(b.items[0].catalogItem?.rowIndex).toBe(SHIRT.rowIndex);
+
+    // Drop d2 to 0 qty inside Checkout, add a custom item, and add a 0-qty new item
+    b = stepCheckoutItemQty(b, b.items[1].lineId, -1);
+    b = addCustomItemToBasket(b, { itemName: 'Desk Lamp', quantity: 1, unitFmv: 18.5 });
+    b = stepGuideCatalogTier(b, TABLE, 'High', 1);
+    const newTableLine = b.items[b.items.length - 1].lineId;
+    b = stepCheckoutItemQty(b, newTableLine, -1); // 0 qty new item -> should be dropped silently
+
+    const sync = buildBasketSyncPayload(b, 'should-not-use-this');
+    expect(sync.batchId).toBe('batch-existing');
+    expect(sync.deleteIds).toEqual(['d2']);
+    expect(sync.inputs).toHaveLength(2);
+    expect(sync.inputs[0].donationId).toBe('d1');
+    expect(sync.inputs[0].batchId).toBe('batch-existing');
+    expect(sync.inputs[1].itemName).toBe('Desk Lamp');
+    expect(sync.inputs[1].isCustomItem).toBe(true);
+    expect(sync.inputs[1].batchId).toBe('batch-existing');
+  });
+
+  it('hasBasketConflict triggers only when a non-empty basket switches to a different charity or edit target', () => {
+    const empty = createEmptyBasket('2026-12-28');
+    expect(hasBasketConflict(empty, 'c1', null)).toBe(false);
+
+    let active = stepGuideCatalogTier({ ...empty, charityId: 'c1' }, SHIRT, 'High', 1);
+    expect(hasBasketConflict(active, 'c1', null)).toBe(false);
+    expect(hasBasketConflict(active, 'c2', null)).toBe(true);
+    expect(hasBasketConflict(active, 'c1', 'batch-other')).toBe(true);
+
+    // Unassigned basket (charityId === '') adopts first chosen charity without conflict
+    const unassigned = stepGuideCatalogTier(empty, SHIRT, 'High', 1);
+    expect(hasBasketConflict(unassigned, 'c1', null)).toBe(false);
+    // Opening an existing basket for edit while unassigned new basket has items IS a conflict
+    expect(hasBasketConflict(unassigned, 'c1', 'batch-1')).toBe(true);
+  });
+});

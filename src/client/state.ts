@@ -25,6 +25,7 @@ export interface DonationFormState {
   amount: string;
   receiptRef: string;
   notes: string;
+  batchId?: string;
 }
 
 export function sortCharitiesAlpha(charities: CharityRecord[]): CharityRecord[] {
@@ -68,6 +69,40 @@ export function resetForSaveAndAddAnother(prev: DonationFormState): DonationForm
     type: prev.type,
     paymentType: prev.paymentType,
   };
+}
+
+export function mergeAndPruneDonations(
+  existing: DonationRecord[],
+  saved: DonationRecord[],
+  deletedIds: string[] = []
+): DonationRecord[] {
+  const deletedSet = new Set(deletedIds);
+  const savedById = new Map<string, DonationRecord>();
+  for (const s of saved) {
+    savedById.set(s.donationId, s);
+  }
+
+  const merged: DonationRecord[] = [];
+  const seen = new Set<string>();
+  for (const d of existing) {
+    if (deletedSet.has(d.donationId)) continue;
+    const replacement = savedById.get(d.donationId);
+    if (replacement) {
+      merged.push(replacement);
+      seen.add(replacement.donationId);
+    } else {
+      merged.push(d);
+      seen.add(d.donationId);
+    }
+  }
+  for (const s of saved) {
+    if (!seen.has(s.donationId) && !deletedSet.has(s.donationId)) {
+      merged.push(s);
+      seen.add(s.donationId);
+    }
+  }
+  merged.sort((a, b) => b.donationDate.localeCompare(a.donationDate));
+  return merged;
 }
 
 export function computeClientSummary(donations: DonationRecord[]): YearSummary {

@@ -5,6 +5,7 @@ import {
   findTreeNodeByPath,
   isHttpUrl,
   launchOAuthFlow,
+  mergeAndPruneDonations,
   resetForSaveAndAddAnother,
   sortCharitiesAlpha,
 } from '../src/client/state';
@@ -97,5 +98,32 @@ describe('client state helpers', () => {
     const sorted = sortCharitiesAlpha(raw);
     expect(sorted.map((c) => c.name)).toEqual(['american Red Cross', 'Goodwill', 'Salvation Army']);
     expect(raw.map((c) => c.name)).toEqual(['Salvation Army', 'american Red Cross', 'Goodwill']);
+  });
+
+  it('mergeAndPruneDonations replaces updated IDs in place, adds new rows, removes deletedIds, and sorts newest first', () => {
+    const existing: DonationRecord[] = [
+      {
+        donationId: 'd1', userId: 'u1', taxYear: 2026, charityId: 'c1',
+        donationDate: '2026-02-10', type: 'goods', itemName: 'Old Shirt', category: 'Clothing',
+        quality: 'High', quantity: 1, unitFmv: 12, paymentType: '',
+        receiptRef: '', totalValue: 12, notes: '', sourceKey: '', batchId: 'b1',
+        createdAt: '', updatedAt: 't1',
+      },
+      {
+        donationId: 'd2', userId: 'u1', taxYear: 2026, charityId: 'c1',
+        donationDate: '2026-02-10', type: 'goods', itemName: 'Deleted Lamp', category: 'Home',
+        quality: 'High', quantity: 1, unitFmv: 16, paymentType: '',
+        receiptRef: '', totalValue: 16, notes: '', sourceKey: '', batchId: 'b1',
+        createdAt: '', updatedAt: 't1',
+      },
+    ];
+    const saved: DonationRecord[] = [
+      { ...existing[0], itemName: 'Updated Shirt', quantity: 3, totalValue: 36, updatedAt: 't2' },
+      { ...existing[0], donationId: 'd3', donationDate: '2026-03-01', itemName: 'New Coat', totalValue: 40, updatedAt: 't2' },
+    ];
+    const merged = mergeAndPruneDonations(existing, saved, ['d2']);
+    expect(merged.map((d) => d.donationId)).toEqual(['d3', 'd1']);
+    expect(merged[1].itemName).toBe('Updated Shirt');
+    expect(merged[1].totalValue).toBe(36);
   });
 });
