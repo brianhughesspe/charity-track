@@ -598,4 +598,187 @@ Vintage Synthesizer`);
     );
     expect(compoundBulk.map((r) => r.selectedItem?.rowIndex)).toEqual([720, 721, 722, 723]);
   });
+
+  it('parses spelled-out leading quantities without breaking compound product names and matches -ies plurals like hoodies', () => {
+    const parsed = parseBulkLines(
+      [
+        "three men's hoodies",
+        'a dozen coffee mugs',
+        'dozen plates',
+        'two end tables',
+        "three piece men's suit",
+        'three-piece suit',
+        'two piece swimsuit',
+        'four slice toaster',
+        '4 slice toaster',
+        'two person tent',
+        'five drawer dresser',
+      ].join('\n')
+    );
+
+    expect(parsed.map((p) => [p.quantity, p.itemQuery])).toEqual([
+      [3, "men's hoodies"],
+      [12, 'coffee mugs'],
+      [12, 'plates'],
+      [2, 'end tables'],
+      [1, "three piece men's suit"],
+      [1, 'three-piece suit'],
+      [1, 'two piece swimsuit'],
+      [1, 'four slice toaster'],
+      [1, '4 slice toaster'],
+      [1, 'two person tent'],
+      [1, 'five drawer dresser'],
+    ]);
+
+    const hoodieCatalog: CatalogItem[] = [
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 801,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Sweaters & Sweatshirts',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Sweaters & Sweatshirts'],
+        displayCategory: "Men's Clothing",
+        item: 'Hoodie',
+        effectiveHigh: 18,
+        effectiveMedium: 12,
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 802,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Sweaters & Sweatshirts',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Sweaters & Sweatshirts'],
+        displayCategory: "Men's Clothing",
+        item: 'Sweatshirt / Fleece Pullover',
+        effectiveHigh: 22,
+        effectiveMedium: 15,
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 803,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Suits',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Suits'],
+        displayCategory: "Men's Clothing",
+        item: 'Three-Piece Suit',
+        effectiveHigh: 48.94,
+        effectiveMedium: 34.26,
+      },
+    ];
+
+    const matched = matchBulkListToCatalog(
+      "three men's hoodies\nthree piece men's suit\nthree-piece suit",
+      hoodieCatalog,
+      'High'
+    );
+    expect(matched[0].quantity).toBe(3);
+    expect(matched[0].selectedItem?.rowIndex).toBe(801);
+    expect(matched[0].confidence).toBe('matched');
+    expect(matched[0].candidates.map((c) => c.item.rowIndex)).toContain(802);
+
+    expect(matched[1].quantity).toBe(1);
+    expect(matched[1].selectedItem?.rowIndex).toBe(803);
+    expect(matched[2].quantity).toBe(1);
+    expect(matched[2].selectedItem?.rowIndex).toBe(803);
+
+    // Henley matches Men's "Polo / Henley / Rugby Shirt" directly and Women's "Polo / Rugby Shirt" via synonym
+    const henleyCatalog: CatalogItem[] = [
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 810,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Shirts & Tops',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Shirts & Tops'],
+        displayCategory: "Men's Clothing",
+        item: 'Polo / Henley / Rugby Shirt',
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 811,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Shirts & Tops',
+        sub3: '',
+        path: ['Clothing & Accessories', "Women's", 'Shirts & Tops'],
+        displayCategory: "Women's Clothing",
+        item: 'Polo / Rugby Shirt',
+      },
+    ];
+    const henleyRows = matchBulkListToCatalog(
+      "henley\nthree men's henleys\nwomen's henley",
+      henleyCatalog,
+      'High'
+    );
+    expect(henleyRows[0].selectedItem?.rowIndex).toBe(810);
+    expect(henleyRows[1].quantity).toBe(3);
+    expect(henleyRows[1].selectedItem?.rowIndex).toBe(810);
+    expect(henleyRows[1].confidence).toBe('matched');
+    expect(henleyRows[2].selectedItem?.rowIndex).toBe(811);
+
+    // Sweatshirt ("sweatshirt", "men's sweatshirt", "gray sweatshirt") MUST prefer "Sweatshirt / Fleece Pullover" over "Hoodie"
+    const sweatshirtRows = matchBulkListToCatalog(
+      "sweatshirt\nmen's sweatshirt\ngray sweatshirt",
+      hoodieCatalog,
+      'High'
+    );
+    expect(sweatshirtRows[0].selectedItem?.rowIndex).toBe(802);
+    expect(sweatshirtRows[0].confidence).toBe('matched');
+    expect(sweatshirtRows[1].selectedItem?.rowIndex).toBe(802);
+    expect(sweatshirtRows[1].confidence).toBe('matched');
+    expect(sweatshirtRows[2].selectedItem?.rowIndex).toBe(802);
+
+    // Review regressions: digit-prefixed specs, plural countable nouns, dozen multipliers, tens+ones, and safe slash splitting
+    const extraParsed = parseBulkLines(
+      [
+        'two 42-inch TVs',
+        'two 3-piece suits',
+        '3 16oz mugs',
+        'three cups',
+        'two packs of socks',
+        'four shelves',
+        'two dozen mugs',
+        '2 dozen plates',
+        'twenty five shirts',
+      ].join('\n')
+    );
+    expect(extraParsed.map((p) => [p.quantity, p.itemQuery])).toEqual([
+      [2, '42-inch TVs'],
+      [2, '3-piece suits'],
+      [3, '16oz mugs'],
+      [3, 'cups'],
+      [2, 'packs of socks'],
+      [4, 'shelves'],
+      [24, 'mugs'],
+      [24, 'plates'],
+      [25, 'shirts'],
+    ]);
+
+    const slashEdgeCatalog: CatalogItem[] = [
+      {
+        ...SAMPLE_CATALOG[1],
+        rowIndex: 820,
+        displayCategory: 'Toys & Hobbies',
+        item: 'Doll Furniture (Bassinet / Cradle / Highchair)',
+      },
+      {
+        ...SAMPLE_CATALOG[1],
+        rowIndex: 821,
+        displayCategory: 'Small Appliances',
+        item: 'Window A/C',
+      },
+    ];
+    const slashEdgeRows = matchBulkListToCatalog('highchair\nc', slashEdgeCatalog, 'High');
+    expect(slashEdgeRows[0].selectedItem?.rowIndex).toBe(820);
+    expect(slashEdgeRows[0].confidence).toBe('matched');
+    expect(slashEdgeRows[0].candidates[0].score).toBe(0.98);
+    expect(slashEdgeRows[1].candidates[0]?.score ?? 0).toBeLessThan(0.98);
+  });
 });

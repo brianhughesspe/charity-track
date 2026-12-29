@@ -389,6 +389,22 @@ describe('searchCatalogItems', () => {
     expect(searchCatalogItems(compoundCatalog, 'bookcase').map((i) => i.rowIndex)).toEqual([71]);
     expect(searchCatalogItems(compoundCatalog, 'luggage').map((i) => i.rowIndex)).toEqual([72]);
     expect(searchCatalogItems(compoundCatalog, 'womens pjs').map((i) => i.rowIndex)).toEqual([73]);
+
+    // -ie / -ies plural stemming preserves mid-typing prefixes and matches singular -ie catalog items
+    const ieCatalog: CatalogItem[] = [
+      makeItem({ rowIndex: 80, category: 'Clothing & Accessories', sub1: "Men's", displayCategory: "Men's Clothing", item: 'Hoodie' }),
+      makeItem({ rowIndex: 81, category: 'Clothing & Accessories', sub1: 'Baby & Toddler', displayCategory: 'Baby & Toddler Clothing', item: 'Infant Onesie / Bodysuit' }),
+      makeItem({ rowIndex: 82, category: 'Clothing & Accessories', sub1: 'Accessories', displayCategory: 'Clothing Accessories', item: 'Beanie' }),
+      makeItem({ rowIndex: 83, category: 'Clothing & Accessories', sub1: "Men's", displayCategory: "Men's Clothing", item: 'Necktie' }),
+      makeItem({ rowIndex: 84, category: 'Books, Movies & Music', sub1: 'Movies', displayCategory: 'Books, Movies & Music', item: 'Movie (DVD)' }),
+    ];
+    expect(searchCatalogItems(ieCatalog, "men's hoodies").map((i) => i.rowIndex)).toEqual([80]);
+    expect(searchCatalogItems(ieCatalog, 'hoody').map((i) => i.rowIndex)).toEqual([80]);
+    expect(searchCatalogItems(ieCatalog, 'hoodi').map((i) => i.rowIndex)).toEqual([80]);
+    expect(searchCatalogItems(ieCatalog, 'onesies').map((i) => i.rowIndex)).toEqual([81]);
+    expect(searchCatalogItems(ieCatalog, 'beanies').map((i) => i.rowIndex)).toEqual([82]);
+    expect(searchCatalogItems(ieCatalog, 'neckties').map((i) => i.rowIndex)).toEqual([83]);
+    expect(searchCatalogItems(ieCatalog, 'movies').map((i) => i.rowIndex)).toEqual([84]);
   });
 });
 

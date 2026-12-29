@@ -193,7 +193,63 @@ function matchTermAgainstSet(
  * - "- 4 hardcover books (medium)"
  * - "Dress Shirt, 3, High"
  */
-const UNIT_WORDS = new Set(['inch', 'inches', 'in', 'ft', 'foot', 'feet', 'gb', 'mb', 'tb', 'lb', 'lbs', 'oz', 'qt', 'gal', 'mm', 'cm', 'w', 'v', 'disc', 'piece', 'pc']);
+const MEASUREMENT_UNIT_WORDS = new Set([
+  'inch', 'inches', 'in', 'ft', 'foot', 'feet',
+  'gb', 'mb', 'tb', 'lb', 'lbs', 'oz', 'qt', 'quart', 'quarts', 'gal', 'gallon', 'gallons',
+  'mm', 'cm', 'w', 'watt', 'watts', 'v', 'volt', 'volts',
+  'person', 'people', 'man',
+]);
+
+// Singular compound product modifiers ("4 slice toaster", "three piece suit", "five drawer dresser").
+// Plurals like "three cups" or "four shelves" are NOT blocked so real item quantities still parse.
+const COMPOUND_MODIFIER_WORDS = new Set([
+  'piece', 'pc', 'slice', 'drawer', 'tier', 'burner', 'seat', 'seater', 'speed',
+  'cup', 'pack', 'poster', 'wheel', 'wheeler', 'door', 'slot', 'port', 'channel',
+  'shelf', 'story', 'way', 'step', 'ply', 'band', 'disc',
+]);
+
+function isUnitOrCompoundPrefix(rest: string): boolean {
+  const words = rest.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return false;
+  const firstToken = words[0].toLowerCase();
+  const firstWord = /^[a-z]+/.exec(firstToken)?.[0] || '';
+  if (!firstWord) return false;
+  if (MEASUREMENT_UNIT_WORDS.has(firstWord)) return true;
+  if (COMPOUND_MODIFIER_WORDS.has(firstWord)) {
+    const secondWord = words[1]?.toLowerCase().replace(/[^a-z]/g, '') || '';
+    return words.length >= 2 && secondWord !== 'of';
+  }
+  return false;
+}
+
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+};
+
+const TENS_WORDS = new Set(['twenty', 'thirty', 'forty', 'fifty']);
+const ONES_WORDS = new Set(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']);
 
 function splitCsvLine(line: string, delim: string): string[] {
   if (delim === '\t') return line.split('\t').map((p) => p.trim());
@@ -234,6 +290,7 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
     if (!line) continue;
 
     let quantity = 1;
+    let hasExplicitQty = false;
     let qualityOverride: GoodsQuality | undefined;
     let itemQuery = line;
 
@@ -254,9 +311,11 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
         if (Number.isInteger(p2Num) && p2Num >= 1 && p2Num <= 10000) {
           itemQuery = parts[0];
           quantity = p2Num;
+          hasExplicitQty = true;
           qualityOverride = parseQual(parts[2]);
         } else if (Number.isInteger(p1Num) && p1Num >= 1 && p1Num <= 10000 && parts[1]) {
           quantity = p1Num;
+          hasExplicitQty = true;
           itemQuery = parts[1];
           qualityOverride = parseQual(parts[2]);
         }
@@ -272,23 +331,78 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
 
     // Trailing "x3" / "x 3" / "(3)"
     const trailQty = /(?:\s*[x×]\s*(\d+)|\s*\((\d+)\))\s*$/i.exec(itemQuery);
-    if (trailQty) {
+    if (!hasExplicitQty && trailQty) {
       const n = Number(trailQty[1] || trailQty[2]);
       if (Number.isInteger(n) && n >= 1 && n <= 10000) {
         quantity = n;
+        hasExplicitQty = true;
         itemQuery = itemQuery.slice(0, trailQty.index).trim();
       }
-    } else {
-      // Leading "3 dress shirts" or "3x dress shirts" (skip dimension prefixes like "42 inch TV")
-      const leadQty = /^(\d+)\s*([x×])?\s+(.+)$/i.exec(itemQuery);
-      if (leadQty) {
-        const n = Number(leadQty[1]);
-        const rest = leadQty[3].trim();
-        const firstWord = rest.split(/\s+/)[0]?.toLowerCase().replace(/[^a-z]/g, '') || '';
-        const isDimension = !leadQty[2] && UNIT_WORDS.has(firstWord);
-        if (!isDimension && Number.isInteger(n) && n >= 1 && n <= 10000) {
-          quantity = n;
+    } else if (!hasExplicitQty) {
+      // Leading "3 dress shirts" or "3x dress shirts" (skip dimension/compound prefixes like "42 inch TV", "4 slice toaster")
+      const dozenMatch = /^(?:(a|\d+|[a-z]+)\s+)?dozen(?:\s+of)?\s+(.+)$/i.exec(itemQuery);
+      let dozenMultiplier: number | null = null;
+      if (dozenMatch) {
+        const multRaw = (dozenMatch[1] || '').toLowerCase();
+        if (!multRaw || multRaw === 'a') {
+          dozenMultiplier = 1;
+        } else if (/^\d+$/.test(multRaw)) {
+          const parsedMult = Number(multRaw);
+          if (Number.isInteger(parsedMult) && parsedMult >= 1 && parsedMult * 12 <= 10000) {
+            dozenMultiplier = parsedMult;
+          }
+        } else if (NUMBER_WORDS[multRaw] !== undefined) {
+          dozenMultiplier = NUMBER_WORDS[multRaw];
+        }
+      }
+
+      if (dozenMatch && dozenMultiplier !== null) {
+        const rest = dozenMatch[2].trim();
+        if (rest && !isUnitOrCompoundPrefix(rest)) {
+          quantity = dozenMultiplier * 12;
+          hasExplicitQty = true;
           itemQuery = rest;
+        }
+      } else {
+        const leadQty = /^(\d+)\s*([x×])?\s+(.+)$/i.exec(itemQuery);
+        if (leadQty) {
+          const n = Number(leadQty[1]);
+          const rest = leadQty[3].trim();
+          const isDimension = !leadQty[2] && isUnitOrCompoundPrefix(rest);
+          if (!isDimension && Number.isInteger(n) && n >= 1 && n <= 10000) {
+            quantity = n;
+            hasExplicitQty = true;
+            itemQuery = rest;
+          }
+        } else {
+          const tensOnesMatch = /^([a-z]+)[\s-]+([a-z]+)\s+(.+)$/i.exec(itemQuery);
+          const w1 = tensOnesMatch?.[1].toLowerCase() || '';
+          const w2 = tensOnesMatch?.[2].toLowerCase() || '';
+          if (tensOnesMatch && TENS_WORDS.has(w1) && ONES_WORDS.has(w2)) {
+            const rest = tensOnesMatch[3].trim();
+            if (rest && !isUnitOrCompoundPrefix(rest)) {
+              quantity = NUMBER_WORDS[w1] + NUMBER_WORDS[w2];
+              hasExplicitQty = true;
+              itemQuery = rest;
+            }
+          } else {
+            const wordQtyMatch = /^([a-z]+)\s+(.+)$/i.exec(itemQuery);
+            if (wordQtyMatch) {
+              const n = NUMBER_WORDS[wordQtyMatch[1].toLowerCase()];
+              const rest = wordQtyMatch[2].trim();
+              const nextWord = rest.split(/\s+/)[0]?.toLowerCase() || '';
+              if (
+                n !== undefined &&
+                rest &&
+                NUMBER_WORDS[nextWord] === undefined &&
+                !isUnitOrCompoundPrefix(rest)
+              ) {
+                quantity = n;
+                hasExplicitQty = true;
+                itemQuery = rest;
+              }
+            }
+          }
         }
       }
     }
@@ -308,6 +422,95 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
   return out;
 }
 
+interface IndexedItemVariant {
+  itemNorm: string;
+  canonicalItemSet: Set<string>;
+  nonQualCanonicalSet: Set<string>;
+  joinedHyphenMap: Map<string, string[]>;
+  itemTokenSet: Set<string>;
+  isFullItem: boolean;
+}
+
+function buildIndexedVariant(rawName: string, isFullItem: boolean): IndexedItemVariant {
+  const itemNorm = normalizeSearchQuotes(rawName);
+  const canonicalItemSet = new Set(
+    tokenizeCanonicalSearchTokens(rawName).filter((t) => !STOP_WORDS.has(t))
+  );
+  const nonQualCanonicalSet = new Set(
+    Array.from(canonicalItemSet).filter((t) => !DEMOGRAPHIC_QUALIFIERS.has(t))
+  );
+  const joinedHyphenMap = buildJoinedHyphenMap(rawName);
+  const itemTokenSet = new Set(
+    tokenizeHaystackText(rawName).filter((t) => !STOP_WORDS.has(t))
+  );
+  return {
+    itemNorm,
+    canonicalItemSet,
+    nonQualCanonicalSet,
+    joinedHyphenMap,
+    itemTokenSet,
+    isFullItem,
+  };
+}
+
+function splitSlashVariants(rawName: string): string[] {
+  // Split only on top-level slashes outside parentheses, skipping numeric fractions ("1/2") and 1-char abbreviations ("A/C", "w/")
+  const topParts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < rawName.length; i++) {
+    const ch = rawName[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    else if (ch === '/' && depth === 0) {
+      const left = rawName.slice(start, i);
+      const right = rawName.slice(i + 1);
+      const hasSpaces = /\s$/.test(left) || /^\s/.test(right);
+      const isFraction = /\d\s*$/.test(left) && /^\s*\d/.test(right);
+      const isShortAbbrev =
+        !hasSpaces && (/[a-z]$/i.test(left) && !/[a-z]{2}$/i.test(left) || /^[a-z](?:[^a-z]|$)/i.test(right));
+      if (!isFraction && !isShortAbbrev) {
+        topParts.push(left.trim());
+        start = i + 1;
+      }
+    }
+  }
+  topParts.push(rawName.slice(start).trim());
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const addPart = (part: string) => {
+    const cleaned = part.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    if (cleaned.length < 2 || /^\d+$/.test(cleaned)) return;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(cleaned);
+    }
+  };
+
+  if (topParts.length > 1) {
+    for (const p of topParts) addPart(p);
+  }
+
+  // Also expand parenthesized noun alternatives like "Doll Furniture (Bassinet / Cradle / Highchair)"
+  // while skipping numeric spec lists like "(2-Slice / 4-Slice)"
+  const parenRe = /\(([^()]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = parenRe.exec(rawName)) !== null) {
+    const inner = m[1];
+    if (!inner.includes(' / ')) continue;
+    const innerParts = inner.split(/\s+\/\s+/).map((s) => s.trim()).filter(Boolean);
+    if (innerParts.length < 2) continue;
+    for (const ip of innerParts) {
+      if (/^\d/.test(ip)) continue;
+      addPart(ip);
+    }
+  }
+
+  return out;
+}
+
 export function matchBulkListToCatalog(
   rawText: string,
   catalog: CatalogItem[],
@@ -315,17 +518,15 @@ export function matchBulkListToCatalog(
 ): BulkMatchedRow[] {
   const activeCatalog = catalog.filter((c) => c.active !== false);
   const indexed = activeCatalog.map((item) => {
-    const itemNorm = normalizeSearchQuotes(item.item);
-    const canonicalItemSet = new Set(
-      tokenizeCanonicalSearchTokens(item.item).filter((t) => !STOP_WORDS.has(t))
-    );
-    const nonQualCanonicalSet = new Set(
-      Array.from(canonicalItemSet).filter((t) => !DEMOGRAPHIC_QUALIFIERS.has(t))
-    );
-    const joinedHyphenMap = buildJoinedHyphenMap(item.item);
-    const itemTokenSet = new Set(
-      tokenizeHaystackText(item.item).filter((t) => !STOP_WORDS.has(t))
-    );
+    const fullVariant = buildIndexedVariant(item.item, true);
+    const slashParts = splitSlashVariants(item.item);
+    const variants: IndexedItemVariant[] = [fullVariant];
+    for (const part of slashParts) {
+      const v = buildIndexedVariant(part, false);
+      if (v.canonicalItemSet.size > 0 && v.itemNorm !== fullVariant.itemNorm) {
+        variants.push(v);
+      }
+    }
     const pathParts =
       Array.isArray(item.path) && item.path.length > 0
         ? item.path
@@ -337,14 +538,10 @@ export function matchBulkListToCatalog(
           .join(' ')
       ).filter((t) => !STOP_WORDS.has(t))
     );
-    const hasSetWord = /\bsets?\b/.test(itemNorm);
+    const hasSetWord = /\bsets?\b/.test(fullVariant.itemNorm);
     return {
       item,
-      itemNorm,
-      canonicalItemSet,
-      nonQualCanonicalSet,
-      joinedHyphenMap,
-      itemTokenSet,
+      variants,
       fullTokenSet,
       hasSetWord,
     };
@@ -379,20 +576,12 @@ export function matchBulkListToCatalog(
 
     const scored: BulkMatchCandidate[] = [];
     for (const entry of indexed) {
-      let score = 0;
-      if (entry.itemNorm === qNorm && qNorm.length > 0) {
-        score = 1.0;
-      } else if (queryTerms.length > 0) {
-        let fullWeightSum = 0;
-        let nounFullWeightSum = 0;
-        let itemTermWeightSum = 0;
-        let hasDirectItemHit = false;
-        const matchedCanonicalWeights = new Map<string, number>();
-        const activeCanonicalSet =
-          hasQualTerms && hasNounTerms && entry.nonQualCanonicalSet.size > 0
-            ? entry.nonQualCanonicalSet
-            : entry.canonicalItemSet;
+      let bestEntryScore = 0;
 
+      // First verify fullTokenSet recall (shared across the item and its slash-separated aliases)
+      let fullWeightSum = 0;
+      let nounFullWeightSum = 0;
+      if (queryTerms.length > 0) {
         for (const term of queryTerms) {
           const isQual = hasNounTerms && isDemographicTerm(term);
           const fullHit = matchTermAgainstSet(term, entry.fullTokenSet);
@@ -401,69 +590,94 @@ export function matchBulkListToCatalog(
           if (!isQual) {
             nounFullWeightSum += fullHit.weight;
           }
-
-          if (isQual) continue;
-
-          const itemHit = matchTermAgainstSet(term, entry.itemTokenSet);
-          if (itemHit.weight > 0) {
-            let hitCanonical = false;
-            for (const m of itemHit.matched) {
-              if (m.isDirect) hasDirectItemHit = true;
-              if (activeCanonicalSet.has(m.token)) {
-                hitCanonical = true;
-                const prev = matchedCanonicalWeights.get(m.token) ?? 0;
-                if (m.weight > prev) matchedCanonicalWeights.set(m.token, m.weight);
-              } else {
-                const mapped = entry.joinedHyphenMap.get(m.token);
-                if (mapped && mapped.length > 0) {
-                  hitCanonical = true;
-                  for (const canon of mapped) {
-                    if (!activeCanonicalSet.has(canon)) continue;
-                    const prev = matchedCanonicalWeights.get(canon) ?? 0;
-                    if (m.weight > prev) matchedCanonicalWeights.set(canon, m.weight);
-                  }
-                }
-              }
-            }
-            itemTermWeightSum += hitCanonical ? itemHit.weight : itemHit.weight * 0.7;
-          }
-        }
-
-        if (fullWeightSum <= 0) continue;
-        if (hasNounTerms && nounFullWeightSum <= 0) continue;
-
-        const recallFull = fullWeightSum / queryTerms.length;
-        let canonicalWeightSum = 0;
-        for (const w of matchedCanonicalWeights.values()) canonicalWeightSum += w;
-        const precisionItem =
-          activeCanonicalSet.size > 0
-            ? Math.min(1, canonicalWeightSum / activeCanonicalSet.size)
-            : 0;
-        const unionSize = Math.max(
-          1,
-          queryTerms.length + activeCanonicalSet.size - matchedCanonicalWeights.size
-        );
-        const jaccardItem = Math.min(1, itemTermWeightSum / unionSize);
-
-        score = recallFull * 0.55 + jaccardItem * 0.3 + precisionItem * 0.15;
-        if (
-          recallFull >= 0.85 &&
-          qNorm.length >= 3 &&
-          entry.itemNorm.length >= 3 &&
-          (entry.itemNorm.includes(qNorm) || qNorm.includes(entry.itemNorm))
-        ) {
-          score = Math.min(0.95, score + 0.15);
-        }
-        if (hasDirectItemHit && recallFull >= 0.85) {
-          score = Math.min(0.95, score + DIRECT_ITEM_BONUS);
-        }
-        if (qHasSetWord && entry.hasSetWord) {
-          score = Math.min(0.95, score + 0.02);
         }
       }
 
-      if (score >= CANDIDATE_MIN_SCORE) {
-        scored.push({ item: entry.item, score });
+      const exactFullMatch = entry.variants[0].itemNorm === qNorm && qNorm.length > 0;
+      if (exactFullMatch) {
+        bestEntryScore = 1.0;
+      } else if (queryTerms.length > 0 && fullWeightSum > 0 && (!hasNounTerms || nounFullWeightSum > 0)) {
+        const recallFull = fullWeightSum / queryTerms.length;
+
+        for (const variant of entry.variants) {
+          if (!variant.isFullItem && variant.itemNorm === qNorm && qNorm.length > 0) {
+            if (0.98 > bestEntryScore) bestEntryScore = 0.98;
+            continue;
+          }
+
+          let itemTermWeightSum = 0;
+          let hasDirectItemHit = false;
+          const matchedCanonicalWeights = new Map<string, number>();
+          const activeCanonicalSet =
+            hasQualTerms && hasNounTerms && variant.nonQualCanonicalSet.size > 0
+              ? variant.nonQualCanonicalSet
+              : variant.canonicalItemSet;
+
+          for (const term of queryTerms) {
+            const isQual = hasNounTerms && isDemographicTerm(term);
+            if (isQual) continue;
+
+            const itemHit = matchTermAgainstSet(term, variant.itemTokenSet);
+            if (itemHit.weight > 0) {
+              let hitCanonical = false;
+              for (const m of itemHit.matched) {
+                if (m.isDirect) hasDirectItemHit = true;
+                if (activeCanonicalSet.has(m.token)) {
+                  hitCanonical = true;
+                  const prev = matchedCanonicalWeights.get(m.token) ?? 0;
+                  if (m.weight > prev) matchedCanonicalWeights.set(m.token, m.weight);
+                } else {
+                  const mapped = variant.joinedHyphenMap.get(m.token);
+                  if (mapped && mapped.length > 0) {
+                    hitCanonical = true;
+                    for (const canon of mapped) {
+                      if (!activeCanonicalSet.has(canon)) continue;
+                      const prev = matchedCanonicalWeights.get(canon) ?? 0;
+                      if (m.weight > prev) matchedCanonicalWeights.set(canon, m.weight);
+                    }
+                  }
+                }
+              }
+              itemTermWeightSum += hitCanonical ? itemHit.weight : itemHit.weight * 0.7;
+            }
+          }
+
+          let canonicalWeightSum = 0;
+          for (const w of matchedCanonicalWeights.values()) canonicalWeightSum += w;
+          const precisionItem =
+            activeCanonicalSet.size > 0
+              ? Math.min(1, canonicalWeightSum / activeCanonicalSet.size)
+              : 0;
+          const unionSize = Math.max(
+            1,
+            queryTerms.length + activeCanonicalSet.size - matchedCanonicalWeights.size
+          );
+          const jaccardItem = Math.min(1, itemTermWeightSum / unionSize);
+
+          let score = recallFull * 0.55 + jaccardItem * 0.3 + precisionItem * 0.15;
+          if (
+            recallFull >= 0.85 &&
+            qNorm.length >= 3 &&
+            variant.itemNorm.length >= 3 &&
+            (variant.itemNorm.includes(qNorm) || qNorm.includes(variant.itemNorm))
+          ) {
+            score = Math.min(0.95, score + 0.15);
+          }
+          if (hasDirectItemHit && recallFull >= 0.85) {
+            score = Math.min(0.95, score + DIRECT_ITEM_BONUS);
+          }
+          if (qHasSetWord && entry.hasSetWord) {
+            score = Math.min(0.95, score + 0.02);
+          }
+
+          if (score > bestEntryScore) {
+            bestEntryScore = score;
+          }
+        }
+      }
+
+      if (bestEntryScore >= CANDIDATE_MIN_SCORE) {
+        scored.push({ item: entry.item, score: bestEntryScore });
       }
     }
 
