@@ -350,7 +350,9 @@ export const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
   children: ['boy', 'girl', 'baby', 'toddler', 'kid', 'child', 'children'],
   youth: ['boy', 'girl', 'kid', 'child', 'children'],
   infant: ['baby', 'infant', 'toddler'],
-  baby: ['baby', 'infant'],
+  baby: ['baby', 'infant', 'toddler'],
+  boy: ['boy', 'kid', 'child'],
+  girl: ['girl', 'kid', 'child'],
   couch: ['sofa', 'couch'],
   sofa: ['sofa', 'couch'],
   tv: ['tv', 'television'],
@@ -593,24 +595,25 @@ function scoreCatalogMatch(
   if (itemMatch === 'direct') {
     return 7;
   }
-  if (itemMatch === 'synonym') {
-    return 6;
-  }
   const directItemHit = hasDirectItemTokenHit(queryTerms, itemTokens, itemTokenSet);
   const displayLabel = formatCatalogDisplayCategory(item);
+  let combinedMatch: 'direct' | 'synonym' | null = null;
   if (displayLabel) {
     const combinedTokens = tokenizeHaystackText(`${displayLabel} ${item.item}`);
     const combinedSet = new Set(combinedTokens);
-    const combinedMatch = matchQueryTerms(queryTerms, combinedTokens, combinedSet);
-    if (combinedMatch === 'direct') {
-      return 5;
-    }
-    if (combinedMatch === 'synonym') {
-      return directItemHit ? 4 : 3;
-    }
+    combinedMatch = matchQueryTerms(queryTerms, combinedTokens, combinedSet);
+  }
+  if (combinedMatch === 'direct') {
+    return 6;
   }
   if (!usedSynonym) {
-    return 2;
+    return 5;
+  }
+  if (itemMatch === 'synonym') {
+    return 4;
+  }
+  if (combinedMatch === 'synonym') {
+    return directItemHit ? 3 : 2;
   }
   return directItemHit ? 1 : 0;
 }

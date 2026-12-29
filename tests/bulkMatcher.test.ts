@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { matchBulkListToCatalog, parseBulkLines } from '../src/shared/bulkMatcher';
+import {
+  matchBulkListToCatalog,
+  parseBulkLines,
+  stripBulkStopWords,
+} from '../src/shared/bulkMatcher';
 import type { CatalogItem } from '../src/shared/types';
 
 const SAMPLE_CATALOG: CatalogItem[] = [
@@ -304,10 +308,140 @@ Vintage Synthesizer`);
     const uniqueIds = new Set(directVsSyn[0].candidates.map((c) => c.item.rowIndex));
     expect(uniqueIds.size).toBe(directVsSyn[0].candidates.length);
 
-    // Weak partial match (1 of 4 query tokens) stays Custom by default, yet still surfaces the weak candidate as an option
+    // Weak partial match (1 of 5 query tokens) stays Custom by default, yet still surfaces the weak candidate as an option
     const weak = matchBulkListToCatalog('antique brass pocket watch formal', catalog, 'High');
     expect(weak[0].confidence).toBe('custom');
     expect(weak[0].selectedItem).toBeNull();
     expect(weak[0].candidates.map((c) => c.item.rowIndex)).toContain(22);
+  });
+
+  it('guards against wrong-qualifier inflation, prefers multi-word direct over short synonym, and handles stop-words/inactive/hyphens/backfill', () => {
+    const catalog: CatalogItem[] = [
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 30,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Shirts & Tops',
+        sub3: '',
+        path: ['Clothing & Accessories', "Women's", 'Shirts & Tops'],
+        displayCategory: "Women's Clothing",
+        item: 'Shirt',
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 31,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Shirts & Tops',
+        sub3: '',
+        path: ['Clothing & Accessories', "Women's", 'Shirts & Tops'],
+        displayCategory: "Women's Clothing",
+        item: 'Silk Blouse',
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 32,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Shirts & Tops',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Shirts & Tops'],
+        displayCategory: "Men's Clothing",
+        item: 'T-Shirt',
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 33,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Shirts & Tops',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Shirts & Tops'],
+        displayCategory: "Men's Clothing",
+        item: 'Long-Sleeve',
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 34,
+        category: 'Computers & Office',
+        sub1: 'Computers',
+        sub2: '',
+        sub3: '',
+        path: ['Computers & Office', 'Computers'],
+        displayCategory: 'Computers & Office',
+        item: 'Laptop (Standard)',
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 35,
+        category: 'Kitchen & Dining',
+        sub1: 'Appliances',
+        sub2: '',
+        sub3: '',
+        path: ['Kitchen & Dining', 'Appliances'],
+        displayCategory: 'Small Appliances',
+        item: 'Coffeemaker',
+      },
+      {
+        ...SAMPLE_CATALOG[0],
+        rowIndex: 36,
+        category: 'Kitchen & Dining',
+        sub1: 'Appliances',
+        sub2: '',
+        sub3: '',
+        path: ['Kitchen & Dining', 'Appliances'],
+        displayCategory: 'Small Appliances',
+        item: 'Hidden Espresso Maker',
+        active: false,
+      },
+    ];
+
+    // Multi-word direct ("Silk Blouse") outranks shorter synonym ("Shirt")
+    const blouse = matchBulkListToCatalog("women's blouses", catalog, 'High');
+    expect(blouse[0].selectedItem?.rowIndex).toBe(31);
+    expect(blouse[0].candidates.map((c) => c.item.rowIndex)).toContain(30);
+
+    // Wrong-qualifier partial match ("men's shirt" vs Women's "Shirt") must NOT inflate >= 0.72; Men's T-Shirt wins
+    const mensShirt = matchBulkListToCatalog("men's shirt", catalog, 'High');
+    const womensShirtCand = mensShirt[0].candidates.find((c) => c.item.rowIndex === 30);
+    expect(womensShirtCand ? womensShirtCand.score : 0).toBeLessThan(0.72);
+
+    // Joined vs split hyphenated forms ("longsleeve" -> "Long-Sleeve", "men's t shirt" -> "T-Shirt")
+    const hyphenRows = matchBulkListToCatalog("longsleeve\nmen's t shirt", catalog, 'High');
+    expect(hyphenRows[0].selectedItem?.rowIndex).toBe(33);
+    expect(hyphenRows[0].confidence).toBe('matched');
+    expect(hyphenRows[1].selectedItem?.rowIndex).toBe(32);
+    expect(hyphenRows[1].confidence).toBe('matched');
+
+    // Whole-token safety: "top" does not match "Laptop (Standard)"
+    const topRow = matchBulkListToCatalog('top', catalog, 'High');
+    expect(topRow[0].candidates.map((c) => c.item.rowIndex)).not.toContain(34);
+
+    // Stop-word-only and punctuation-only lines stay Custom with 0 candidates (no bogus backfill)
+    const junkRows = matchBulkListToCatalog('a\nthe\n---\npair of', catalog, 'High');
+    for (const r of junkRows) {
+      expect(r.confidence).toBe('custom');
+      expect(r.selectedItem).toBeNull();
+      expect(r.candidates).toEqual([]);
+    }
+
+    // Prefix backfill ("coffee" -> "Coffeemaker") surfaces as possible match while inactive rows stay excluded
+    const backfill = matchBulkListToCatalog('coffee\nHidden Espresso Maker', catalog, 'High');
+    expect(backfill[0].candidates.map((c) => c.item.rowIndex)).toContain(35);
+    expect(backfill[0].confidence).toBe('custom');
+    expect(backfill[1].candidates).toEqual([]);
+
+    // Candidates are strictly descending by score
+    for (const r of [blouse[0], mensShirt[0], topRow[0], backfill[0]]) {
+      for (let i = 1; i < r.candidates.length; i++) {
+        expect(r.candidates[i - 1].score).toBeGreaterThanOrEqual(r.candidates[i].score);
+      }
+    }
+
+    // stripBulkStopWords cleans inline search seed while falling back safely
+    expect(stripBulkStopWords("pairs of women's blouses")).toBe("women's blouses");
+    expect(stripBulkStopWords('a toaster')).toBe('toaster');
+    expect(stripBulkStopWords('pair of')).toBe('pair of');
   });
 });

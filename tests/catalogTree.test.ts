@@ -331,6 +331,27 @@ describe('searchCatalogItems', () => {
       }),
     ];
     expect(searchCatalogItems(withDirectBlouse, 'ladies blouse').map((i) => i.rowIndex)).toEqual([55, 50]);
+
+    // Direct full-path match beats synonym displayCategory match even when displayCategory omits sub1
+    const directVsSynDisplay: CatalogItem[] = [
+      makeItem({
+        rowIndex: 60,
+        category: 'Clothing',
+        sub1: "Women's",
+        displayCategory: 'Clothing',
+        item: 'Winter Coat',
+      }),
+      makeItem({
+        rowIndex: 61,
+        category: 'Clothing',
+        sub1: "Women's",
+        displayCategory: "Women's Clothing",
+        item: 'Rain Jacket',
+      }),
+    ];
+    expect(searchCatalogItems(directVsSynDisplay, "women's coat").map((i) => i.rowIndex)).toEqual([60, 61]);
+    expect(searchCatalogItems(directVsSynDisplay, '', 0)).toEqual([]);
+    expect(searchCatalogItems(directVsSynDisplay, '   ', 1).map((i) => i.rowIndex)).toEqual([60]);
   });
 });
 

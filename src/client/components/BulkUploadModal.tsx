@@ -5,7 +5,11 @@ import type {
   DonationInput,
   GoodsQuality,
 } from '../../shared/types';
-import { matchBulkListToCatalog, type BulkMatchedRow } from '../../shared/bulkMatcher';
+import {
+  matchBulkListToCatalog,
+  stripBulkStopWords,
+  type BulkMatchedRow,
+} from '../../shared/bulkMatcher';
 import { formatCatalogDisplayCategory, searchCatalogItems } from '../../shared/catalogTree';
 import { round2 } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
@@ -59,12 +63,19 @@ export function BulkUploadModal({
   const [searchingRowId, setSearchingRowId] = useState<string | null>(null);
   const [rowSearchQuery, setRowSearchQuery] = useState('');
   const [rowShowCategories, setRowShowCategories] = useState(false);
+  const rowSearchInputRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (searchingRowId) {
+      rowSearchInputRef.current?.focus();
+    }
+  }, [searchingRowId]);
+
   const openRowSearch = (row: BulkMatchedRow) => {
     setSearchingRowId(row.id);
-    setRowSearchQuery(row.itemQuery);
+    setRowSearchQuery(stripBulkStopWords(row.itemQuery));
     setRowShowCategories(false);
   };
 
@@ -401,7 +412,7 @@ export function BulkUploadModal({
                       </div>
 
                       <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                        <div class="sm:col-span-6 flex items-center gap-1.5 min-w-0">
+                        <div class="sm:col-span-7 flex items-center gap-1.5 min-w-0">
                           <select
                             aria-label="Matched catalog item"
                             value={currentSelectVal}
@@ -446,7 +457,7 @@ export function BulkUploadModal({
                               </optgroup>
                             )}
                             {otherCandidates.length > 0 && (
-                              <optgroup label="Other guesses">
+                              <optgroup label={bestCandidate ? 'Other guesses' : 'Possible matches'}>
                                 {otherCandidates.map((c) => (
                                   <option key={c.item.rowIndex} value={String(c.item.rowIndex)}>
                                     {c.item.item} — {formatCatalogDisplayCategory(c.item)} ($
@@ -455,13 +466,14 @@ export function BulkUploadModal({
                                 ))}
                               </optgroup>
                             )}
-                            <option value="__search__">Search Valuation Guide…</option>
                             <option value="custom">Custom: {r.itemQuery}</option>
+                            <option value="__search__">Search Valuation Guide…</option>
                           </select>
                           <button
                             type="button"
                             onClick={() => (isSearching ? closeRowSearch() : openRowSearch(r))}
                             aria-expanded={isSearching}
+                            aria-controls={isSearching ? `bulk-search-${r.id}` : undefined}
                             class={`${ui.btnSecondary} !py-1.5 !px-2.5 !text-xs shrink-0 whitespace-nowrap`}
                           >
                             <IconSearch class="w-3.5 h-3.5" />
@@ -469,7 +481,7 @@ export function BulkUploadModal({
                           </button>
                         </div>
 
-                        <div class="grid grid-cols-[64px_1fr_98px] sm:grid-cols-3 sm:col-span-6 gap-2">
+                        <div class="grid grid-cols-[60px_1fr_92px] sm:grid-cols-[58px_1fr_92px] sm:col-span-5 gap-2">
                           <input
                             type="number"
                             min={1}
@@ -525,7 +537,7 @@ export function BulkUploadModal({
                       </div>
 
                       {isSearching && (
-                        <div class={`${ui.surfaceSubtle} p-3 space-y-2.5`}>
+                        <div id={`bulk-search-${r.id}`} class={`${ui.surfaceSubtle} p-3 space-y-2.5`}>
                           <div class="flex flex-wrap items-center justify-between gap-2">
                             <span class="text-xs font-semibold text-slate-700 dark:text-slate-200">
                               Search Valuation Guide
@@ -533,10 +545,11 @@ export function BulkUploadModal({
                             <div class="flex items-center gap-3">
                               <button
                                 type="button"
+                                aria-expanded={rowShowCategories}
                                 onClick={() => setRowShowCategories((v) => !v)}
                                 class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
                               >
-                                {rowShowCategories ? 'Hide categories' : 'Browse categories'}
+                                {rowShowCategories ? 'Back to search' : 'Browse categories'}
                               </button>
                               <button
                                 type="button"
@@ -550,15 +563,17 @@ export function BulkUploadModal({
 
                           <div class="relative">
                             <input
+                              ref={rowSearchInputRef}
                               type="text"
                               aria-label="Search Valuation Guide for this item"
                               value={rowSearchQuery}
                               onKeyDown={(e) => {
                                 if (e.key === 'Escape') closeRowSearch();
                               }}
-                              onInput={(e) =>
-                                setRowSearchQuery((e.target as HTMLInputElement).value)
-                              }
+                              onInput={(e) => {
+                                setRowSearchQuery((e.target as HTMLInputElement).value);
+                                if (rowShowCategories) setRowShowCategories(false);
+                              }}
                               placeholder="Type an item name (e.g. women's shirt, sofa, toaster)…"
                               class={`${ui.input} !py-1.5 !text-xs pr-8`}
                             />
@@ -574,46 +589,7 @@ export function BulkUploadModal({
                             )}
                           </div>
 
-                          {rowSearchQuery.trim() && (
-                            rowSearchMatches.length > 0 ? (
-                              <div
-                                class={`rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 ${ui.divider} max-h-56 overflow-y-auto overscroll-contain`}
-                              >
-                                {rowSearchMatches.map((item) => (
-                                  <button
-                                    key={item.rowIndex}
-                                    type="button"
-                                    onClick={() => pickCatalogItemForRow(r, item)}
-                                    class="w-full text-left flex items-center justify-between gap-3 px-3 py-2 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/40 transition"
-                                  >
-                                    <div class="min-w-0">
-                                      <div class="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                        {item.item}
-                                      </div>
-                                      <div class={`text-[11px] ${ui.textMuted} truncate`}>
-                                        {formatCatalogDisplayCategory(item)}
-                                      </div>
-                                    </div>
-                                    <div class="text-right tabular-nums shrink-0">
-                                      <div class={`text-xs font-semibold ${ui.textAccent}`}>
-                                        Hi {formatCurrency(item.effectiveHigh)}
-                                      </div>
-                                      <div class={`text-[11px] ${ui.textMuted}`}>
-                                        Med {formatCurrency(item.effectiveMedium)}
-                                      </div>
-                                    </div>
-                                  </button>
-                                ))}
-                              </div>
-                            ) : (
-                              <p class={`text-xs ${ui.textMuted}`}>
-                                No Valuation Guide items matched “{rowSearchQuery.trim()}”. Try a
-                                simpler word or tap Browse categories above.
-                              </p>
-                            )
-                          )}
-
-                          {rowShowCategories && (
+                          {rowShowCategories ? (
                             <div class="pt-1">
                               <CatalogExplorer
                                 items={catalog}
@@ -624,6 +600,45 @@ export function BulkUploadModal({
                                 onSelectItem={(item) => pickCatalogItemForRow(r, item)}
                               />
                             </div>
+                          ) : (
+                            rowSearchQuery.trim() && (
+                              rowSearchMatches.length > 0 ? (
+                                <div
+                                  class={`rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 ${ui.divider} max-h-56 overflow-y-auto overscroll-contain`}
+                                >
+                                  {rowSearchMatches.map((item) => (
+                                    <button
+                                      key={item.rowIndex}
+                                      type="button"
+                                      onClick={() => pickCatalogItemForRow(r, item)}
+                                      class="w-full text-left flex items-center justify-between gap-3 px-3 py-2 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/40 transition"
+                                    >
+                                      <div class="min-w-0">
+                                        <div class="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                          {item.item}
+                                        </div>
+                                        <div class={`text-[11px] ${ui.textMuted} truncate`}>
+                                          {formatCatalogDisplayCategory(item)}
+                                        </div>
+                                      </div>
+                                      <div class="text-right tabular-nums shrink-0">
+                                        <div class={`text-xs font-semibold ${ui.textAccent}`}>
+                                          Hi {formatCurrency(item.effectiveHigh)}
+                                        </div>
+                                        <div class={`text-[11px] ${ui.textMuted}`}>
+                                          Med {formatCurrency(item.effectiveMedium)}
+                                        </div>
+                                      </div>
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p class={`text-xs ${ui.textMuted}`}>
+                                  No Valuation Guide items matched “{rowSearchQuery.trim()}”. Try a
+                                  simpler word or tap Browse categories above.
+                                </p>
+                              )
+                            )
                           )}
                         </div>
                       )}
