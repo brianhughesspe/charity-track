@@ -320,6 +320,7 @@ const SEARCH_TOKEN_ALIASES: Record<string, string> = {
   tvs: 'tv',
   cds: 'cd',
   pjs: 'pj',
+  pajama: 'pajamas',
   sweatpant: 'sweatpants',
 };
 
@@ -390,8 +391,8 @@ export const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
   swimwear: ['swimwear', 'swimsuit'],
   swimsuit: ['swimsuit', 'swimwear'],
   pj: ['pajamas', 'nightgown', 'nightshirt'],
-  pajamas: ['pajamas', 'nightgown', 'nightshirt'],
-  sleepwear: ['sleepwear', 'pajamas', 'nightgown', 'nightshirt', 'bathrobe'],
+  pajamas: ['pajamas', 'pj', 'nightgown', 'nightshirt'],
+  sleepwear: ['sleepwear', 'pajamas', 'pj', 'nightgown', 'nightshirt', 'bathrobe'],
   jogger: ['sweatpants', 'jogger'],
   sweatpants: ['sweatpants', 'jogger'],
   bedside: ['nightstand'],

@@ -247,9 +247,11 @@ export function BulkUploadModal({
 
     if (isBasketMode && onApplyToBasket) {
       if (mergePreview) {
-        const overflowRow = includedRows.find((r) => (mergePreview[r.id]?.nextQty ?? 0) > 10000);
+        const overflowRow = includedRows.find(
+          (r) => (mergePreview[r.id]?.unclampedNextQty ?? 0) > 10000
+        );
         if (overflowRow) {
-          const combined = mergePreview[overflowRow.id]?.nextQty ?? 0;
+          const combined = mergePreview[overflowRow.id]?.unclampedNextQty ?? 0;
           setError(
             `Check "${overflowRow.itemName || overflowRow.rawLine}": combined quantity (${combined.toLocaleString()}) exceeds the 10,000 per-line limit.`
           );
@@ -328,8 +330,10 @@ export function BulkUploadModal({
                 <span class={ui.textMuted}>Adding to drop-off: </span>
                 <strong class="text-slate-900 dark:text-slate-100">
                   {basketContext.charityName || 'Charity not set yet'}
-                </strong>{' '}
-                · {formatDisplayDate(basketContext.donationDate)}
+                </strong>
+                {basketContext.donationDate
+                  ? ` · ${formatDisplayDate(basketContext.donationDate)}`
+                  : ''}
               </div>
               <div>
                 <label class={ui.label}>Default Condition</label>

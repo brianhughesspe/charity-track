@@ -360,12 +360,14 @@ export type BulkBasketRowMergePlan =
       targetLineId: string;
       previousQty: number;
       nextQty: number;
+      unclampedNextQty: number;
       restoredFromZero: boolean;
     }
   | {
       kind: 'new';
       previousQty: number;
       nextQty: number;
+      unclampedNextQty: number;
       mergedWithEarlierBulkRow: boolean;
     };
 
@@ -374,7 +376,8 @@ function buildBulkMergeKey(
   itemName: string,
   unitFmv: number
 ): string {
-  const fmvKey = round2(Number.isFinite(unitFmv) ? unitFmv : 0).toFixed(2);
+  const safeFmv = Number.isFinite(unitFmv) && unitFmv > 0 ? round2(unitFmv) : 0;
+  const fmvKey = safeFmv.toFixed(2);
   if (selectedItem) {
     return `cat:${selectedItem.rowIndex}:${fmvKey}`;
   }
@@ -400,7 +403,7 @@ function indexExistingBasketForMerge(
 /**
  * Computes a live per-row merge preview for appending pasted bulk rows into an open basket.
  * Matches existing lines on (catalogItem + unitFmv) or (case-insensitive custom itemName + unitFmv),
- * and tracks cumulative quantities when multiple pasted rows resolve to the same item + FMV.
+ * skipping blank-name / non-positive-qty rows identically to `appendBulkRowsToBasket`.
  */
 export function previewBulkRowsForBasket(
   existingItems: BasketItem[],
@@ -412,28 +415,35 @@ export function previewBulkRowsForBasket(
   const plan: Record<string, BulkBasketRowMergePlan> = {};
 
   for (const row of rows) {
+    const name = row.itemName.trim();
     const qty = Number.isInteger(row.quantity) && row.quantity > 0 ? row.quantity : 0;
-    const key = buildBulkMergeKey(row.selectedItem, row.itemName, row.unitFmv);
+    if (!name || qty <= 0) continue;
+
+    const key = buildBulkMergeKey(row.selectedItem, name, row.unitFmv);
     const existing = existingMap.get(key);
     if (existing) {
       const prevQty = runningExistingQty.get(key) ?? existing.item.quantity;
-      const nextQty = prevQty + qty;
-      runningExistingQty.set(key, nextQty);
+      const unclampedNextQty = prevQty + qty;
+      const nextQty = Math.min(10000, unclampedNextQty);
+      runningExistingQty.set(key, unclampedNextQty);
       plan[row.id] = {
         kind: 'update',
         targetLineId: existing.item.lineId,
-        previousQty: prevQty,
+        previousQty: Math.min(10000, prevQty),
         nextQty,
-        restoredFromZero: prevQty === 0 && qty > 0,
+        unclampedNextQty,
+        restoredFromZero: prevQty === 0,
       };
     } else {
       const prevQty = runningNewQty.get(key) ?? 0;
-      const nextQty = prevQty + qty;
-      runningNewQty.set(key, nextQty);
+      const unclampedNextQty = prevQty + qty;
+      const nextQty = Math.min(10000, unclampedNextQty);
+      runningNewQty.set(key, unclampedNextQty);
       plan[row.id] = {
         kind: 'new',
-        previousQty: prevQty,
+        previousQty: Math.min(10000, prevQty),
         nextQty,
+        unclampedNextQty,
         mergedWithEarlierBulkRow: prevQty > 0,
       };
     }
@@ -469,8 +479,11 @@ export function appendBulkRowsToBasket(
 
     if (existing) {
       const target = nextItems[existing.index];
-      target.quantity = Math.min(10000, target.quantity + qty);
-      updatedIndices.add(existing.index);
+      const nextQty = Math.min(10000, target.quantity + qty);
+      if (nextQty !== target.quantity) {
+        target.quantity = nextQty;
+        updatedIndices.add(existing.index);
+      }
       continue;
     }
 

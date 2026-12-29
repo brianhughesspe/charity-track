@@ -504,5 +504,98 @@ Vintage Synthesizer`);
     const purse = matchBulkListToCatalog("women's purse", catalog, 'High');
     expect(purse[0].selectedItem?.rowIndex).toBe(279);
     expect(purse[0].confidence).toBe('matched');
+
+    // Bare demographic headers ("women's", "Women's:", "baby") and hyphenated demographic qualifiers stay Custom with 0 candidates
+    const bareAndHyphen = matchBulkListToCatalog(
+      "women's\nWomen's:\nbaby\nbaby-toddler kimono",
+      [
+        ...catalog,
+        {
+          ...SAMPLE_CATALOG[0],
+          rowIndex: 700,
+          category: 'Clothing & Accessories',
+          sub1: 'Baby & Toddler',
+          sub2: 'Sleepwear',
+          sub3: '',
+          path: ['Clothing & Accessories', 'Baby & Toddler', 'Sleepwear'],
+          displayCategory: 'Baby & Toddler Clothing',
+          item: 'Baby Bathrobe',
+        },
+      ],
+      'High'
+    );
+    for (const r of bareAndHyphen) {
+      expect(r.confidence).toBe('custom');
+      expect(r.selectedItem).toBeNull();
+      expect(r.candidates).toEqual([]);
+    }
+
+    // Unqualified plural noun prefers plain "Sweater" over "Boys' Sweater"
+    const sweaters = matchBulkListToCatalog(
+      'sweaters',
+      [
+        {
+          ...SAMPLE_CATALOG[0],
+          rowIndex: 710,
+          category: 'Clothing & Accessories',
+          sub1: "Boys'",
+          sub2: 'Sweaters',
+          sub3: '',
+          path: ['Clothing & Accessories', "Boys'", 'Sweaters'],
+          displayCategory: "Boys' Clothing",
+          item: "Boys' Sweater",
+        },
+        {
+          ...SAMPLE_CATALOG[0],
+          rowIndex: 711,
+          category: 'Clothing & Accessories',
+          sub1: "Women's",
+          sub2: 'Sweaters',
+          sub3: '',
+          path: ['Clothing & Accessories', "Women's", 'Sweaters'],
+          displayCategory: "Women's Clothing",
+          item: 'Sweater',
+        },
+      ],
+      'High'
+    );
+    expect(sweaters[0].selectedItem?.rowIndex).toBe(711);
+
+    // Compound everyday synonyms in bulk matching (bookcase, luggage, singular pajama, joggers)
+    const compoundBulk = matchBulkListToCatalog(
+      "bookcase\nluggage\nwomens pajama\njoggers",
+      [
+        {
+          ...SAMPLE_CATALOG[1],
+          rowIndex: 720,
+          displayCategory: 'Furniture & Decor',
+          item: 'Bookshelf',
+        },
+        {
+          ...SAMPLE_CATALOG[1],
+          rowIndex: 721,
+          displayCategory: 'Luggage & Bags',
+          item: 'Suitcase',
+        },
+        {
+          ...SAMPLE_CATALOG[0],
+          rowIndex: 722,
+          sub1: "Women's",
+          path: ['Clothing & Accessories', "Women's", 'Sleepwear'],
+          displayCategory: "Women's Clothing",
+          item: 'Pajamas',
+        },
+        {
+          ...SAMPLE_CATALOG[0],
+          rowIndex: 723,
+          sub1: "Men's",
+          path: ['Clothing & Accessories', "Men's", 'Activewear'],
+          displayCategory: "Men's Clothing",
+          item: 'Sweatpants',
+        },
+      ],
+      'High'
+    );
+    expect(compoundBulk.map((r) => r.selectedItem?.rowIndex)).toEqual([720, 721, 722, 723]);
   });
 });

@@ -68,7 +68,7 @@ const SEARCH_BACKFILL_SCORE = 0.32;
 function isDemographicTerm(term: CatalogQueryTerm): boolean {
   return (
     term.alternatives.length > 0 &&
-    term.alternatives.every((alt) => alt.length === 1 && DEMOGRAPHIC_QUALIFIERS.has(alt[0]))
+    term.alternatives.some((alt) => alt.length > 0 && alt.every((t) => DEMOGRAPHIC_QUALIFIERS.has(t)))
   );
 }
 
@@ -356,7 +356,26 @@ export function matchBulkListToCatalog(
     const qNorm = normalizeSearchQuotes(line.itemQuery);
     const qHasSetWord = /\bsets?\b/.test(qNorm);
     const queryTerms = filterQueryTerms(line.itemQuery);
+    const hasQualTerms = queryTerms.some((t) => isDemographicTerm(t));
     const hasNounTerms = queryTerms.some((t) => !isDemographicTerm(t));
+
+    // Bare demographic headers/qualifiers with no item noun (e.g. "Women's:", "baby") stay Custom
+    if (queryTerms.length > 0 && !hasNounTerms) {
+      return {
+        id: `bulk-${idx}`,
+        rawLine: line.rawLine,
+        itemQuery: line.itemQuery,
+        quantity: line.quantity,
+        quality: 'Custom',
+        confidence: 'custom',
+        selectedItem: null,
+        candidates: [],
+        itemName: line.itemQuery,
+        category: '',
+        unitFmv: 0,
+        included: true,
+      };
+    }
 
     const scored: BulkMatchCandidate[] = [];
     for (const entry of indexed) {
@@ -370,7 +389,7 @@ export function matchBulkListToCatalog(
         let hasDirectItemHit = false;
         const matchedCanonicalWeights = new Map<string, number>();
         const activeCanonicalSet =
-          hasNounTerms && entry.nonQualCanonicalSet.size > 0
+          hasQualTerms && hasNounTerms && entry.nonQualCanonicalSet.size > 0
             ? entry.nonQualCanonicalSet
             : entry.canonicalItemSet;
 

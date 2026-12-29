@@ -132,6 +132,7 @@ export function App() {
   const sessionEpochRef = useRef<number>(0);
 
   const [basket, setBasket] = useState<BasketState>(() => createEmptyBasket());
+  const [basketPendingReceiptText, setBasketPendingReceiptText] = useState('');
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [basketSwitchPrompt, setBasketSwitchPrompt] = useState<BasketSwitchPromptState | null>(
     null
@@ -244,6 +245,7 @@ export function App() {
     setCatalog([]);
     setCatalogHash('');
     setBasket(createEmptyBasket());
+    setBasketPendingReceiptText('');
     setCheckoutOpen(false);
     setBasketSwitchPrompt(null);
     setDonationModal(null);
@@ -446,6 +448,7 @@ export function App() {
               ? { ...createEmptyBasket(), charityId: c.charityId }
               : { ...prev, charityId: c.charityId }
           );
+          if (wasEditing) setBasketPendingReceiptText('');
           setBasketSwitchPrompt(null);
           setActiveTab('valuation');
         },
@@ -476,6 +479,7 @@ export function App() {
     const applyLoad = () => {
       const next = loadBasketFromExistingDropOff(rows, catalog, generateClientBatchId(), entryKey);
       setBasket(next);
+      setBasketPendingReceiptText('');
       setBasketSwitchPrompt(null);
       setCheckoutOpen(true);
     };
@@ -697,6 +701,7 @@ export function App() {
 
       if (sessionEpochRef.current !== epoch) return;
       setBasket(createEmptyBasket());
+      setBasketPendingReceiptText('');
       setCheckoutOpen(false);
       setActiveTab('donations');
 
@@ -716,6 +721,7 @@ export function App() {
       const msg = err instanceof Error ? err.message : 'Failed to save basket.';
       if (msg.includes('CONFLICT')) {
         setBasket(createEmptyBasket());
+        setBasketPendingReceiptText('');
         setCheckoutOpen(false);
         showToast('This drop-off was updated elsewhere. Reloaded latest data—please reopen to edit.');
         void refreshAll(token, catalogHash);
@@ -890,6 +896,7 @@ export function App() {
         basket.editingSourceKey === target.basketKey
       ) {
         setBasket(createEmptyBasket());
+        setBasketPendingReceiptText('');
         setCheckoutOpen(false);
       }
     };
@@ -1368,10 +1375,13 @@ export function App() {
           token={token}
           basket={basket}
           charities={charities}
+          pendingReceiptText={basketPendingReceiptText}
+          onPendingReceiptTextChange={setBasketPendingReceiptText}
           onUpdateBasket={setBasket}
           onClose={() => {
             if (basket.editingBatchId !== null) {
               setBasket(createEmptyBasket());
+              setBasketPendingReceiptText('');
             }
             setCheckoutOpen(false);
           }}
@@ -1456,7 +1466,7 @@ export function App() {
             bulkTargetBasket
               ? (pickedRows: BulkBasketRowInput[]) => {
                   const res = appendBulkRowsToBasket(basket, pickedRows);
-                  setBasket(res.basket);
+                  setBasket((prev) => appendBulkRowsToBasket(prev, pickedRows).basket);
                   setBulkOpen(false);
                   setBulkTargetBasket(false);
                   setCheckoutOpen(true);
@@ -1467,7 +1477,7 @@ export function App() {
                   if (res.updatedLines > 0) {
                     parts.push(`updated ${res.updatedLines} existing`);
                   }
-                  const saveLabel = basket.editingBatchId ? 'Save Changes' : 'Save Drop-Off';
+                  const saveLabel = basket.editingBatchId ? 'Save Changes' : 'Complete';
                   showToast(
                     `Basket updated (${parts.join(', ')}) — tap ${saveLabel} to save.`
                   );

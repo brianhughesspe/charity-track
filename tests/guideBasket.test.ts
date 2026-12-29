@@ -599,12 +599,14 @@ describe('guideBasket state logic', () => {
       targetLineId: 'existing:d-shirt',
       previousQty: 2,
       nextQty: 5,
+      unclampedNextQty: 5,
       restoredFromZero: false,
     });
     expect(preview['bulk-1']).toEqual({
       kind: 'new',
       previousQty: 0,
       nextQty: 1,
+      unclampedNextQty: 1,
       mergedWithEarlierBulkRow: false,
     });
     expect(preview['bulk-2']).toEqual({
@@ -612,18 +614,21 @@ describe('guideBasket state logic', () => {
       targetLineId: 'existing:d-custom',
       previousQty: 0,
       nextQty: 2,
+      unclampedNextQty: 2,
       restoredFromZero: true,
     });
     expect(preview['bulk-3']).toEqual({
       kind: 'new',
       previousQty: 0,
       nextQty: 1,
+      unclampedNextQty: 1,
       mergedWithEarlierBulkRow: false,
     });
     expect(preview['bulk-4']).toEqual({
       kind: 'new',
       previousQty: 1,
       nextQty: 3,
+      unclampedNextQty: 3,
       mergedWithEarlierBulkRow: true,
     });
 
@@ -652,5 +657,99 @@ describe('guideBasket state logic', () => {
     expect(sync.inputs).toHaveLength(4);
     expect(sync.inputs.every((inp) => inp.batchId === 'batch-existing-99')).toBe(true);
     expect(sync.inputs.every((inp) => inp.receiptRef === 'receipt-1.pdf')).toBe(true);
+  });
+
+  it('maintains preview/apply parity for 0-qty, blank names, negative FMV, overflow, active-over-zero preference, and empty baskets', () => {
+    // Empty basket append
+    const emptyRes = appendBulkRowsToBasket(createEmptyBasket('2026-12-29'), [
+      {
+        id: 'e-0',
+        selectedItem: SHIRT,
+        itemName: SHIRT.item,
+        category: 'Clothing',
+        quality: 'High',
+        quantity: 2,
+        unitFmv: SHIRT.effectiveHigh + 0.004, // rounds to same 2 decimals
+      },
+    ]);
+    expect(emptyRes.addedLines).toBe(1);
+    expect(emptyRes.updatedLines).toBe(0);
+    expect(emptyRes.basket.items[0].unitFmv).toBe(SHIRT.effectiveHigh);
+
+    // Duplicate existing lines: 0-qty saved line precedes active >0-qty line -> prefer active line
+    const dupState = {
+      ...createEmptyBasket('2026-12-29'),
+      items: [
+        { ...emptyRes.basket.items[0], lineId: 'zero-line', quantity: 0 },
+        { ...emptyRes.basket.items[0], lineId: 'active-line', quantity: 6000 },
+      ],
+    };
+    const edgeRows = [
+      // Cleared qty 0 and blank name must be omitted from preview & skipped on apply
+      {
+        id: 'skip-zero',
+        selectedItem: SHIRT,
+        itemName: SHIRT.item,
+        category: 'Clothing',
+        quality: 'High' as const,
+        quantity: 0,
+        unitFmv: SHIRT.effectiveHigh,
+      },
+      {
+        id: 'skip-blank',
+        selectedItem: null,
+        itemName: '   ',
+        category: '',
+        quality: 'Custom' as const,
+        quantity: 2,
+        unitFmv: 10,
+      },
+      // Overflow (> 10000) reports unclampedNextQty: 11000 and clamped nextQty: 10000
+      {
+        id: 'overflow',
+        selectedItem: SHIRT,
+        itemName: SHIRT.item,
+        category: 'Clothing',
+        quality: 'High' as const,
+        quantity: 5000,
+        unitFmv: SHIRT.effectiveHigh,
+      },
+      // Negative FMV normalizes to 0 in both preview and apply
+      {
+        id: 'neg-fmv',
+        selectedItem: null,
+        itemName: 'Odd Item',
+        category: '',
+        quality: 'Custom' as const,
+        quantity: 1,
+        unitFmv: -5,
+      },
+    ];
+
+    const preview = previewBulkRowsForBasket(dupState.items, edgeRows);
+    expect(preview['skip-zero']).toBeUndefined();
+    expect(preview['skip-blank']).toBeUndefined();
+    expect(preview['overflow']).toEqual({
+      kind: 'update',
+      targetLineId: 'active-line',
+      previousQty: 6000,
+      nextQty: 10000,
+      unclampedNextQty: 11000,
+      restoredFromZero: false,
+    });
+    expect(preview['neg-fmv']).toEqual({
+      kind: 'new',
+      previousQty: 0,
+      nextQty: 1,
+      unclampedNextQty: 1,
+      mergedWithEarlierBulkRow: false,
+    });
+
+    const applied = appendBulkRowsToBasket(dupState, edgeRows);
+    expect(applied.updatedLines).toBe(1);
+    expect(applied.addedLines).toBe(1);
+    expect(applied.basket.items[0].quantity).toBe(0);
+    expect(applied.basket.items[1].quantity).toBe(10000);
+    expect(applied.basket.items[2].unitFmv).toBe(0);
   });
 });

@@ -27,6 +27,8 @@ interface BasketCheckoutModalProps {
   token: string;
   basket: BasketState;
   charities: CharityRecord[];
+  pendingReceiptText: string;
+  onPendingReceiptTextChange: (next: string) => void;
   onUpdateBasket: (updater: (prev: BasketState) => BasketState) => void;
   onClose: () => void;
   onKeepBrowsing: () => void;
@@ -39,6 +41,8 @@ export function BasketCheckoutModal({
   token,
   basket,
   charities,
+  pendingReceiptText,
+  onPendingReceiptTextChange,
   onUpdateBasket,
   onClose,
   onKeepBrowsing,
@@ -51,7 +55,6 @@ export function BasketCheckoutModal({
   const [error, setError] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDeleteDropOff, setConfirmDeleteDropOff] = useState(false);
-  const [pendingReceiptText, setPendingReceiptText] = useState('');
   const [fmvDrafts, setFmvDrafts] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
     for (const it of basket.items) {
@@ -160,7 +163,7 @@ export function BasketCheckoutModal({
       const mergedReceiptRef = formatReceiptRefs([...existingRaw, ...uniqueNew]);
       effectiveBasket = { ...basket, receiptRef: mergedReceiptRef };
       onUpdateBasket((prev) => ({ ...prev, receiptRef: mergedReceiptRef }));
-      setPendingReceiptText('');
+      onPendingReceiptTextChange('');
     }
 
     const { inputs, deleteIds, batchId } = buildBasketSyncPayload(
@@ -277,7 +280,7 @@ export function BasketCheckoutModal({
               onChange={(nextRef) => onUpdateBasket((prev) => ({ ...prev, receiptRef: nextRef }))}
               onError={setError}
               manualText={pendingReceiptText}
-              onManualTextChange={setPendingReceiptText}
+              onManualTextChange={onPendingReceiptTextChange}
               helperText="Attached to every item in this drop-off. You can add multiple photos or PDFs."
             />
           </section>
@@ -288,7 +291,7 @@ export function BasketCheckoutModal({
               <div class={`text-[11px] font-bold uppercase tracking-wider ${ui.textMuted}`}>
                 2 · Basket Items
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 {!isEditing && basket.items.length > 0 && (
                   confirmClear ? (
                     <div class="inline-flex items-center gap-1.5">
