@@ -51,7 +51,7 @@ describe('normalizeCatalogPath', () => {
     ]);
   });
 
-  it('formatCatalogPath joins normalized segments with " › "', () => {
+  it('formatCatalogPath joins normalized segments with " › " and falls back when path is empty or blank', () => {
     expect(
       formatCatalogPath(
         makeItem({
@@ -63,6 +63,29 @@ describe('normalizeCatalogPath', () => {
         })
       )
     ).toBe('Housekeeping › Fans');
+    expect(
+      formatCatalogPath(
+        makeItem({
+          category: 'Books',
+          sub1: '',
+          sub2: '',
+          sub3: '',
+          path: ['', '   '],
+          item: 'Hardcover',
+        })
+      )
+    ).toBe('Books');
+    expect(
+      formatCatalogPath(
+        makeItem({
+          category: 'Clothing',
+          sub1: "Men's",
+          sub2: "Men's",
+          path: ['Clothing', "Men's", "MEN'S"],
+          item: 'Shirt',
+        })
+      )
+    ).toBe("Clothing › Men's");
   });
 });
 

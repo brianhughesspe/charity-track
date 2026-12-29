@@ -9,6 +9,7 @@ export default defineConfig({
   build: {
     outDir: path.resolve(__dirname, 'dist'),
     emptyOutDir: false,
+    copyPublicDir: false,
     target: 'es2020',
     assetsInlineLimit: 100_000_000,
     cssCodeSplit: false,

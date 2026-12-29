@@ -305,5 +305,73 @@ describe('guideBasket state logic', () => {
     );
     expect(reopened.items[0].catalogItem?.rowIndex).toBe(32);
     expect(reopened.items[0].category).toBe("Clothing › Women's › Shirts");
+
+    // Ambiguous legacy row (same category + name, non-unique FMV) does NOT guess or overwrite category
+    const ambiguous = loadBasketFromExistingDropOff(
+      [
+        {
+          donationId: 'd-amb', userId: 'u1', taxYear: 2026, charityId: 'c1',
+          donationDate: '2026-12-28', type: 'goods', itemName: 'Dress Shirt',
+          category: 'Clothing', quality: 'Custom', quantity: 1, unitFmv: 22,
+          paymentType: '', receiptRef: '', totalValue: 22, notes: '', sourceKey: '',
+          batchId: 'b-amb', createdAt: '', updatedAt: '',
+        },
+      ],
+      [mensDress, womensDress],
+      'fb'
+    );
+    expect(ambiguous.items[0].catalogItem).toBeNull();
+    expect(ambiguous.items[0].category).toBe('Clothing');
+
+    // Ambiguous legacy row with unique FMV ($15 matches Women's only) resolves accurately to Women's
+    const fmvDisambiguated = loadBasketFromExistingDropOff(
+      [
+        {
+          donationId: 'd-fmv', userId: 'u1', taxYear: 2026, charityId: 'c1',
+          donationDate: '2026-12-28', type: 'goods', itemName: 'Dress Shirt',
+          category: 'Clothing', quality: 'High', quantity: 1, unitFmv: 15,
+          paymentType: '', receiptRef: '', totalValue: 15, notes: '', sourceKey: '',
+          batchId: 'b-fmv', createdAt: '', updatedAt: '',
+        },
+      ],
+      [mensDress, womensDress],
+      'fb'
+    );
+    expect(fmvDisambiguated.items[0].catalogItem?.rowIndex).toBe(32);
+    expect(fmvDisambiguated.items[0].category).toBe("Clothing › Women's › Shirts");
+
+    // Removed/renamed qualified path is preserved rather than overwritten by another subcategory
+    const staleQualified = loadBasketFromExistingDropOff(
+      [
+        {
+          donationId: 'd-kids', userId: 'u1', taxYear: 2026, charityId: 'c1',
+          donationDate: '2026-12-28', type: 'goods', itemName: 'Dress Shirt',
+          category: 'Clothing › Kids › Shirts', quality: 'High', quantity: 1, unitFmv: 15,
+          paymentType: '', receiptRef: '', totalValue: 15, notes: '', sourceKey: '',
+          batchId: 'b-kids', createdAt: '', updatedAt: '',
+        },
+      ],
+      [mensDress, womensDress],
+      'fb'
+    );
+    expect(staleQualified.items[0].catalogItem).toBeNull();
+    expect(staleQualified.items[0].category).toBe('Clothing › Kids › Shirts');
+
+    // Inactive catalog row preceding an active row does NOT win over the active row
+    const inactiveEarlier: CatalogItem = { ...mensDress, rowIndex: 1, active: false };
+    const activeWins = loadBasketFromExistingDropOff(
+      [
+        {
+          donationId: 'd-act', userId: 'u1', taxYear: 2026, charityId: 'c1',
+          donationDate: '2026-12-28', type: 'goods', itemName: 'Dress Shirt',
+          category: "Clothing › Men's › Shirts", quality: 'High', quantity: 1, unitFmv: 18,
+          paymentType: '', receiptRef: '', totalValue: 18, notes: '', sourceKey: '',
+          batchId: 'b-act', createdAt: '', updatedAt: '',
+        },
+      ],
+      [inactiveEarlier, mensDress],
+      'fb'
+    );
+    expect(activeWins.items[0].catalogItem?.rowIndex).toBe(31);
   });
 });

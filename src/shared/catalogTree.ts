@@ -1,4 +1,5 @@
 import type { CatalogItem, CatalogTreeNode } from './types';
+import { round2 } from './validation';
 
 function collapseSegments(segments: string[]): string[] {
   const result: string[] = [];
@@ -35,11 +36,123 @@ export function normalizeCatalogPath(
 export function formatCatalogPath(
   item: Pick<CatalogItem, 'category' | 'sub1' | 'sub2' | 'sub3' | 'path'>
 ): string {
+  const fromPath = Array.isArray(item.path) ? collapseSegments(item.path) : [];
   const segments =
-    Array.isArray(item.path) && item.path.length > 0
-      ? collapseSegments(item.path)
+    fromPath.length > 0
+      ? fromPath
       : normalizeCatalogPath(item.category, item.sub1, item.sub2, item.sub3);
   return segments.join(' › ');
+}
+
+export function stripFormulaEscape(value: string): string {
+  return String(value ?? '').trim().replace(/^'(?=[=+\-@\t\r])/, '').trim();
+}
+
+interface CatalogLookupLayer {
+  byPathAndName: Map<string, CatalogItem[]>;
+  byCatAndName: Map<string, CatalogItem[]>;
+  byName: Map<string, CatalogItem[]>;
+}
+
+export interface CatalogMatchIndex {
+  active: CatalogLookupLayer;
+  inactive: CatalogLookupLayer;
+}
+
+function makeEmptyLayer(): CatalogLookupLayer {
+  return {
+    byPathAndName: new Map(),
+    byCatAndName: new Map(),
+    byName: new Map(),
+  };
+}
+
+function pushToLayer(layer: CatalogLookupLayer, item: CatalogItem): void {
+  const nameKey = item.item.trim().toLowerCase();
+  if (!nameKey) return;
+  const fullPath = formatCatalogPath(item).toLowerCase();
+  const topCat = item.category.trim().toLowerCase();
+
+  const add = (map: Map<string, CatalogItem[]>, key: string) => {
+    const arr = map.get(key);
+    if (arr) arr.push(item);
+    else map.set(key, [item]);
+  };
+
+  if (fullPath) add(layer.byPathAndName, `${fullPath}|${nameKey}`);
+  if (topCat) add(layer.byCatAndName, `${topCat}|${nameKey}`);
+  add(layer.byName, nameKey);
+}
+
+/**
+ * Builds an active-first lookup index over catalog items for ambiguity-safe donation matching.
+ */
+export function buildCatalogMatchIndex(catalog: CatalogItem[]): CatalogMatchIndex {
+  const active = makeEmptyLayer();
+  const inactive = makeEmptyLayer();
+  for (const item of catalog) {
+    pushToLayer(item.active === false ? inactive : active, item);
+  }
+  return { active, inactive };
+}
+
+function pickUnambiguousCandidate(
+  candidates: CatalogItem[] | undefined,
+  unitFmv?: number | null
+): CatalogItem | null {
+  if (!candidates || candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
+  if (unitFmv !== null && unitFmv !== undefined && Number.isFinite(unitFmv)) {
+    const target = round2(unitFmv);
+    const fmvMatches = candidates.filter(
+      (c) => round2(c.effectiveHigh) === target || round2(c.effectiveMedium) === target
+    );
+    if (fmvMatches.length === 1) return fmvMatches[0];
+  }
+  return null;
+}
+
+/**
+ * Matches a donation row back to its CatalogItem without overwriting removed qualified paths,
+ * hijacking custom items, letting inactive rows override active ones, or guessing on ambiguity.
+ */
+export function findCatalogMatchForDonation(
+  index: CatalogMatchIndex,
+  query: {
+    itemName: string;
+    category?: string;
+    unitFmv?: number | null;
+    isCustom?: boolean;
+  }
+): CatalogItem | null {
+  const nameKey = stripFormulaEscape(query.itemName || '').toLowerCase();
+  if (!nameKey) return null;
+  const rawCat = stripFormulaEscape(query.category || '');
+  const rawCatLower = rawCat.toLowerCase();
+
+  const lookup = (selector: (layer: CatalogLookupLayer) => CatalogItem[] | undefined) => {
+    const activeCandidates = selector(index.active);
+    if (activeCandidates && activeCandidates.length > 0) {
+      return pickUnambiguousCandidate(activeCandidates, query.unitFmv);
+    }
+    return pickUnambiguousCandidate(selector(index.inactive), query.unitFmv);
+  };
+
+  if (rawCat.includes('›')) {
+    // Qualified path: match exact full path only; never fall back to a different subcategory.
+    return lookup((l) => l.byPathAndName.get(`${rawCatLower}|${nameKey}`));
+  }
+
+  if (rawCatLower) {
+    // Legacy top-level category (or single-segment category): match within that category.
+    return (
+      lookup((l) => l.byPathAndName.get(`${rawCatLower}|${nameKey}`)) ??
+      lookup((l) => l.byCatAndName.get(`${rawCatLower}|${nameKey}`))
+    );
+  }
+
+  if (query.isCustom) return null;
+  return lookup((l) => l.byName.get(nameKey));
 }
 
 function finalizeNode(node: CatalogTreeNode): number {

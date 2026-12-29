@@ -6,7 +6,12 @@ import type {
   GoodsQuality,
   PaymentType,
 } from '../../shared/types';
-import { formatCatalogPath, searchCatalogItems } from '../../shared/catalogTree';
+import {
+  buildCatalogMatchIndex,
+  findCatalogMatchForDonation,
+  formatCatalogPath,
+  searchCatalogItems,
+} from '../../shared/catalogTree';
 import {
   formatReceiptRefs,
   MAX_RECEIPTS_PER_DONATION,
@@ -56,8 +61,21 @@ export function DonationModal({
   onEditFullBasket,
 }: DonationModalProps) {
   useScrollLock(true);
+  const initialMatchedCatalog = useMemo(
+    () =>
+      findCatalogMatchForDonation(buildCatalogMatchIndex(catalog), {
+        itemName: initialForm.itemName,
+        category: initialForm.category,
+        unitFmv: parseCurrencyDraft(initialForm.unitFmv),
+        isCustom: initialForm.isCustomItem,
+      }),
+    []
+  );
   const [form, setForm] = useState<DonationFormState>(() => ({
     ...initialForm,
+    category: initialMatchedCatalog
+      ? formatCatalogPath(initialMatchedCatalog)
+      : initialForm.category,
     unitFmv:
       initialForm.unitFmv !== ''
         ? formatCurrencyValue(parseCurrencyDraft(initialForm.unitFmv))
@@ -67,27 +85,9 @@ export function DonationModal({
         ? formatCurrencyValue(parseCurrencyDraft(initialForm.amount))
         : '',
   }));
-  const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(() => {
-    const nameKey = initialForm.itemName.trim().toLowerCase();
-    if (!nameKey) return null;
-    const rawCat = initialForm.category.trim().toLowerCase();
-    const topCat = rawCat.split('›')[0].trim();
-    return (
-      catalog.find(
-        (c) =>
-          c.item.trim().toLowerCase() === nameKey &&
-          formatCatalogPath(c).toLowerCase() === rawCat
-      ) ??
-      catalog.find(
-        (c) =>
-          c.item.trim().toLowerCase() === nameKey &&
-          topCat !== '' &&
-          c.category.trim().toLowerCase() === topCat
-      ) ??
-      catalog.find((c) => c.item.trim().toLowerCase() === nameKey) ??
-      null
-    );
-  });
+  const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(
+    initialMatchedCatalog
+  );
   const [typeaheadOpen, setTypeaheadOpen] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
   const [pendingReceiptText, setPendingReceiptText] = useState('');
@@ -354,7 +354,7 @@ export function DonationModal({
                             {item.item}
                           </div>
                           <div class={`text-[11px] ${ui.textMuted} truncate`}>
-                            {item.path.join(' › ')}
+                            {formatCatalogPath(item)}
                           </div>
                         </div>
                         <div class="text-right tabular-nums shrink-0">
@@ -372,7 +372,7 @@ export function DonationModal({
 
                 {selectedCatalogItem ? (
                   <p class={`text-[11px] ${ui.textAccent} mt-1 font-medium`}>
-                    Matched Valuation Guide: {selectedCatalogItem.path.join(' › ')}
+                    Matched Valuation Guide: {formatCatalogPath(selectedCatalogItem)}
                   </p>
                 ) : (
                   form.isCustomItem &&

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { CatalogItem } from '../../shared/types';
-import { buildCatalogTree, searchCatalogItems } from '../../shared/catalogTree';
+import { buildCatalogTree, formatCatalogPath, searchCatalogItems } from '../../shared/catalogTree';
 import { getGuideTierQuantity, type BasketItem } from '../guideBasket';
 import { findTreeNodeByPath, formatCurrency } from '../state';
 import { ui } from '../ui';
@@ -128,7 +128,7 @@ export function CatalogExplorer({
               </div>
               {showPath && (
                 <div class="text-xs text-slate-500 dark:text-slate-400 truncate">
-                  {item.path.join(' › ')}
+                  {formatCatalogPath(item)}
                 </div>
               )}
             </div>
@@ -176,7 +176,7 @@ export function CatalogExplorer({
           </div>
           {showPath && (
             <div class="text-xs text-slate-500 dark:text-slate-400 truncate">
-              {item.path.join(' › ')}
+              {formatCatalogPath(item)}
             </div>
           )}
         </div>
@@ -257,7 +257,7 @@ export function CatalogExplorer({
       {isSearching ? (
         <div
           class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider}${
-            compact ? ' max-h-[320px] overflow-y-auto overscroll-contain' : ''
+            compact ? ' max-h-[320px] overflow-y-auto overscroll-contain' : ' overflow-hidden'
           }`}
         >
           {searchResults.length === 0 ? (
@@ -354,7 +354,7 @@ export function CatalogExplorer({
           {activeNode.items.length > 0 && (
             <div
               class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider}${
-                compact ? ' max-h-[300px] overflow-y-auto overscroll-contain' : ''
+                compact ? ' max-h-[300px] overflow-y-auto overscroll-contain' : ' overflow-hidden'
               }`}
             >
               {activeNode.items.map((item) => renderItemRow(item, false))}

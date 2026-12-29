@@ -4,7 +4,11 @@ import type {
   DonationRecord,
   GoodsQuality,
 } from '../shared/types';
-import { formatCatalogPath } from '../shared/catalogTree';
+import {
+  buildCatalogMatchIndex,
+  findCatalogMatchForDonation,
+  formatCatalogPath,
+} from '../shared/catalogTree';
 import { round2 } from '../shared/validation';
 import { normalizeYmdDate, todayIsoDate } from './state';
 
@@ -71,30 +75,17 @@ export function loadBasketFromExistingDropOff(
   const first = rows[0];
   const existingBatch = (first.batchId || '').trim();
   const batchId = existingBatch || fallbackBatchId;
-  const catalogByPathAndName = new Map<string, CatalogItem>();
-  const catalogByCatAndName = new Map<string, CatalogItem>();
-  const catalogByLowerName = new Map<string, CatalogItem>();
-  for (const c of catalog) {
-    const nameKey = c.item.trim().toLowerCase();
-    const fullPathKey = `${formatCatalogPath(c).toLowerCase()}|${nameKey}`;
-    const catKey = `${c.category.trim().toLowerCase()}|${nameKey}`;
-    if (!catalogByPathAndName.has(fullPathKey)) catalogByPathAndName.set(fullPathKey, c);
-    if (!catalogByCatAndName.has(catKey)) catalogByCatAndName.set(catKey, c);
-    if (!catalogByLowerName.has(nameKey)) catalogByLowerName.set(nameKey, c);
-  }
+  const matchIndex = buildCatalogMatchIndex(catalog);
 
   const items: BasketItem[] = rows.map((r) => {
-    const nameKey = r.itemName.trim().toLowerCase();
     const rawCat = (r.category || '').trim();
-    const fullPathKey = `${rawCat.toLowerCase()}|${nameKey}`;
-    const topCat = rawCat.split('›')[0].trim().toLowerCase();
-    const catKey = `${topCat}|${nameKey}`;
-    const matched =
-      catalogByPathAndName.get(fullPathKey) ??
-      catalogByCatAndName.get(catKey) ??
-      catalogByLowerName.get(nameKey) ??
-      null;
     const fmv = r.unitFmv ?? 0;
+    const matched = findCatalogMatchForDonation(matchIndex, {
+      itemName: r.itemName,
+      category: rawCat,
+      unitFmv: r.unitFmv,
+      isCustom: rawCat === '' && r.quality === 'Custom' && !r.sourceKey,
+    });
     const quality: GoodsQuality = matched
       ? deriveQualityForCatalogFmv(matched, fmv)
       : 'Custom';

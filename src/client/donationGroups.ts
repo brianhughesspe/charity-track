@@ -1,23 +1,26 @@
 import type { CatalogItem, DonationRecord } from '../shared/types';
-import { formatCatalogPath } from '../shared/catalogTree';
+import { formatCatalogPath, stripFormulaEscape } from '../shared/catalogTree';
 import { round2 } from '../shared/validation';
 import { normalizeYmdDate } from './state';
 
 export interface DonationCatalogLookup {
-  /** Maps "<topCategoryLower>|<itemNameLower>" -> unique full path, or null when ambiguous. */
-  byCatAndName: Map<string, string | null>;
-  /** Maps "<itemNameLower>" -> unique full path, or null when ambiguous. */
-  byName: Map<string, string | null>;
+  /** Active-item maps checked first; inactive maps only consulted when active has no entry. */
+  activeByCatAndName: Map<string, string | null>;
+  activeByName: Map<string, string | null>;
+  inactiveByCatAndName: Map<string, string | null>;
+  inactiveByName: Map<string, string | null>;
 }
 
 /**
- * Builds an ambiguity-safe lookup from catalog items so older donation rows that only stored a
- * top-level category (e.g. "Housekeeping") can display their full path ("Housekeeping › Fans")
- * whenever the match is unambiguous.
+ * Builds an active-first, ambiguity-safe lookup from catalog items so older donation rows that only
+ * stored a top-level category (e.g. "Housekeeping") can display their full path
+ * ("Housekeeping › Fans") whenever the match is unambiguous.
  */
 export function buildDonationCatalogLookup(catalog: CatalogItem[]): DonationCatalogLookup {
-  const byCatAndName = new Map<string, string | null>();
-  const byName = new Map<string, string | null>();
+  const activeByCatAndName = new Map<string, string | null>();
+  const activeByName = new Map<string, string | null>();
+  const inactiveByCatAndName = new Map<string, string | null>();
+  const inactiveByName = new Map<string, string | null>();
 
   const setUnique = (map: Map<string, string | null>, key: string, fullPath: string) => {
     if (!map.has(key)) {
@@ -33,11 +36,16 @@ export function buildDonationCatalogLookup(catalog: CatalogItem[]): DonationCata
     const fullPath = formatCatalogPath(c);
     if (!fullPath) continue;
     const catKey = `${c.category.trim().toLowerCase()}|${nameKey}`;
-    setUnique(byCatAndName, catKey, fullPath);
-    setUnique(byName, nameKey, fullPath);
+    if (c.active === false) {
+      setUnique(inactiveByCatAndName, catKey, fullPath);
+      setUnique(inactiveByName, nameKey, fullPath);
+    } else {
+      setUnique(activeByCatAndName, catKey, fullPath);
+      setUnique(activeByName, nameKey, fullPath);
+    }
   }
 
-  return { byCatAndName, byName };
+  return { activeByCatAndName, activeByName, inactiveByCatAndName, inactiveByName };
 }
 
 /**
@@ -45,32 +53,61 @@ export function buildDonationCatalogLookup(catalog: CatalogItem[]): DonationCata
  * path (contains "›"), returns it as-is; otherwise enriches legacy rows via unambiguous catalog match.
  */
 export function resolveDonationCategoryPath(
-  d: Pick<DonationRecord, 'itemName' | 'category'>,
+  d: Pick<DonationRecord, 'itemName' | 'category'> &
+    Partial<Pick<DonationRecord, 'quality' | 'sourceKey'>>,
   lookup?: DonationCatalogLookup
 ): string {
   const rawCat = (d.category || '').trim();
   if (rawCat.includes('›')) return rawCat;
   if (lookup) {
-    const nameKey = (d.itemName || '').trim().toLowerCase();
+    const nameKey = stripFormulaEscape(d.itemName || '').toLowerCase();
+    const cleanCat = stripFormulaEscape(rawCat).toLowerCase();
     if (nameKey) {
-      if (rawCat) {
-        const catHit = lookup.byCatAndName.get(`${rawCat.toLowerCase()}|${nameKey}`);
-        if (catHit) return catHit;
-      } else {
-        const nameHit = lookup.byName.get(nameKey);
-        if (nameHit) return nameHit;
+      if (cleanCat) {
+        const key = `${cleanCat}|${nameKey}`;
+        if (lookup.activeByCatAndName.has(key)) {
+          return lookup.activeByCatAndName.get(key) || rawCat;
+        }
+        const inactiveHit = lookup.inactiveByCatAndName.get(key);
+        if (inactiveHit) return inactiveHit;
+      } else if (d.quality !== 'Custom' || Boolean(d.sourceKey)) {
+        if (lookup.activeByName.has(nameKey)) {
+          return lookup.activeByName.get(nameKey) || rawCat;
+        }
+        const inactiveHit = lookup.inactiveByName.get(nameKey);
+        if (inactiveHit) return inactiveHit;
       }
     }
   }
   return rawCat;
 }
 
-function singularizeToken(token: string): string {
-  const lower = token.toLowerCase();
-  if (lower.length > 4 && lower.endsWith('ies')) return `${lower.slice(0, -3)}y`;
-  if (lower.length > 3 && /(?:sh|ch|x|s|z)es$/.test(lower)) return lower.slice(0, -2);
-  if (lower.length > 3 && lower.endsWith('s') && !lower.endsWith('ss')) return lower.slice(0, -1);
-  return lower;
+const PREVIEW_STOP_WORDS = new Set(['and', 'for', 'the', 'with', 'misc', 'other', 'etc', 'all']);
+
+function normalizePreviewWord(raw: string): string {
+  const stripped = raw
+    .toLowerCase()
+    .replace(/['’]s$/i, '')
+    .replace(/^['’]+|['’]+$/g, '');
+  if (stripped.length > 4 && stripped.endsWith('ies')) return `${stripped.slice(0, -3)}y`;
+  if (stripped.length > 3 && /(?:sh|ch|x|z|ss)es$/.test(stripped)) return stripped.slice(0, -2);
+  if (
+    stripped.length >= 3 &&
+    stripped.endsWith('s') &&
+    !stripped.endsWith('ss') &&
+    !stripped.endsWith('us') &&
+    !stripped.endsWith('is')
+  ) {
+    return stripped.slice(0, -1);
+  }
+  return stripped;
+}
+
+function tokenizePreviewWords(text: string): string[] {
+  return text
+    .split(/[\s/&,+()-]+/)
+    .map(normalizePreviewWord)
+    .filter((w) => w.length >= 2 && !PREVIEW_STOP_WORDS.has(w));
 }
 
 export function formatDonationPreviewLabel(itemName: string, categoryPath: string): string {
@@ -83,19 +120,10 @@ export function formatDonationPreviewLabel(itemName: string, categoryPath: strin
   if (segments.length < 2) return name;
 
   const deepestSub = segments[segments.length - 1];
-  const nameLower = name.toLowerCase();
-  const subTokens = deepestSub
-    .split(/[\s/&,-]+/)
-    .map((t) => t.replace(/^'+|'+$/g, ''))
-    .filter((t) => t.length >= 3);
+  const nameTokens = new Set(tokenizePreviewWords(name));
+  const subTokens = tokenizePreviewWords(deepestSub);
 
-  const alreadyMentioned =
-    subTokens.length > 0 &&
-    subTokens.some((tok) => {
-      const stem = singularizeToken(tok);
-      return stem.length >= 3 && nameLower.includes(stem);
-    });
-
+  const alreadyMentioned = subTokens.length > 0 && subTokens.some((tok) => nameTokens.has(tok));
   return alreadyMentioned ? name : `${name} (${deepestSub})`;
 }
 

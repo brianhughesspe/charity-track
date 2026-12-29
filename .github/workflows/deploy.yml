@@ -80,5 +80,5 @@ jobs:
           fi
           mkdir -p dist-pages
           cp dist/index.html dist-pages/index.html
-          if [ -f src/client/public/favicon.ico ]; then cp src/client/public/favicon.ico dist-pages/favicon.ico; fi
+          if [ -d src/client/public ]; then cp -r src/client/public/. dist-pages/; fi
           npx --yes wrangler@3 pages deploy dist-pages --project-name=charity-track --branch=main

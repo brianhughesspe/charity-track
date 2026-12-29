@@ -159,11 +159,49 @@ describe('donationGroups 3-layer grouping', () => {
     expect(resolveDonationCategoryPath({ itemName: 'Dress Shirt', category: 'Clothing' }, lookup)).toBe(
       'Clothing'
     );
+    // Inactive archived duplicate does NOT poison active lookup for admins
+    const lookupWithInactive = buildDonationCatalogLookup([
+      ...catalog,
+      {
+        rowIndex: 99, category: 'Housekeeping', sub1: 'Old Fans', sub2: '', sub3: '',
+        path: ['Housekeeping', 'Old Fans'], item: 'Ceiling',
+        highValue: 10, mediumValue: 5, high2025: 10, medium2025: 5,
+        effectiveHigh: 10, effectiveMedium: 5, active: false, lastUpdated: '2024',
+      },
+    ]);
+    expect(
+      resolveDonationCategoryPath({ itemName: 'Ceiling', category: 'Housekeeping' }, lookupWithInactive)
+    ).toBe('Housekeeping › Fans');
+    // Custom item with empty category is NOT hijacked by catalog byName match
+    expect(
+      resolveDonationCategoryPath(
+        { itemName: 'Ceiling', category: '', quality: 'Custom', sourceKey: '' },
+        lookup
+      )
+    ).toBe('');
+    // Legacy imported row with empty category DOES enrich when unambiguous
+    expect(
+      resolveDonationCategoryPath(
+        { itemName: 'Ceiling', category: '', quality: 'High', sourceKey: 'legacy-2025-1' },
+        lookup
+      )
+    ).toBe('Housekeeping › Fans');
 
-    // Preview labels append deepest subcategory unless already mentioned (singularized)
+    // Preview labels handle stop words, short acronyms, possessives, word boundaries, and -se/-ies/-es plurals
     expect(formatDonationPreviewLabel('Ceiling', 'Housekeeping › Fans')).toBe('Ceiling (Fans)');
+    expect(formatDonationPreviewLabel('Infant Blanket', 'Housekeeping › Fans')).toBe('Infant Blanket (Fans)');
+    expect(formatDonationPreviewLabel('Stand', 'Hobbies › Arts and Crafts')).toBe('Stand (Arts and Crafts)');
+    expect(formatDonationPreviewLabel('42 inch TV', 'Electronics › TVs')).toBe('42 inch TV');
+    expect(formatDonationPreviewLabel('CD Player', 'Electronics › CD')).toBe('CD Player');
+    expect(formatDonationPreviewLabel("Men's Shirt", "Clothing › Men's")).toBe("Men's Shirt");
+    expect(formatDonationPreviewLabel('Casual Jacket', 'Accessories › Cases')).toBe('Casual Jacket (Cases)');
+    expect(formatDonationPreviewLabel('Phone Case', 'Accessories › Cases')).toBe('Phone Case');
+    expect(formatDonationPreviewLabel('Battery Pack', 'Electronics › Batteries')).toBe('Battery Pack');
+    expect(formatDonationPreviewLabel('Serving Dish', 'Kitchen › Dishes')).toBe('Serving Dish');
+    expect(formatDonationPreviewLabel('Wine Glass', 'Kitchen › Glasses')).toBe('Wine Glass');
     expect(formatDonationPreviewLabel('Box Fan', 'Housekeeping › Fans')).toBe('Box Fan');
     expect(formatDonationPreviewLabel('Dress Shirt', "Clothing › Men's › Shirts")).toBe('Dress Shirt');
+    expect(formatDonationPreviewLabel('Hardcover', 'Books')).toBe('Hardcover');
 
     const fanRows = [
       makeDon({ donationId: 'f1', itemName: 'Ceiling', category: 'Housekeeping' }),

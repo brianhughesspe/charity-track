@@ -319,9 +319,7 @@ export function DonationsTab({
                       )}
                     </div>
                     {itemPath && (
-                      <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {itemPath}
-                      </div>
+                      <div class={`text-[11px] ${ui.textMuted} truncate`}>{itemPath}</div>
                     )}
                     <div class="text-xs text-slate-500 dark:text-slate-400">
                       {item.quality || 'High'} · Qty {item.quantity ?? 1} ×{' '}
