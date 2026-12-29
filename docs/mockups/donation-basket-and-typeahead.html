@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CharityTrack — Donation Basket, Mobile Hero & Live Typeahead Mockups</title>
+<style>
+  :root {
+    --bg-canvas: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-subtle: #f1f5f9;
+    --bg-subtle-2: #f8fafc;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --emerald: #059669;
+    --emerald-hover: #047857;
+    --emerald-soft: #ecfdf5;
+    --emerald-border: #a7f3d0;
+    --emerald-text: #047857;
+    --sky-soft: #f0f9ff;
+    --sky-text: #0369a1;
+    --sky-border: #bae6fd;
+    --rose: #e11d48;
+    --rose-soft: #fff1f2;
+    --backdrop: rgba(2, 6, 23, 0.62);
+    --shell-bg: #eef2f6;
+  }
+
+  .dark {
+    --bg-canvas: #020617;
+    --bg-surface: #0f172a;
+    --bg-subtle: #1e293b;
+    --bg-subtle-2: rgba(30, 41, 59, 0.6);
+    --border: #1e293b;
+    --border-strong: #334155;
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --emerald: #059669;
+    --emerald-hover: #047857;
+    --emerald-soft: rgba(6, 78, 59, 0.45);
+    --emerald-border: #065f46;
+    --emerald-text: #34d399;
+    --sky-soft: rgba(12, 74, 110, 0.5);
+    --sky-text: #7dd3fc;
+    --sky-border: #075985;
+    --rose: #f43f5e;
+    --rose-soft: rgba(136, 19, 55, 0.4);
+    --backdrop: rgba(2, 6, 23, 0.72);
+    --shell-bg: #0b1120;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--shell-bg);
+    color: var(--text-primary);
+    min-height: 100vh;
+    transition: background 0.2s, color 0.2s;
+  }
+  .tabular { font-variant-numeric: tabular-nums; }
+
+  /* Workbench Header */
+  .wb-header {
+    position: sticky; top: 0; z-index: 40;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 20px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .wb-title { display: flex; align-items: center; gap: 10px; }
+  .wb-title h1 { font-size: 15px; font-weight: 800; letter-spacing: -0.01em; }
+  .wb-title p { font-size: 12px; color: var(--text-muted); }
+  .wb-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .seg {
+    display: inline-flex; background: var(--bg-subtle); padding: 3px; border-radius: 10px; gap: 2px;
+  }
+  .seg button {
+    border: none; background: transparent; color: var(--text-muted);
+    font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 8px; cursor: pointer;
+    transition: all 0.15s;
+  }
+  .seg button.active {
+    background: var(--bg-surface); color: var(--text-primary);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+  }
+
+  /* Layout */
+  .wb-main {
+    max-width: 1280px; margin: 0 auto; padding: 20px;
+    display: grid; grid-template-columns: 390px 1fr; gap: 24px; align-items: start;
+  }
+  @media (max-width: 960px) {
+    .wb-main { grid-template-columns: 1fr; justify-items: center; }
+  }
+
+  /* Phone Simulator Frame */
+  .phone-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .phone-label {
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--text-muted); display: flex; align-items: center; gap: 8px;
+  }
+  .pill-tag {
+    font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    background: var(--emerald-soft); color: var(--emerald-text); border: 1px solid var(--emerald-border);
+  }
+  .phone {
+    width: 390px; height: 780px;
+    border-radius: 36px;
+    border: 8px solid #1e293b;
+    background: var(--bg-canvas);
+    box-shadow: 0 24px 60px rgba(0,0,0,0.22);
+    position: relative;
+    overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  .dark .phone { border-color: #334155; }
+
+  /* App TopBar inside phone */
+  .app-topbar {
+    height: 54px; shrink: 0; flex-shrink: 0;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    z-index: 20;
+  }
+  .app-brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .app-brand span { font-weight: 700; font-size: 15px; letter-spacing: -0.02em; }
+  .app-topbar-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .yr-pill {
+    font-size: 12px; font-weight: 600; padding: 5px 8px; border-radius: 8px;
+    border: 1px solid var(--border-strong); background: var(--bg-subtle-2); color: var(--text-primary);
+  }
+  .top-btn {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 12px; font-weight: 600; padding: 5px 9px; border-radius: 8px;
+    border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-secondary);
+    cursor: pointer; position: relative;
+  }
+  .top-btn.basket-active {
+    background: var(--emerald-soft); border-color: var(--emerald-border); color: var(--emerald-text);
+  }
+  .badge-count {
+    position: absolute; top: -5px; right: -5px;
+    min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px;
+    background: var(--emerald); color: #fff; font-size: 10px; font-weight: 800;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .avatar {
+    width: 32px; height: 32px; border-radius: 999px;
+    background: #0f172a; color: #fff; font-size: 13px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .dark .avatar { background: #334155; }
+
+  /* Phone Scrollable Main */
+  .app-body {
+    flex: 1; overflow-y: auto; padding: 12px 12px 136px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+
+  /* Emerald Mobile Hero (ONLY on Donations tab!) */
+  .hero {
+    border-radius: 16px;
+    background: linear-gradient(135deg, #059669, #047857);
+    color: #fff; padding: 14px;
+    box-shadow: 0 4px 14px rgba(5, 150, 105, 0.25);
+  }
+  .hero-top { display: flex; justify-content: space-between; align-items: center; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #d1fae5; }
+  .hero-val { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; margin: 2px 0 10px; }
+  .hero-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .hero-chip {
+    background: rgba(255,255,255,0.16); border: none; color: #fff;
+    border-radius: 11px; padding: 7px 10px; text-align: left; cursor: pointer;
+  }
+  .hero-chip.active { background: rgba(255,255,255,0.28); box-shadow: 0 0 0 2px #fff; }
+  .hero-chip small { display: block; font-size: 10px; color: #d1fae5; }
+  .hero-chip strong { font-size: 13px; font-weight: 700; }
+
+  /* Cards & Controls */
+  .card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 12px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+  }
+  .subtle-box {
+    background: var(--bg-subtle-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px;
+  }
+  .input, .select {
+    width: 100%; border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface); color: var(--text-primary);
+    font-size: 13px; padding: 8px 11px; outline: none;
+  }
+  .input:focus, .select:focus { border-color: var(--emerald); box-shadow: 0 0 0 2px rgba(16,185,129,0.22); }
+  .label { display: block; font-size: 11px; font-weight: 700; color: var(--text-secondary); margin-bottom: 4px; }
+  .btn-primary {
+    border: none; border-radius: 10px; background: var(--emerald); color: #fff;
+    font-size: 13px; font-weight: 700; padding: 8px 14px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .btn-primary:hover { background: var(--emerald-hover); }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-sec {
+    border: 1px solid var(--border-strong); border-radius: 10px;
+    background: var(--bg-surface); color: var(--text-secondary);
+    font-size: 12px; font-weight: 600; padding: 7px 11px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  }
+  .btn-add {
+    border: 1px solid var(--emerald-border); border-radius: 9px;
+    background: var(--emerald-soft); color: var(--emerald-text);
+    font-size: 12px; font-weight: 700; padding: 5px 10px; cursor: pointer;
+    white-space: nowrap; transition: transform 0.1s;
+  }
+  .btn-add:active { transform: scale(0.95); }
+
+  /* Stepper */
+  .stepper {
+    display: inline-flex; align-items: center; gap: 2px;
+    background: var(--emerald-soft); border: 1px solid var(--emerald-border);
+    border-radius: 9px; padding: 2px;
+  }
+  .stepper button {
+    width: 24px; height: 24px; border: none; border-radius: 7px;
+    background: var(--bg-surface); color: var(--emerald-text);
+    font-size: 14px; font-weight: 800; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .stepper span {
+    min-width: 22px; text-align: center; font-size: 12px; font-weight: 800; color: var(--emerald-text);
+  }
+
+  /* Guide Item Row */
+  .item-list {
+    border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    background: var(--bg-surface);
+  }
+  .item-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 9px 11px; border-bottom: 1px solid var(--border);
+    transition: background 0.12s;
+  }
+  .item-row:last-child { border-bottom: none; }
+  .item-row.in-cart { background: rgba(16, 185, 129, 0.06); }
+  .item-name { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+  .item-cat { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+  .item-price { text-align: right; margin-right: 4px; }
+  .item-hi { font-size: 11px; font-weight: 700; color: var(--emerald-text); }
+  .item-med { font-size: 10px; color: var(--text-muted); }
+
+  /* Category Chips */
+  .cat-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+  .cat-chip {
+    border: 1px solid var(--border-strong); background: var(--bg-surface);
+    color: var(--text-secondary); font-size: 11px; font-weight: 600;
+    padding: 5px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+  }
+  .cat-chip.active {
+    background: var(--emerald-soft); border-color: var(--emerald-border); color: var(--emerald-text);
+  }
+
+  /* Sticky Basket Bar inside phone */
+  .basket-bar {
+    position: absolute; left: 10px; right: 10px; bottom: 64px; z-index: 25;
+    background: #0f172a; color: #fff;
+    border-radius: 14px; padding: 10px 12px;
+    box-shadow: 0 10px 28px rgba(2, 6, 23, 0.35);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    border: 1px solid rgba(255,255,255,0.12);
+    animation: slideUp 0.18s ease-out;
+  }
+  .dark .basket-bar { background: #064e3b; border-color: #10b981; }
+  @keyframes slideUp {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .basket-meta { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .basket-icon-pill {
+    width: 34px; height: 34px; border-radius: 10px;
+    background: rgba(16, 185, 129, 0.22); color: #6ee7b7;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    position: relative;
+  }
+  .basket-text strong { display: block; font-size: 13px; font-weight: 800; }
+  .basket-text small { display: block; font-size: 11px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 165px; }
+  .btn-checkout {
+    border: none; border-radius: 10px; background: #10b981; color: #022c22;
+    font-size: 12px; font-weight: 800; padding: 8px 12px; cursor: pointer; white-space: nowrap;
+  }
+  .btn-checkout:hover { background: #34d399; }
+
+  /* FAB inside phone */
+  .fab {
+    position: absolute; right: 14px; bottom: 68px; z-index: 24;
+    width: 50px; height: 50px; border-radius: 999px; border: none;
+    background: var(--emerald); color: #fff;
+    box-shadow: 0 8px 22px rgba(5, 150, 105, 0.4);
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+    font-size: 22px; font-weight: 400;
+  }
+
+  /* Bottom 3-Tab Nav inside phone */
+  .app-nav {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 56px; z-index: 26;
+    background: var(--bg-surface); border-top: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(3, 1fr);
+  }
+  .nav-btn {
+    border: none; background: transparent; color: var(--text-muted);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    font-size: 10px; font-weight: 700; cursor: pointer; position: relative;
+  }
+  .nav-btn.active { color: var(--emerald-text); }
+
+  /* Modal Overlay inside phone */
+  .modal-overlay {
+    position: absolute; inset: 0; z-index: 50;
+    background: var(--backdrop);
+    display: flex; flex-direction: column;
+  }
+  .modal-sheet {
+    flex: 1; background: var(--bg-surface);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-hdr {
+    padding: 13px 14px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .modal-hdr h3 { font-size: 15px; font-weight: 800; }
+  .modal-bdy { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .modal-ftr {
+    padding: 12px 14px; border-top: 1px solid var(--border);
+    background: var(--bg-surface);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+
+  /* Toast inside phone */
+  .phone-toast {
+    position: absolute; left: 16px; right: 16px; top: 64px; z-index: 60;
+    background: #0f172a; color: #fff; font-size: 12px; font-weight: 600;
+    padding: 9px 12px; border-radius: 10px; text-align: center;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.28);
+  }
+
+  /* Right Column: Option Cards + Interactive Typeahead Demo */
+  .right-col { display: flex; flex-direction: column; gap: 18px; width: 100%; }
+  .option-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 720px) { .option-grid { grid-template-columns: 1fr; } }
+  .opt-card {
+    background: var(--bg-surface); border: 2px solid var(--border); border-radius: 16px;
+    padding: 14px; cursor: pointer; transition: all 0.15s; text-align: left;
+  }
+  .opt-card:hover { border-color: var(--emerald-border); }
+  .opt-card.selected {
+    border-color: var(--emerald);
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14);
+  }
+  .opt-card h3 { font-size: 14px; font-weight: 800; margin: 6px 0 4px; color: var(--text-primary); }
+  .opt-card p { font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
+  .opt-pros { margin-top: 8px; font-size: 11px; color: var(--text-muted); display: flex; flex-direction: column; gap: 3px; }
+  .opt-pros span.pro { color: var(--emerald-text); font-weight: 600; }
+
+  /* Typeahead Playground Card */
+  .playground {
+    background: var(--bg-surface); border: 1px solid var(--border); border-radius: 18px;
+    overflow: hidden; box-shadow: 0 6px 24px rgba(0,0,0,0.06);
+  }
+  .pg-hdr {
+    padding: 14px 18px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--bg-subtle-2);
+  }
+  .pg-hdr h2 { font-size: 14px; font-weight: 800; }
+  .pg-hdr p { font-size: 12px; color: var(--text-muted); }
+  .pg-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+
+  .ta-results {
+    border: 1px solid var(--border-strong); border-radius: 12px; overflow: hidden;
+    max-height: 210px; overflow-y: auto; background: var(--bg-surface);
+    margin-top: 6px; box-shadow: 0 6px 18px rgba(0,0,0,0.08);
+  }
+  .ta-row {
+    width: 100%; border: none; background: transparent; text-align: left;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 12px; border-bottom: 1px solid var(--border); cursor: pointer;
+    color: var(--text-primary);
+  }
+  .ta-row:last-child { border-bottom: none; }
+  .ta-row:hover { background: var(--emerald-soft); }
+  .ta-hint {
+    font-size: 11px; color: var(--text-muted); margin-top: 5px;
+  }
+  .badge-goods {
+    display: inline-block; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    background: var(--sky-soft); color: var(--sky-text); border: 1px solid var(--sky-border);
+  }
+  .badge-cash {
+    display: inline-block; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    background: var(--emerald-soft); color: var(--emerald-text); border: 1px solid var(--emerald-border);
+  }
+  .q-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .q-btn {
+    border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-secondary);
+    border-radius: 8px; padding: 6px 4px; font-size: 11px; font-weight: 700; cursor: pointer;
+  }
+  .q-btn.active { background: var(--emerald-soft); border-color: var(--emerald); color: var(--emerald-text); }
+  .row-3 { display: grid; grid-template-columns: 1.2fr 0.7fr 0.9fr; gap: 8px; }
+  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .link-btn {
+    border: none; background: transparent; color: var(--emerald-text);
+    font-size: 11px; font-weight: 700; cursor: pointer; padding: 0;
+  }
+  .link-btn:hover { text-decoration: underline; }
+  .input-wrap { position: relative; }
+  .clear-x {
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+    border: none; background: transparent; color: var(--text-muted); cursor: pointer;
+    padding: 4px; display: flex; align-items: center;
+  }
+  .don-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 9px 0; border-bottom: 1px solid var(--border);
+  }
+  .don-row:last-child { border-bottom: none; }
+</style>
+</head>
+<body>
+  <header class="wb-header">
+    <div class="wb-title">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+        <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#10b981"/><stop offset="100%" stop-color="#047857"/></linearGradient></defs>
+        <rect width="32" height="32" rx="8" fill="url(#lg)"/>
+        <path d="M16 25.5s-8.5-5.2-8.5-11.2A4.8 4.8 0 0 1 16 11a4.8 4.8 0 0 1 8.5 3.3c0 6-8.5 11.2-8.5 11.2z" fill="#fff"/>
+        <path d="M12.3 16.3l2.5 2.5 5-5.3" fill="none" stroke="#059669" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div>
+        <h1>CharityTrack Interactive Mockup — Donation Basket, Mobile Hero &amp; Live Typeahead</h1>
+        <p>Click inside the live phone simulator (left) and test live Item Description search (right).</p>
+      </div>
+    </div>
+    <div class="wb-controls">
+      <div class="seg" id="optionSeg">
+        <button data-opt="A" class="active">Option A: Storefront + Sticky Bar</button>
+        <button data-opt="B">Option B: Trip Bar + Header Basket</button>
+        <button data-opt="C">Option C: Storefront + Charity Handoff</button>
+      </div>
+      <div class="seg" id="themeSeg">
+        <button data-theme="light" class="active">Light</button>
+        <button data-theme="dark">Dark</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wb-main">
+    <!-- LEFT: Interactive Mobile Phone Simulator -->
+    <div class="phone-wrap">
+      <div class="phone-label">
+        <span>Interactive Mobile Preview (390px)</span>
+        <span class="pill-tag" id="phoneBadge">Option A</span>
+      </div>
+      <div class="phone" id="phoneRoot"></div>
+      <div style="font-size:11px; color:var(--text-muted); text-align:center; max-width:360px;">
+        Try switching tabs (<b>Donations → Charities → Guide</b>) to see the emerald Hero appear <b>only on Donations</b>, then add items &amp; hit <b>Checkout</b>!
+      </div>
+    </div>
+
+    <!-- RIGHT: Option Comparison + Interactive Live Typeahead Donation Modal -->
+    <div class="right-col">
+      <div class="option-grid" id="optionCards">
+        <button class="opt-card selected" data-opt="A">
+          <span class="pill-tag">Recommended</span>
+          <h3>Option A · Storefront + Sticky Checkout Bar</h3>
+          <p>Browse the Valuation Guide cleanly with zero setup form at the top. Tap <b>+ Add</b> (turns into <b>− 1 +</b>) to fill your basket; a dark emerald-accented checkout bar rises at the bottom. Pick Charity, Date &amp; shared Receipt inside Checkout.</p>
+          <div class="opt-pros">
+            <span class="pro">✓ Zero friction before browsing</span>
+            <span class="pro">✓ Cleanest mobile TopBar</span>
+            <span>△ Charity chosen at Checkout</span>
+          </div>
+        </button>
+
+        <button class="opt-card" data-opt="B">
+          <span class="pill-tag" style="background:var(--sky-soft);color:var(--sky-text);border-color:var(--sky-border);">E-Commerce Header</span>
+          <h3>Option B · Trip Header + TopBar Basket Icon</h3>
+          <p>Pick Charity &amp; Date in a compact strip at the top of the Guide, and access your <b>Basket (3)</b> from a global icon in the TopBar from any tab. FAB stays visible everywhere.</p>
+          <div class="opt-pros">
+            <span class="pro">✓ Charity-first visible while picking</span>
+            <span class="pro">✓ Basket reachable from any tab</span>
+            <span>△ Tighter mobile TopBar (icon-only Export)</span>
+          </div>
+        </button>
+
+        <button class="opt-card" data-opt="C">
+          <span class="pill-tag" style="background:var(--sky-soft);color:var(--sky-text);border-color:var(--sky-border);">Hybrid</span>
+          <h3>Option C · Storefront + "Shop for Charity" Entry</h3>
+          <p>Everything in Option A, plus tapping a charity on the <b>Charities</b> tab gives both <b>+ Quick Donate</b> and <b>Build Basket</b> (jumps straight into the Guide with that charity locked in as an active pill at the top).</p>
+          <div class="opt-pros">
+            <span class="pro">✓ Works both Charity-first &amp; Item-first</span>
+            <span class="pro">✓ Clean TopBar + full-width Guide</span>
+            <span>△ Two action buttons on Charity cards</span>
+          </div>
+        </button>
+      </div>
+
+      <!-- Interactive Live Typeahead Add Donation Modal Preview -->
+      <section class="playground">
+        <div class="pg-hdr">
+          <div>
+            <h2>Add Donation Modal — Live Item Description Search (Included in All Options)</h2>
+            <p>Type <b>shirt</b>, <b>table</b>, <b>book</b>, <b>coat</b>, or anything custom — no second search box.</p>
+          </div>
+          <span class="pill-tag">Interactive</span>
+        </div>
+        <div class="pg-body" id="typeaheadDemo"></div>
+      </section>
+    </div>
+  </main>
+
+<script>
+const CATALOG = [
+  { id: 1, item: "Men's Dress Shirt", category: 'Clothing', path: ['Clothing', "Men's"], high: 12, med: 6 },
+  { id: 2, item: "Men's Jeans", category: 'Clothing', path: ['Clothing', "Men's"], high: 15, med: 8 },
+  { id: 3, item: "Women's Winter Coat", category: 'Clothing', path: ['Clothing', "Women's"], high: 40, med: 20 },
+  { id: 4, item: "Children's T-Shirt", category: 'Clothing', path: ['Clothing', "Children's"], high: 5, med: 2.5 },
+  { id: 5, item: 'End Table', category: 'Furniture', path: ['Furniture', 'Living Room'], high: 50, med: 25 },
+  { id: 6, item: 'Coffee Table', category: 'Furniture', path: ['Furniture', 'Living Room'], high: 65, med: 32 },
+  { id: 7, item: 'Hardcover Book', category: 'Books & Media', path: ['Books & Media', 'Books'], high: 3, med: 1.5 },
+  { id: 8, item: 'Paperback Book', category: 'Books & Media', path: ['Books & Media', 'Books'], high: 1.5, med: 0.75 },
+  { id: 9, item: 'Coffee Maker', category: 'Appliances', path: ['Appliances', 'Kitchen'], high: 18, med: 9 },
+  { id: 10, item: 'Blender', category: 'Appliances', path: ['Appliances', 'Kitchen'], high: 20, med: 10 },
+  { id: 11, item: 'Table Lamp', category: 'Household', path: ['Household', 'Lighting'], high: 16, med: 8 },
+  { id: 12, item: 'Bicycle (Adult)', category: 'Sporting Goods', path: ['Sporting Goods', 'Cycling'], high: 85, med: 45 },
+];
+
+const CHARITIES = [
+  { id: 'c1', name: 'Goodwill Industries', ein: '36-2167730', total: 425 },
+  { id: 'c2', name: 'Salvation Army', ein: '36-2167910', total: 210 },
+  { id: 'c3', name: 'Greater Chicago Food Depository', ein: '36-2971864', total: 500 },
+];
+
+const state = {
+  option: 'A',
+  theme: 'light',
+  tab: 'guide', // start on Guide so basket is immediately front & center, easy to tap Donations!
+  guideQuery: '',
+  guideCat: 'All',
+  basket: [
+    { item: CATALOG[0], qty: 3, quality: 'High', fmv: 12, note: '' },
+    { item: CATALOG[4], qty: 1, quality: 'Medium', fmv: 25, note: '' },
+  ],
+  tripCharityId: '',
+  tripDate: '2026-12-28',
+  tripQuality: 'High',
+  tripReceipt: '',
+  checkoutOpen: false,
+  checkoutError: '',
+  heroFilter: 'all',
+  toast: '',
+  donations: [
+    { id: 'd1', charityId: 'c1', date: '2026-11-18', type: 'goods', item: "Women's Winter Coat", qty: 2, total: 80 },
+    { id: 'd2', charityId: 'c3', date: '2026-11-05', type: 'cash', item: 'Card Gift', qty: 1, total: 500 },
+    { id: 'd3', charityId: 'c2', date: '2026-10-12', type: 'goods', item: 'Hardcover Book', qty: 10, total: 30 },
+  ],
+  // Typeahead demo state
+  taCharity: '',
+  taQuery: '',
+  taSelected: null,
+  taQuality: 'High',
+  taQty: '1',
+  taFmv: '',
+  taShowCats: false,
+  taBrowseCat: null,
+};
+
+const fmt = (n) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const basketCount = () => state.basket.reduce((s, r) => s + r.qty, 0);
+const basketTotal = () => state.basket.reduce((s, r) => s + r.qty * r.fmv, 0);
+const charityName = (id) => CHARITIES.find((c) => c.id === id)?.name || '';
+
+function flashToast(msg) {
+  state.toast = msg;
+  renderPhone();
+  setTimeout(() => { if (state.toast === msg) { state.toast = ''; renderPhone(); } }, 2400);
+}
+
+function addToBasket(catItem) {
+  const existing = state.basket.find((b) => b.item.id === catItem.id);
+  if (existing) {
+    existing.qty += 1;
+  } else {
+    const q = state.tripQuality;
+    state.basket.push({
+      item: catItem,
+      qty: 1,
+      quality: q,
+      fmv: q === 'Medium' ? catItem.med : catItem.high,
+      note: '',
+    });
+  }
+  if (state.option === 'B') flashToast(`Added "${catItem.item}" to basket (${basketCount()})`);
+  else renderPhone();
+}
+
+function stepBasket(catId, delta) {
+  const idx = state.basket.findIndex((b) => b.item.id === catId);
+  if (idx < 0) return;
+  state.basket[idx].qty += delta;
+  if (state.basket[idx].qty <= 0) state.basket.splice(idx, 1);
+  renderPhone();
+}
+
+function completeCheckout() {
+  if (!state.tripCharityId) {
+    state.checkoutError = 'Choose a charity for this drop-off before completing checkout.';
+    renderPhone();
+    return;
+  }
+  const n = state.basket.length;
+  state.basket.forEach((b, i) => {
+    state.donations.unshift({
+      id: 'new-' + Date.now() + '-' + i,
+      charityId: state.tripCharityId,
+      date: state.tripDate,
+      type: 'goods',
+      item: b.item.item,
+      qty: b.qty,
+      total: b.qty * b.fmv,
+    });
+  });
+  state.basket = [];
+  state.tripReceipt = '';
+  state.checkoutError = '';
+  state.checkoutOpen = false;
+  state.tab = 'donations';
+  flashToast(`Checked out ${n} donation${n === 1 ? '' : 's'} to ${charityName(state.tripCharityId)}!`);
+}
+
+function renderPhone() {
+  const root = document.getElementById('phoneRoot');
+  const count = basketCount();
+  const total = basketTotal();
+  const goodsTotal = state.donations.filter(d => d.type === 'goods').reduce((s, d) => s + d.total, 0);
+  const cashTotal = state.donations.filter(d => d.type === 'cash').reduce((s, d) => s + d.total, 0);
+  const grandTotal = goodsTotal + cashTotal;
+  const goodsItems = state.donations.filter(d => d.type === 'goods').reduce((s, d) => s + d.qty, 0);
+  const cashCount = state.donations.filter(d => d.type === 'cash').length;
+
+  const cats = ['All', ...Array.from(new Set(CATALOG.map(c => c.category)))];
+  const filteredCatalog = CATALOG.filter((c) => {
+    const q = state.guideQuery.trim().toLowerCase();
+    if (q) return (c.item + ' ' + c.path.join(' ')).toLowerCase().includes(q);
+    return state.guideCat === 'All' || c.category === state.guideCat;
+  });
+
+  const showStickyBar = (state.option === 'A' || state.option === 'C') && state.tab === 'guide' && count > 0;
+  const showFab = !showStickyBar;
+
+  let bodyHtml = '';
+
+  // 1. DONATIONS TAB (Hero ONLY shown here on mobile!)
+  if (state.tab === 'donations') {
+    const visibleDons = state.donations.filter(d => state.heroFilter === 'all' || d.type === state.heroFilter);
+    bodyHtml = `
+      <div class="hero">
+        <div class="hero-top">
+          <span>2026 Total Deductible</span>
+          <span>${state.donations.length} entries</span>
+        </div>
+        <div class="hero-val tabular">${fmt(grandTotal)}</div>
+        <div class="hero-grid">
+          <button class="hero-chip ${state.heroFilter==='goods'?'active':''}" onclick="toggleHero('goods')">
+            <small>Goods (${goodsItems} items)</small>
+            <strong class="tabular">${fmt(goodsTotal)}</strong>
+          </button>
+          <button class="hero-chip ${state.heroFilter==='cash'?'active':''}" onclick="toggleHero('cash')">
+            <small>Cash (${cashCount} gifts)</small>
+            <strong class="tabular">${fmt(cashTotal)}</strong>
+          </button>
+        </div>
+      </div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <strong style="font-size:13px;">Recent Donations</strong>
+          <span style="font-size:11px;color:var(--text-muted);">${state.heroFilter === 'all' ? 'All types' : state.heroFilter.toUpperCase()}</span>
+        </div>
+        ${visibleDons.map(d => `
+          <div class="don-row">
+            <div>
+              <div style="font-size:13px;font-weight:700;">${d.item}${d.type==='goods' && d.qty>1 ? ` × ${d.qty}` : ''}</div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
+                <span class="${d.type==='goods'?'badge-goods':'badge-cash'}">${d.type==='goods'?'Goods':'Cash'}</span>
+                &nbsp;${charityName(d.charityId)} · ${d.date}
+              </div>
+            </div>
+            <strong class="tabular" style="font-size:13px;color:var(--emerald-text);">${fmt(d.total)}</strong>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  // 2. CHARITIES TAB (NO Hero on mobile — full screen space!)
+  if (state.tab === 'charities') {
+    bodyHtml = `
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 2px 0;">
+        <div>
+          <strong style="font-size:15px;">Your Charities</strong>
+          <div style="font-size:11px;color:var(--text-muted);">Mobile Hero hidden here — full screen for your list</div>
+        </div>
+        <button class="btn-primary" style="padding:6px 10px;font-size:12px;" onclick="flashToast('Opens Add Charity modal')">+ New</button>
+      </div>
+      ${CHARITIES.map(c => `
+        <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
+            <div>
+              <div style="font-size:14px;font-weight:700;">${c.name}</div>
+              <div style="font-size:11px;color:var(--text-muted);">EIN ${c.ein}</div>
+            </div>
+            <strong class="tabular" style="font-size:13px;color:var(--emerald-text);">${fmt(c.total)}</strong>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${state.option === 'C' ? `
+              <button class="btn-add" onclick="shopForCharity('${c.id}')">🛒 Build Basket</button>
+              <button class="btn-sec" style="padding:5px 9px;font-size:11px;" onclick="flashToast('Opens Quick Donation for ${c.name}')">+ Quick Donate</button>
+            ` : `
+              <button class="btn-add" onclick="flashToast('Opens Add Donation for ${c.name}')">+ Donate</button>
+              <button class="btn-sec" style="padding:5px 9px;font-size:11px;" onclick="flashToast('Edit ${c.name}')">Edit</button>
+            `}
+          </div>
+        </div>
+      `).join('')}
+    `;
+  }
+
+  // 3. VALUATION GUIDE TAB (NO Hero on mobile — full shopping storefront!)
+  if (state.tab === 'guide') {
+    const activeCharityLabel = charityName(state.tripCharityId);
+    bodyHtml = `
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
+          <div>
+            <strong style="font-size:15px;">Valuation Guide</strong>
+            <div style="font-size:11px;color:var(--text-muted);">Tap <b>+ Add</b> on items to build a donation basket</div>
+          </div>
+          ${state.option === 'C' && activeCharityLabel ? `
+            <span class="pill-tag" style="display:inline-flex;align-items:center;gap:4px;">
+              For: ${activeCharityLabel.split(' ')[0]}
+              <button onclick="clearTripCharity()" style="border:none;background:none;color:inherit;cursor:pointer;font-weight:800;">×</button>
+            </span>
+          ` : ''}
+        </div>
+
+        ${state.option === 'B' ? `
+          <div class="subtle-box" style="display:grid;grid-template-columns:1.3fr 1fr;gap:8px;">
+            <div>
+              <label class="label">Drop-Off Charity</label>
+              <select class="select" style="padding:6px 8px;font-size:12px;" onchange="setTripCharity(this.value)">
+                <option value="">Choose charity…</option>
+                ${CHARITIES.map(c => `<option value="${c.id}" ${state.tripCharityId===c.id?'selected':''}>${c.name}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="label">Date</label>
+              <input type="date" class="input" style="padding:6px 8px;font-size:12px;" value="${state.tripDate}" onchange="state.tripDate=this.value" />
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="input-wrap">
+          <input class="input" style="padding-right:30px;" placeholder="Search items (e.g. shirt, table, book)…"
+            value="${state.guideQuery.replace(/"/g,'&quot;')}"
+            oninput="state.guideQuery=this.value;renderPhone();" />
+          ${state.guideQuery ? `<button class="clear-x" onclick="state.guideQuery='';renderPhone();">✕</button>` : ''}
+        </div>
+
+        ${!state.guideQuery ? `
+          <div class="cat-chips">
+            ${cats.map(cat => `
+              <button class="cat-chip ${state.guideCat===cat?'active':''}" onclick="state.guideCat='${cat}';renderPhone();">${cat}</button>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div class="item-list">
+          ${filteredCatalog.length === 0 ? `
+            <div style="padding:18px;text-align:center;font-size:12px;color:var(--text-muted);">No matching items in guide.</div>
+          ` : filteredCatalog.map(item => {
+            const inCart = state.basket.find(b => b.item.id === item.id);
+            return `
+              <div class="item-row ${inCart ? 'in-cart' : ''}">
+                <div style="min-width:0;flex:1;">
+                  <div class="item-name">${item.item}</div>
+                  <div class="item-cat">${item.path.join(' › ')}</div>
+                </div>
+                <div class="item-price tabular">
+                  <div class="item-hi">Hi ${fmt(item.high)}</div>
+                  <div class="item-med">Med ${fmt(item.med)}</div>
+                </div>
+                ${inCart ? `
+                  <div class="stepper">
+                    <button onclick="stepBasket(${item.id}, -1)" aria-label="Decrease">−</button>
+                    <span class="tabular">${inCart.qty}</span>
+                    <button onclick="stepBasket(${item.id}, 1)" aria-label="Increase">+</button>
+                  </div>
+                ` : `
+                  <button class="btn-add" onclick="addToBasketById(${item.id})">+ Add</button>
+                `}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  // Checkout Modal HTML
+  const checkoutHtml = state.checkoutOpen ? `
+    <div class="modal-overlay">
+      <div class="modal-sheet">
+        <div class="modal-hdr">
+          <div>
+            <h3>Donation Basket Checkout</h3>
+            <div style="font-size:11px;color:var(--text-muted);">${count} item${count===1?'':'s'} · ${state.basket.length} line${state.basket.length===1?'':'s'}</div>
+          </div>
+          <button class="btn-sec" style="padding:5px 8px;" onclick="state.checkoutOpen=false;state.checkoutError='';renderPhone();">✕</button>
+        </div>
+        <div class="modal-bdy">
+          ${state.checkoutError ? `<div style="background:var(--rose-soft);color:var(--rose);padding:8px 10px;border-radius:10px;font-size:12px;font-weight:600;">${state.checkoutError}</div>` : ''}
+
+          <div class="subtle-box" style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.05em;color:var(--emerald-text);">1 · Drop-Off Details</div>
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <label class="label">Charity *</label>
+                <button class="link-btn" onclick="flashToast('Opens + New Charity modal')">+ New Charity</button>
+              </div>
+              <select class="select" onchange="setTripCharity(this.value)">
+                <option value="">Select a charity…</option>
+                ${CHARITIES.map(c => `<option value="${c.id}" ${state.tripCharityId===c.id?'selected':''}>${c.name}</option>`).join('')}
+              </select>
+            </div>
+            <div class="row-2">
+              <div>
+                <label class="label">Donation Date *</label>
+                <input type="date" class="input" value="${state.tripDate}" onchange="state.tripDate=this.value" />
+              </div>
+              <div>
+                <label class="label">Shared Receipt</label>
+                <button class="btn-sec" style="width:100%;padding:8px;" onclick="state.tripReceipt = state.tripReceipt ? '' : 'goodwill_drop_receipt.pdf'; renderPhone();">
+                  ${state.tripReceipt ? '✓ ' + state.tripReceipt.slice(0,12) + '…' : '📎 Attach File'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <span style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-muted);">2 · Basket Items</span>
+              ${state.basket.length > 0 ? `<button class="link-btn" style="color:var(--rose);" onclick="state.basket=[];renderPhone();">Clear all</button>` : ''}
+            </div>
+            ${state.basket.length === 0 ? `
+              <div class="subtle-box" style="text-align:center;padding:20px;font-size:12px;color:var(--text-muted);">Your basket is empty.</div>
+            ` : `
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                ${state.basket.map((b, idx) => `
+                  <div class="card" style="padding:10px;display:flex;flex-direction:column;gap:8px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                      <div>
+                        <div style="font-size:13px;font-weight:700;">${b.item.item}</div>
+                        <div style="font-size:11px;color:var(--text-muted);">${b.item.category}</div>
+                      </div>
+                      <strong class="tabular" style="font-size:13px;color:var(--emerald-text);">${fmt(b.qty * b.fmv)}</strong>
+                    </div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                      <div class="stepper">
+                        <button onclick="stepBasket(${b.item.id}, -1)">−</button>
+                        <span class="tabular">${b.qty}</span>
+                        <button onclick="stepBasket(${b.item.id}, 1)">+</button>
+                      </div>
+                      <div class="q-btns" style="flex:1;min-width:140px;">
+                        ${['High','Medium','Custom'].map(q => `
+                          <button class="q-btn ${b.quality===q?'active':''}" onclick="setBasketQuality(${idx}, '${q}')">${q==='Medium'?'Med':q}</button>
+                        `).join('')}
+                      </div>
+                      <input type="number" step="0.5" class="input tabular" style="width:68px;padding:5px 7px;font-size:12px;"
+                        value="${b.fmv}" onchange="setBasketFmv(${idx}, this.value)" />
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+        <div class="modal-ftr">
+          <div>
+            <div style="font-size:10px;color:var(--text-muted);font-weight:700;text-transform:uppercase;">Basket Total</div>
+            <div class="tabular" style="font-size:17px;font-weight:800;color:var(--emerald-text);">${fmt(total)}</div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn-sec" onclick="state.checkoutOpen=false;state.checkoutError='';renderPhone();">Keep Browsing</button>
+            <button class="btn-primary" ${state.basket.length===0?'disabled':''} onclick="completeCheckout()">
+              Complete (${state.basket.length})
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  ` : '';
+
+  root.innerHTML = `
+    <div class="app-topbar">
+      <div class="app-brand">
+        <svg width="28" height="28" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#059669"/><path d="M16 25.5s-8.5-5.2-8.5-11.2A4.8 4.8 0 0 1 16 11a4.8 4.8 0 0 1 8.5 3.3c0 6-8.5 11.2-8.5 11.2z" fill="#fff"/><path d="M12.3 16.3l2.5 2.5 5-5.3" fill="none" stroke="#059669" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>CharityTrack</span>
+      </div>
+      <div class="app-topbar-right">
+        <span class="yr-pill">2026 ▾</span>
+        ${state.option === 'B' ? `
+          <button class="top-btn ${count > 0 ? 'basket-active' : ''}" onclick="state.checkoutOpen=true;renderPhone();" title="Donation Basket">
+            🛒 ${count > 0 ? `<span class="badge-count tabular">${count}</span>` : ''}
+          </button>
+        ` : `
+          <button class="top-btn" onclick="flashToast('Exports 2026 PDF receipt')">Export</button>
+        `}
+        <div class="avatar">B</div>
+      </div>
+    </div>
+
+    <div class="app-body">${bodyHtml}</div>
+
+    ${showStickyBar ? `
+      <div class="basket-bar">
+        <div class="basket-meta">
+          <div class="basket-icon-pill">
+            🛒
+            <span class="badge-count tabular" style="top:-6px;right:-6px;">${count}</span>
+          </div>
+          <div class="basket-text">
+            <strong class="tabular">${count} item${count===1?'':'s'} · ${fmt(total)}</strong>
+            <small>${charityName(state.tripCharityId) || 'Choose charity at checkout'}</small>
+          </div>
+        </div>
+        <button class="btn-checkout" onclick="state.checkoutOpen=true;renderPhone();">Checkout →</button>
+      </div>
+    ` : ''}
+
+    ${showFab ? `<button class="fab" onclick="flashToast('Speed-Dial: Add Donation / Charity / Bulk')" aria-label="Quick actions">+</button>` : ''}
+
+    <nav class="app-nav">
+      <button class="nav-btn ${state.tab==='donations'?'active':''}" onclick="state.tab='donations';renderPhone();">
+        <span>♥</span><span>Donations</span>
+      </button>
+      <button class="nav-btn ${state.tab==='charities'?'active':''}" onclick="state.tab='charities';renderPhone();">
+        <span>🏛</span><span>Charities</span>
+      </button>
+      <button class="nav-btn ${state.tab==='guide'?'active':''}" onclick="state.tab='guide';renderPhone();">
+        <span>📖</span><span>Guide${count > 0 && state.tab !== 'guide' ? ` (${count})` : ''}</span>
+      </button>
+    </nav>
+
+    ${checkoutHtml}
+    ${state.toast ? `<div class="phone-toast">${state.toast}</div>` : ''}
+  `;
+}
+
+function renderTypeahead() {
+  const host = document.getElementById('typeaheadDemo');
+  const q = state.taQuery.trim().toLowerCase();
+  const matches = q && !state.taSelected
+    ? CATALOG.filter(c => (c.item + ' ' + c.path.join(' ')).toLowerCase().includes(q)).slice(0, 6)
+    : [];
+  const cats = Array.from(new Set(CATALOG.map(c => c.category)));
+  const liveTotal = (Number(state.taQty) || 0) * (Number(state.taFmv) || 0);
+
+  host.innerHTML = `
+    <div class="row-2">
+      <div>
+        <label class="label">Charity *</label>
+        <select class="select" onchange="state.taCharity=this.value">
+          <option value="">Select a charity…</option>
+          ${CHARITIES.map(c => `<option value="${c.id}" ${state.taCharity===c.id?'selected':''}>${c.name}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label class="label">Donation Date *</label>
+        <input type="date" class="input" value="2026-12-28" />
+      </div>
+    </div>
+
+    <div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+        <label class="label" style="margin:0;">Item Description *</label>
+        <button class="link-btn" onclick="state.taShowCats=!state.taShowCats;state.taBrowseCat=null;renderTypeahead();">
+          ${state.taShowCats ? 'Hide categories' : 'Browse categories'}
+        </button>
+      </div>
+      <div class="input-wrap">
+        <input id="taInput" class="input" style="padding-right:32px;"
+          placeholder="Start typing (e.g. dress shirt, end table, book)…"
+          value="${state.taQuery.replace(/"/g,'&quot;')}"
+          oninput="onTaInput(this.value)" />
+        ${state.taQuery ? `<button class="clear-x" onclick="clearTa()">✕</button>` : ''}
+      </div>
+
+      ${matches.length > 0 ? `
+        <div class="ta-results">
+          ${matches.map(m => `
+            <button class="ta-row" onclick="pickTaItem(${m.id})">
+              <div>
+                <div style="font-size:13px;font-weight:700;">${m.item}</div>
+                <div style="font-size:11px;color:var(--text-muted);">${m.path.join(' › ')}</div>
+              </div>
+              <div style="text-align:right;" class="tabular">
+                <div style="font-size:11px;font-weight:700;color:var(--emerald-text);">High ${fmt(m.high)}</div>
+                <div style="font-size:10px;color:var(--text-muted);">Med ${fmt(m.med)}</div>
+              </div>
+            </button>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      ${state.taSelected ? `
+        <div class="ta-hint" style="color:var(--emerald-text);font-weight:600;">
+          ✓ Matched Valuation Guide: ${state.taSelected.path.join(' › ')} (High ${fmt(state.taSelected.high)} / Med ${fmt(state.taSelected.med)})
+        </div>
+      ` : (q ? `
+        <div class="ta-hint">
+          ${matches.length === 0 ? 'No guide match — will save as a custom item and suggest it for the Valuation Guide.' : 'Pick a match above to auto-fill FMV, or keep typing for a custom item.'}
+        </div>
+      ` : '')}
+
+      ${state.taShowCats ? `
+        <div class="subtle-box" style="margin-top:8px;">
+          <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">
+            Category Browser (no duplicate search box)
+            ${state.taBrowseCat ? ` · <button class="link-btn" onclick="state.taBrowseCat=null;renderTypeahead();">← All Categories</button>` : ''}
+          </div>
+          ${!state.taBrowseCat ? `
+            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;">
+              ${cats.map(cat => `
+                <button class="btn-sec" style="justify-content:space-between;" onclick="state.taBrowseCat='${cat}';renderTypeahead();">
+                  <span>${cat}</span>
+                  <span style="font-size:10px;color:var(--text-muted);">${CATALOG.filter(c=>c.category===cat).length}</span>
+                </button>
+              `).join('')}
+            </div>
+          ` : `
+            <div class="item-list">
+              ${CATALOG.filter(c => c.category === state.taBrowseCat).map(m => `
+                <button class="ta-row" onclick="pickTaItem(${m.id})">
+                  <span style="font-size:12px;font-weight:600;">${m.item}</span>
+                  <span class="tabular" style="font-size:11px;font-weight:700;color:var(--emerald-text);">High ${fmt(m.high)}</span>
+                </button>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      ` : ''}
+    </div>
+
+    <div class="row-3">
+      <div>
+        <label class="label">Condition</label>
+        <div class="q-btns">
+          ${['High','Medium','Custom'].map(q => `
+            <button class="q-btn ${state.taQuality===q?'active':''}" onclick="setTaQuality('${q}')">${q==='Medium'?'Med':q}</button>
+          `).join('')}
+        </div>
+      </div>
+      <div>
+        <label class="label">Qty *</label>
+        <input type="number" min="1" class="input tabular" value="${state.taQty}" oninput="state.taQty=this.value;renderTypeahead();" />
+      </div>
+      <div>
+        <label class="label">Unit FMV ($) *</label>
+        <input type="number" step="0.01" class="input tabular" value="${state.taFmv}" placeholder="0.00" oninput="state.taFmv=this.value;renderTypeahead();" />
+      </div>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;border-top:1px solid var(--border);">
+      <div style="font-size:12px;color:var(--text-muted);">Total Value: <strong class="tabular" style="font-size:15px;color:var(--emerald-text);">${fmt(liveTotal)}</strong></div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn-sec" onclick="clearTa()">Reset Demo</button>
+        <button class="btn-primary" onclick="flashToast('Saved single donation!')">Save Donation</button>
+      </div>
+    </div>
+  `;
+}
+
+// Global handlers
+window.toggleHero = (t) => { state.heroFilter = state.heroFilter === t ? 'all' : t; renderPhone(); };
+window.addToBasketById = (id) => { const c = CATALOG.find(x => x.id === id); if (c) addToBasket(c); };
+window.stepBasket = stepBasket;
+window.setTripCharity = (id) => { state.tripCharityId = id; state.checkoutError = ''; renderPhone(); };
+window.clearTripCharity = () => { state.tripCharityId = ''; renderPhone(); };
+window.shopForCharity = (id) => { state.tripCharityId = id; state.tab = 'guide'; flashToast(`Shopping for ${charityName(id)}`); };
+window.setBasketQuality = (idx, q) => {
+  const b = state.basket[idx];
+  b.quality = q;
+  if (q === 'High') b.fmv = b.item.high;
+  if (q === 'Medium') b.fmv = b.item.med;
+  renderPhone();
+};
+window.setBasketFmv = (idx, val) => { state.basket[idx].fmv = Number(val) || 0; state.basket[idx].quality = 'Custom'; renderPhone(); };
+window.completeCheckout = completeCheckout;
+window.flashToast = flashToast;
+
+window.onTaInput = (val) => {
+  state.taQuery = val;
+  state.taSelected = null;
+  renderTypeahead();
+  const el = document.getElementById('taInput');
+  if (el) { el.focus(); el.setSelectionRange(val.length, val.length); }
+};
+window.pickTaItem = (id) => {
+  const item = CATALOG.find(c => c.id === id);
+  if (!item) return;
+  state.taSelected = item;
+  state.taQuery = item.item;
+  state.taShowCats = false;
+  const q = state.taQuality === 'Medium' ? 'Medium' : 'High';
+  state.taQuality = q;
+  state.taFmv = String(q === 'Medium' ? item.med : item.high);
+  renderTypeahead();
+};
+window.setTaQuality = (q) => {
+  state.taQuality = q;
+  if (state.taSelected) {
+    if (q === 'High') state.taFmv = String(state.taSelected.high);
+    if (q === 'Medium') state.taFmv = String(state.taSelected.med);
+  }
+  renderTypeahead();
+};
+window.clearTa = () => {
+  state.taQuery = ''; state.taSelected = null; state.taFmv = ''; state.taQty = '1'; state.taShowCats = false;
+  renderTypeahead();
+};
+
+function setOption(opt) {
+  state.option = opt;
+  document.getElementById('phoneBadge').textContent = 'Option ' + opt;
+  document.querySelectorAll('#optionSeg button').forEach(b => b.classList.toggle('active', b.dataset.opt === opt));
+  document.querySelectorAll('#optionCards .opt-card').forEach(c => c.classList.toggle('selected', c.dataset.opt === opt));
+  renderPhone();
+}
+
+document.querySelectorAll('#optionSeg button, #optionCards .opt-card').forEach(el => {
+  el.addEventListener('click', () => setOption(el.dataset.opt));
+});
+document.querySelectorAll('#themeSeg button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.theme = btn.dataset.theme;
+    document.documentElement.classList.toggle('dark', state.theme === 'dark');
+    document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('active', b.dataset.theme === state.theme));
+  });
+});
+
+renderPhone();
+renderTypeahead();
+</script>
+</body>
+</html>
