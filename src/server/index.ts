@@ -55,9 +55,12 @@ export function doGet(e?: GoogleAppsScript.Events.DoGet): GoogleAppsScript.HTML.
       const redirectHtml = `<!doctype html>
 <html>
 <head><meta charset="utf-8"><title>CharityTrack Sign-In</title></head>
-<body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;color:#334155;">
-  <p>Returning to CharityTrack…</p>
-  <script>window.top.location.replace(${safeTarget});</script>
+<body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f8fafc;color:#0f172a;">
+  <div style="text-align:center;background:#fff;padding:32px;border-radius:16px;border:1px solid #e2e8f0;max-width:360px;">
+    <p style="margin:0 0 16px;font-weight:600;">Signed in to CharityTrack</p>
+    <a href="${target.replace(/"/g, '&quot;')}" target="_top" style="display:inline-block;background:#059669;color:#fff;text-decoration:none;font-weight:600;padding:10px 20px;border-radius:10px;">Continue to CharityTrack →</a>
+  </div>
+  <script>try { window.top.location.replace(${safeTarget}); } catch (e) {}</script>
 </body>
 </html>`;
       return HtmlService.createHtmlOutput(redirectHtml)
@@ -111,6 +114,8 @@ function buildAuthCompletionPage(
 const RPC_DISPATCH: Record<string, (...args: unknown[]) => unknown> = {
   authGetLoginUrl: (nonce, returnUrl) =>
     authGetLoginUrl(String(nonce || ''), String(returnUrl || '')),
+  authExchangeCode: (code, state) =>
+    authExchangeCode(String(code || ''), String(state || '')),
   authGetMe: (token) => authGetMe(String(token || '')),
   catalogGetItems: (token) => catalogGetItems(String(token || '')),
   donationsGetYear: (token, year) => donationsGetYear(String(token || ''), Number(year)),
@@ -181,6 +186,10 @@ export function doPost(
 
 export function authGetLoginUrl(clientNonce?: string, returnUrl?: string) {
   return buildOAuthLoginUrl(clientNonce || '', {}, returnUrl || '');
+}
+
+export function authExchangeCode(code: string, state: string) {
+  return handleOAuthCallback(code, state);
 }
 
 export function authGetMe(token: string) {

@@ -12,6 +12,7 @@ import {
   api,
   consumeAuthError,
   getStoredToken,
+  initialOAuthQuery,
   setStoredToken,
 } from './api';
 import { clientCache } from './cache';
@@ -45,8 +46,16 @@ export function App() {
 
   const [token, setToken] = useState<string>(initialToken);
   const [me, setMe] = useState<AuthMeResponse | null>(cachedMe);
-  const [authLoading, setAuthLoading] = useState<boolean>(Boolean(initialToken && !cachedMe));
-  const [authError, setAuthError] = useState<string>(() => consumeAuthError());
+  const [authLoading, setAuthLoading] = useState<boolean>(
+    Boolean((initialToken && !cachedMe) || (initialOAuthQuery.code && initialOAuthQuery.state))
+  );
+  const [authError, setAuthError] = useState<string>(() =>
+    initialOAuthQuery.error
+      ? initialOAuthQuery.error === 'access_denied'
+        ? 'Google Sign-In was cancelled.'
+        : `Sign-in failed (${initialOAuthQuery.error}).`
+      : consumeAuthError()
+  );
   const [loginUrl, setLoginUrl] = useState<string>('');
   const clientNonceRef = useRef<string>(
     `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
@@ -88,6 +97,34 @@ export function App() {
       ),
     [token]
   );
+
+  // Complete direct OAuth callback on custom domain (charitytrack.hughesplex.uk/?code=...&state=...)
+  useEffect(() => {
+    if (!initialOAuthQuery.code || !initialOAuthQuery.state) return;
+    let cancelled = false;
+    setAuthLoading(true);
+    api
+      .authExchangeCode(initialOAuthQuery.code, initialOAuthQuery.state)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.token) {
+          setStoredToken(res.token);
+          setAuthError('');
+          setToken(res.token);
+        } else {
+          setAuthError(res.errorMessage || 'Google Sign-In failed.');
+          setAuthLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+        setAuthLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Pre-fetch OAuth URL while logged out
   useEffect(() => {

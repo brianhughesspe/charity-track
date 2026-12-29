@@ -106,15 +106,16 @@ export function buildOAuthLoginUrl(
     normalizedReturn && cfg.frontendUrl && normalizedReturn === cfg.frontendUrl
       ? normalizedReturn
       : '';
+  const redirectUri = safeReturnUrl || cfg.appUrl;
   cache.put(
     `${STATE_PREFIX}${state}`,
-    JSON.stringify({ nonce: cleanNonce, returnUrl: safeReturnUrl }),
+    JSON.stringify({ nonce: cleanNonce, returnUrl: safeReturnUrl, redirectUri }),
     STATE_TTL_SEC
   );
 
   const params = [
     `client_id=${encodeURIComponent(cfg.googleClientId)}`,
-    `redirect_uri=${encodeURIComponent(cfg.appUrl)}`,
+    `redirect_uri=${encodeURIComponent(redirectUri)}`,
     `response_type=code`,
     `scope=${encodeURIComponent('openid email profile')}`,
     `state=${encodeURIComponent(state)}`,
@@ -154,18 +155,25 @@ export function handleOAuthCallback(
   const stateKey = `${STATE_PREFIX}${state}`;
   let storedNonce = '';
   let storedReturnUrl = '';
+  let storedRedirectUri = '';
   const stateValid = withScriptLock(
     () => {
       const raw = cache.get(stateKey);
       if (!raw) return false;
       cache.remove(stateKey); // Single-use CSRF nonce
       try {
-        const parsed = JSON.parse(raw) as { nonce?: string; returnUrl?: string };
+        const parsed = JSON.parse(raw) as {
+          nonce?: string;
+          returnUrl?: string;
+          redirectUri?: string;
+        };
         storedNonce = String(parsed.nonce || '');
         storedReturnUrl = String(parsed.returnUrl || '');
+        storedRedirectUri = String(parsed.redirectUri || '');
       } catch {
         storedNonce = '';
         storedReturnUrl = '';
+        storedRedirectUri = '';
       }
       return true;
     },
@@ -193,7 +201,7 @@ export function handleOAuthCallback(
         code,
         client_id: cfg.googleClientId,
         client_secret: cfg.googleClientSecret,
-        redirect_uri: cfg.appUrl,
+        redirect_uri: storedRedirectUri || cfg.appUrl,
         grant_type: 'authorization_code',
       },
     });

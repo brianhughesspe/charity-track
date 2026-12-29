@@ -6,6 +6,7 @@ const GAS_EXPORTS = [
   'doGet',
   'doPost',
   'authGetLoginUrl',
+  'authExchangeCode',
   'authGetMe',
   'catalogGetItems',
   'donationsGetYear',

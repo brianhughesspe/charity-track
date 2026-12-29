@@ -72,6 +72,24 @@ function consumeHashParams(): { token?: string; error?: string } {
   return { token, error };
 }
 
+export function consumeOAuthQueryParams(): { code?: string; state?: string; error?: string } {
+  if (typeof window === 'undefined') return {};
+  const params = new URLSearchParams(window.location.search || '');
+  const code = params.get('code') || undefined;
+  const state = params.get('state') || undefined;
+  const error = params.get('error') || undefined;
+  if (code || state || error) {
+    try {
+      window.history.replaceState({}, '', window.location.pathname);
+    } catch {
+      // ignore
+    }
+  }
+  return { code, state, error };
+}
+
+export const initialOAuthQuery = consumeOAuthQueryParams();
+
 const initialHash = consumeHashParams();
 
 export function getStoredToken(): string {
@@ -148,6 +166,8 @@ export const api = {
     const returnUrl = isGasRuntime() ? '' : window.location.origin;
     return runRpc<{ url: string; state: string }>('authGetLoginUrl', clientNonce, returnUrl);
   },
+  authExchangeCode: (code: string, state: string) =>
+    runRpc<{ ok: boolean; token?: string; errorMessage?: string }>('authExchangeCode', code, state),
   authGetMe: (token: string) => runRpc<AuthMeResponse>('authGetMe', token),
   catalogGetItems: (token: string) => runRpc<CatalogItem[]>('catalogGetItems', token),
   donationsGetYear: (token: string, taxYear: number) =>
