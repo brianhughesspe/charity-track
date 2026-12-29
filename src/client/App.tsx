@@ -1375,6 +1375,7 @@ export function App() {
           token={token}
           basket={basket}
           charities={charities}
+          catalog={catalog}
           pendingReceiptText={basketPendingReceiptText}
           onPendingReceiptTextChange={setBasketPendingReceiptText}
           onUpdateBasket={setBasket}

@@ -12,6 +12,8 @@ import {
   loadBasketFromExistingDropOff,
   previewBulkRowsForBasket,
   removeBasketLine,
+  replaceBasketLineCatalogItem,
+  replaceBasketLineCustomName,
   setBasketLineCondition,
   setBasketLineFmv,
   setBasketLineNotes,
@@ -751,5 +753,57 @@ describe('guideBasket state logic', () => {
     expect(applied.basket.items[0].quantity).toBe(0);
     expect(applied.basket.items[1].quantity).toBe(10000);
     expect(applied.basket.items[2].unitFmv).toBe(0);
+  });
+
+  it('replaces a basket line with a different catalog item or custom name while preserving donationId, qty, and notes', () => {
+    const existingRows: DonationRecord[] = [
+      {
+        donationId: 'd-edit-1', userId: 'u1', taxYear: 2026, charityId: 'c1',
+        donationDate: '2026-12-28', type: 'goods', itemName: SHIRT.item, category: 'Clothing',
+        quality: 'Medium', quantity: 3, unitFmv: SHIRT.effectiveMedium, paymentType: '',
+        receiptRef: '', totalValue: SHIRT.effectiveMedium * 3, notes: 'Bag #2', sourceKey: '',
+        batchId: 'b-edit', createdAt: '', updatedAt: '2026-12-28T10:00:00Z',
+      },
+    ];
+    const b = loadBasketFromExistingDropOff(existingRows, [SHIRT, TABLE], 'fallback');
+    const lineId = b.items[0].lineId;
+
+    // Replace Medium SHIRT with TABLE -> keeps Medium tier, donationId, expectedUpdatedAt, qty, notes
+    const replaced = replaceBasketLineCatalogItem(b, lineId, TABLE);
+    expect(replaced.items[0].lineId).toBe(lineId);
+    expect(replaced.items[0].donationId).toBe('d-edit-1');
+    expect(replaced.items[0].expectedUpdatedAt).toBe('2026-12-28T10:00:00Z');
+    expect(replaced.items[0].quantity).toBe(3);
+    expect(replaced.items[0].notes).toBe('Bag #2');
+    expect(replaced.items[0].catalogItem?.rowIndex).toBe(TABLE.rowIndex);
+    expect(replaced.items[0].itemName).toBe(TABLE.item);
+    expect(replaced.items[0].quality).toBe('Medium');
+    expect(replaced.items[0].unitFmv).toBe(TABLE.effectiveMedium);
+    expect(replaced.items[0].isCustomItem).toBe(false);
+
+    // Switch to custom name -> keeps unitFmv, qty, donationId, notes; clears catalogItem & category
+    const asCustom = replaceBasketLineCustomName(replaced, lineId, '  Handcrafted Oak Table  ');
+    expect(asCustom.items[0].catalogItem).toBeNull();
+    expect(asCustom.items[0].isCustomItem).toBe(true);
+    expect(asCustom.items[0].quality).toBe('Custom');
+    expect(asCustom.items[0].itemName).toBe('Handcrafted Oak Table');
+    expect(asCustom.items[0].category).toBe('');
+    expect(asCustom.items[0].unitFmv).toBe(TABLE.effectiveMedium);
+    expect(asCustom.items[0].donationId).toBe('d-edit-1');
+    expect(asCustom.items[0].quantity).toBe(3);
+    expect(asCustom.items[0].notes).toBe('Bag #2');
+
+    // Blank custom name is a no-op
+    expect(replaceBasketLineCustomName(asCustom, lineId, '   ')).toBe(asCustom);
+
+    // Replacing a Custom line with a catalog item defaults to High FMV and preserves donationId on sync
+    const backToCatalog = replaceBasketLineCatalogItem(asCustom, lineId, SHIRT);
+    expect(backToCatalog.items[0].quality).toBe('High');
+    expect(backToCatalog.items[0].unitFmv).toBe(SHIRT.effectiveHigh);
+    expect(backToCatalog.items[0].isCustomItem).toBe(false);
+    const sync = buildBasketSyncPayload(backToCatalog, 'unused');
+    expect(sync.deleteIds).toEqual([]);
+    expect(sync.inputs[0].donationId).toBe('d-edit-1');
+    expect(sync.inputs[0].itemName).toBe(SHIRT.item);
   });
 });

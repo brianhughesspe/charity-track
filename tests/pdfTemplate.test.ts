@@ -257,4 +257,57 @@ describe('pdfTemplate', () => {
     });
     expect(html).not.toContain('(Receipt:');
   });
+
+  it('starts donation details immediately after totals without outer charity page-break-inside:avoid and uses high-contrast print banners', () => {
+    const html = buildAnnualReceiptHtml({
+      taxYear: 2026,
+      donorName: 'Brian',
+      donorEmail: 'brian@example.com',
+      generatedDate: '2026-12-29',
+      charities: [
+        {
+          charityId: 'c1',
+          userId: 'u1',
+          name: 'Goodwill',
+          address: '3480 Financial Way',
+          ein: '',
+          defaultType: 'both',
+          archived: false,
+          createdAt: '',
+        },
+      ],
+      donations: [
+        {
+          donationId: 'd1',
+          userId: 'u1',
+          taxYear: 2026,
+          charityId: 'c1',
+          donationDate: '2026-12-29',
+          type: 'goods',
+          itemName: 'Hoodie',
+          category: "Men's Clothing",
+          quality: 'High',
+          quantity: 3,
+          unitFmv: 18,
+          paymentType: '',
+          receiptRef: '',
+          totalValue: 54,
+          notes: '',
+          sourceKey: '',
+          batchId: 'b-1',
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+    });
+
+    // Outer charity card must NOT block page breaks (which caused an almost-blank page 1)
+    expect(html).not.toMatch(/<div[^>]*page-break-inside\s*:\s*avoid/i);
+    // Repeated table headers & row-level break guards remain in place
+    expect(html).toContain('display: table-header-group');
+    expect(html).toMatch(/tr\s*\{[^}]*page-break-inside:\s*avoid/i);
+    expect(html).toMatch(/page-break-after:\s*avoid/i);
+    // Header & Grand Total banners must not rely on white text over stripped dark-green backgrounds
+    expect(html).not.toMatch(/background:\s*#1b4332;\s*color:\s*#ffffff/i);
+  });
 });

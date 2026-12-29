@@ -317,6 +317,62 @@ export function setBasketLineNotes(
   };
 }
 
+/**
+ * Replaces a basket line's matched catalog item in place while preserving lineId, donationId,
+ * expectedUpdatedAt, quantity, and notes. Preserves Medium tier if currently Medium; otherwise High.
+ */
+export function replaceBasketLineCatalogItem(
+  state: BasketState,
+  lineId: string,
+  nextCatalogItem: CatalogItem
+): BasketState {
+  return {
+    ...state,
+    items: state.items.map((item) => {
+      if (item.lineId !== lineId) return item;
+      const nextQuality: GoodsQuality = item.quality === 'Medium' ? 'Medium' : 'High';
+      const nextFmv =
+        nextQuality === 'Medium' ? nextCatalogItem.effectiveMedium : nextCatalogItem.effectiveHigh;
+      return {
+        ...item,
+        catalogItem: nextCatalogItem,
+        itemName: nextCatalogItem.item,
+        category: formatCatalogDisplayCategory(nextCatalogItem),
+        quality: nextQuality,
+        unitFmv: nextFmv,
+        isCustomItem: false,
+      };
+    }),
+  };
+}
+
+/**
+ * Converts a basket line to a custom item with a new description while preserving unitFmv,
+ * quantity, donationId, expectedUpdatedAt, and notes. Ignores blank names.
+ */
+export function replaceBasketLineCustomName(
+  state: BasketState,
+  lineId: string,
+  nextName: string
+): BasketState {
+  const trimmed = nextName.trim();
+  if (!trimmed) return state;
+  return {
+    ...state,
+    items: state.items.map((item) => {
+      if (item.lineId !== lineId) return item;
+      return {
+        ...item,
+        catalogItem: null,
+        itemName: trimmed,
+        category: '',
+        quality: 'Custom',
+        isCustomItem: true,
+      };
+    }),
+  };
+}
+
 export function addCustomItemToBasket(
   state: BasketState,
   input: { itemName: string; quantity: number; unitFmv: number; notes?: string }

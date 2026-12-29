@@ -88,7 +88,7 @@ export function buildAnnualReceiptHtml(input: {
           ? ''
           : `
       <div style="margin-top:8px;">
-        <div style="font-size:11px;font-weight:700;color:#1b4332;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:4px;">Cash Contributions</div>
+        <div style="font-size:11px;font-weight:700;color:#1b4332;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:4px;page-break-after:avoid;break-after:avoid;">Cash Contributions</div>
         <table width="100%" cellpadding="5" cellspacing="0" style="border-collapse:collapse;font-size:11px;margin-bottom:8px;">
           <thead>
             <tr style="background:#f1f5f9;border-bottom:1px solid #cbd5e1;text-align:left;">
@@ -125,7 +125,7 @@ export function buildAnnualReceiptHtml(input: {
           ? ''
           : `
       <div style="margin-top:8px;">
-        <div style="font-size:11px;font-weight:700;color:#1b4332;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:4px;">Non-Cash (Goods) Contributions</div>
+        <div style="font-size:11px;font-weight:700;color:#1b4332;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:4px;page-break-after:avoid;break-after:avoid;">Non-Cash (Goods) Contributions</div>
         <table width="100%" cellpadding="5" cellspacing="0" style="border-collapse:collapse;font-size:11px;margin-bottom:8px;">
           <thead>
             <tr style="background:#f1f5f9;border-bottom:1px solid #cbd5e1;text-align:left;">
@@ -165,8 +165,8 @@ export function buildAnnualReceiptHtml(input: {
       </div>`;
 
       return `
-    <div style="margin-bottom:18px;border:1px solid #cbd5e1;border-radius:4px;padding:10px 12px;page-break-inside:avoid;">
-      <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin-bottom:6px;">
+    <div style="margin-bottom:18px;border:1px solid #cbd5e1;border-radius:4px;padding:10px 12px;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin-bottom:6px;page-break-after:avoid;break-after:avoid;">
         <tr>
           <td style="vertical-align:top;">
             <div style="font-size:14px;font-weight:700;color:#0f172a;">${escapeHtml(charity.name)}</div>
@@ -210,17 +210,26 @@ export function buildAnnualReceiptHtml(input: {
       padding: 0;
       font-size: 12px;
       line-height: 1.4;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    thead {
+      display: table-header-group;
+    }
+    tr {
+      page-break-inside: avoid;
+      break-inside: avoid;
     }
   </style>
 </head>
 <body>
-  <table width="100%" cellpadding="12" cellspacing="0" style="border-collapse:collapse;background:#1b4332;color:#ffffff;margin-bottom:14px;">
+  <table width="100%" cellpadding="12" cellspacing="0" style="border-collapse:collapse;background:#ecfdf5;color:#0f172a;border:1px solid #a7f3d0;border-top:3px solid #1b4332;margin-bottom:14px;">
     <tr>
-      <td style="vertical-align:middle;">
-        <div style="font-size:18px;font-weight:700;letter-spacing:0.2px;">CharityTrack — ${input.taxYear} Charitable Contribution Summary</div>
-        <div style="font-size:11px;color:#d8f3dc;margin-top:2px;">Annual Tax Preparation &amp; Deduction Record</div>
+      <td style="vertical-align:middle;background:#ecfdf5;">
+        <div style="font-size:18px;font-weight:700;letter-spacing:0.2px;color:#1b4332;">CharityTrack — ${input.taxYear} Charitable Contribution Summary</div>
+        <div style="font-size:11px;color:#334155;margin-top:2px;">Annual Tax Preparation &amp; Deduction Record</div>
       </td>
-      <td style="vertical-align:middle;text-align:right;font-size:11px;">
+      <td style="vertical-align:middle;text-align:right;font-size:11px;color:#0f172a;background:#ecfdf5;">
         <div><strong>Donor:</strong> ${escapeHtml(input.donorName)}</div>
         <div><strong>Email:</strong> ${escapeHtml(input.donorEmail)}</div>
         <div><strong>Generated:</strong> ${escapeHtml(input.generatedDate)}</div>
@@ -256,10 +265,10 @@ export function buildAnnualReceiptHtml(input: {
   ${emptyHtml}
   ${charitySectionsHtml}
 
-  <table width="100%" cellpadding="8" cellspacing="0" style="border-collapse:collapse;background:#1b4332;color:#ffffff;margin-top:8px;margin-bottom:14px;">
+  <table width="100%" cellpadding="8" cellspacing="0" style="border-collapse:collapse;background:#ecfdf5;color:#1b4332;border:1px solid #a7f3d0;border-top:2px solid #1b4332;margin-top:8px;margin-bottom:14px;page-break-inside:avoid;break-inside:avoid;">
     <tr>
-      <td style="font-size:13px;font-weight:700;">Grand Total (${input.taxYear} Tax Year)</td>
-      <td style="font-size:15px;font-weight:700;text-align:right;">${formatMoney(combinedTotal)}</td>
+      <td style="font-size:13px;font-weight:700;color:#0f172a;background:#ecfdf5;">Grand Total (${input.taxYear} Tax Year)</td>
+      <td style="font-size:15px;font-weight:700;text-align:right;color:#1b4332;background:#ecfdf5;">${formatMoney(combinedTotal)}</td>
     </tr>
   </table>
 

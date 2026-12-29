@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
-import type { CharityRecord, DonationInput } from '../../shared/types';
-import { formatCatalogDisplayCategory } from '../../shared/catalogTree';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { CatalogItem, CharityRecord, DonationInput } from '../../shared/types';
+import { formatCatalogDisplayCategory, searchCatalogItems } from '../../shared/catalogTree';
 import { formatReceiptRefs, MAX_RECEIPTS_PER_DONATION, parseReceiptRefs } from '../../shared/receiptRef';
 import { round2, validateDonationInput } from '../../shared/validation';
 import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
@@ -10,23 +10,28 @@ import {
   deriveQualityForCatalogFmv,
   generateClientBatchId,
   removeBasketLine,
+  replaceBasketLineCatalogItem,
+  replaceBasketLineCustomName,
   setBasketLineCondition,
   setBasketLineFmv,
   setBasketLineNotes,
   stepCheckoutItemQty,
+  type BasketItem,
   type BasketState,
 } from '../guideBasket';
 import { useScrollLock } from '../hooks';
 import { formatCurrency } from '../state';
 import { ui } from '../ui';
+import { CatalogExplorer } from './CatalogExplorer';
 import { CurrencyInput } from './CurrencyInput';
-import { IconBasket, IconClose, IconList, IconPlus, IconTrash } from './Icons';
+import { IconBasket, IconClose, IconEdit, IconList, IconPlus, IconTrash } from './Icons';
 import { ReceiptField } from './ReceiptField';
 
 interface BasketCheckoutModalProps {
   token: string;
   basket: BasketState;
   charities: CharityRecord[];
+  catalog: CatalogItem[];
   pendingReceiptText: string;
   onPendingReceiptTextChange: (next: string) => void;
   onUpdateBasket: (updater: (prev: BasketState) => BasketState) => void;
@@ -41,6 +46,7 @@ export function BasketCheckoutModal({
   token,
   basket,
   charities,
+  catalog,
   pendingReceiptText,
   onPendingReceiptTextChange,
   onUpdateBasket,
@@ -57,6 +63,10 @@ export function BasketCheckoutModal({
   const [confirmDeleteDropOff, setConfirmDeleteDropOff] = useState(false);
   const [addPickerOpen, setAddPickerOpen] = useState(false);
   const addItemsBtnRef = useRef<HTMLButtonElement>(null);
+  const [editingLineId, setEditingLineId] = useState<string | null>(null);
+  const [itemSearchQuery, setItemSearchQuery] = useState('');
+  const [itemShowCategories, setItemShowCategories] = useState(false);
+  const itemSearchInputRef = useRef<HTMLInputElement>(null);
   const [fmvDrafts, setFmvDrafts] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
     for (const it of basket.items) {
@@ -89,6 +99,48 @@ export function BasketCheckoutModal({
   const activeCharities = charities.filter((c) => !c.archived || c.charityId === basket.charityId);
   const totals = computeBasketTotals(basket.items);
 
+  useEffect(() => {
+    if (editingLineId) {
+      itemSearchInputRef.current?.focus();
+    }
+  }, [editingLineId]);
+
+  const itemSearchMatches = useMemo(() => {
+    if (!editingLineId) return [];
+    const q = itemSearchQuery.trim();
+    if (!q) return [];
+    return searchCatalogItems(catalog, q, 15);
+  }, [editingLineId, itemSearchQuery, catalog]);
+
+  const openItemChanger = (item: BasketItem) => {
+    setAddPickerOpen(false);
+    setConfirmClear(false);
+    setEditingLineId(item.lineId);
+    setItemSearchQuery(item.itemName);
+    setItemShowCategories(false);
+  };
+
+  const closeItemChanger = () => {
+    setEditingLineId(null);
+    setItemSearchQuery('');
+    setItemShowCategories(false);
+  };
+
+  const handlePickReplacementItem = (item: BasketItem, picked: CatalogItem) => {
+    const nextQuality = item.quality === 'Medium' ? 'Medium' : 'High';
+    const nextFmv = nextQuality === 'Medium' ? picked.effectiveMedium : picked.effectiveHigh;
+    onUpdateBasket((prev) => replaceBasketLineCatalogItem(prev, item.lineId, picked));
+    setFmvDrafts((prev) => ({ ...prev, [item.lineId]: formatCurrencyValue(nextFmv) }));
+    closeItemChanger();
+  };
+
+  const handleUseCustomName = (item: BasketItem) => {
+    const trimmed = itemSearchQuery.trim();
+    if (!trimmed) return;
+    onUpdateBasket((prev) => replaceBasketLineCustomName(prev, item.lineId, trimmed));
+    closeItemChanger();
+  };
+
   const handleSetCond = (lineId: string, cond: 'High' | 'Medium') => {
     const item = basket.items.find((i) => i.lineId === lineId);
     if (!item?.catalogItem) return;
@@ -107,12 +159,14 @@ export function BasketCheckoutModal({
   const handleClearAll = () => {
     onUpdateBasket((prev) => ({ ...prev, items: [] }));
     setConfirmClear(false);
+    closeItemChanger();
   };
 
   const handleDeleteDropOff = async () => {
     if (!basket.editingBatchId || basket.originalDonationIds.length === 0) return;
     setError('');
     setAddPickerOpen(false);
+    closeItemChanger();
     setSaving(true);
     try {
       await onSyncBasket([], basket.originalDonationIds, basket.editingBatchId);
@@ -183,6 +237,7 @@ export function BasketCheckoutModal({
     }
 
     setAddPickerOpen(false);
+    closeItemChanger();
     setSaving(true);
     try {
       await onSyncBasket(inputs, deleteIds, batchId);
@@ -322,6 +377,7 @@ export function BasketCheckoutModal({
                       disabled={saving}
                       onClick={() => {
                         setAddPickerOpen(false);
+                        closeItemChanger();
                         if (basket.items.length > 1) setConfirmClear(true);
                         else handleClearAll();
                       }}
@@ -339,6 +395,7 @@ export function BasketCheckoutModal({
                   aria-controls={addPickerOpen ? 'basket-add-items-chooser' : undefined}
                   onClick={() => {
                     setConfirmClear(false);
+                    closeItemChanger();
                     setAddPickerOpen((v) => !v);
                   }}
                   class="inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 px-2.5 py-1 text-xs font-semibold transition disabled:opacity-50"
@@ -424,6 +481,7 @@ export function BasketCheckoutModal({
               <div class="space-y-2.5">
                 {basket.items.map((item) => {
                   const isZero = item.quantity === 0;
+                  const isChangingItem = editingLineId === item.lineId;
                   const cat = item.catalogItem;
                   const activeQuality = cat
                     ? deriveQualityForCatalogFmv(cat, item.unitFmv)
@@ -467,9 +525,9 @@ export function BasketCheckoutModal({
                             <div class={`text-[11px] ${ui.textMuted}`}>{displayPath}</div>
                           )}
                         </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
+                        <div class="flex items-center gap-1 shrink-0">
                           <span
-                            class={`text-sm font-bold tabular-nums ${
+                            class={`text-sm font-bold tabular-nums mr-0.5 ${
                               isZero ? ui.textMuted : ui.textAccent
                             }`}
                           >
@@ -477,16 +535,165 @@ export function BasketCheckoutModal({
                           </span>
                           <button
                             type="button"
-                            aria-label={`Remove ${item.itemName}`}
-                            onClick={() =>
-                              onUpdateBasket((prev) => removeBasketLine(prev, item.lineId))
+                            disabled={saving}
+                            aria-label={
+                              isChangingItem
+                                ? `Close item changer for ${item.itemName}`
+                                : `Change ${item.itemName}`
                             }
+                            aria-expanded={isChangingItem}
+                            aria-controls={
+                              isChangingItem ? `basket-change-item-${item.lineId}` : undefined
+                            }
+                            onClick={() =>
+                              isChangingItem ? closeItemChanger() : openItemChanger(item)
+                            }
+                            class={ui.btnGhost}
+                          >
+                            <IconEdit class="w-3.5 h-3.5" />
+                            <span>{isChangingItem ? 'Close' : 'Change'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            aria-label={`Remove ${item.itemName}`}
+                            onClick={() => {
+                              if (isChangingItem) closeItemChanger();
+                              onUpdateBasket((prev) => removeBasketLine(prev, item.lineId));
+                            }}
                             class={ui.btnGhostDanger}
                           >
                             <IconTrash />
                           </button>
                         </div>
                       </div>
+
+                      {isChangingItem && (
+                        <div
+                          id={`basket-change-item-${item.lineId}`}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              closeItemChanger();
+                            }
+                          }}
+                          class={`${ui.surfaceSubtle} p-3 space-y-2.5`}
+                        >
+                          <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                              Change Item
+                            </span>
+                            <div class="flex items-center gap-3">
+                              <button
+                                type="button"
+                                aria-expanded={itemShowCategories}
+                                onClick={() => setItemShowCategories((v) => !v)}
+                                class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                              >
+                                {itemShowCategories ? 'Back to search' : 'Browse categories'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={closeItemChanger}
+                                class="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                              >
+                                Close
+                              </button>
+                            </div>
+                          </div>
+
+                          <div class="relative">
+                            <input
+                              ref={itemSearchInputRef}
+                              type="text"
+                              aria-label="Search Valuation Guide to replace item"
+                              value={itemSearchQuery}
+                              onInput={(e) => {
+                                setItemSearchQuery((e.target as HTMLInputElement).value);
+                                if (itemShowCategories) setItemShowCategories(false);
+                              }}
+                              placeholder="Type an item name (e.g. women's shirt, sofa, toaster)…"
+                              class={`${ui.input} !py-1.5 !text-xs pr-8`}
+                            />
+                            {itemSearchQuery && (
+                              <button
+                                type="button"
+                                aria-label="Clear replacement search"
+                                onClick={() => {
+                                  setItemSearchQuery('');
+                                  itemSearchInputRef.current?.focus();
+                                }}
+                                class="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1"
+                              >
+                                <IconClose class="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          {itemShowCategories ? (
+                            <div class="pt-1">
+                              <CatalogExplorer
+                                items={catalog}
+                                mode="picker"
+                                actionLabel="Select"
+                                compact
+                                hideSearch
+                                onSelectItem={(picked) => handlePickReplacementItem(item, picked)}
+                              />
+                            </div>
+                          ) : (
+                            itemSearchQuery.trim() &&
+                            (itemSearchMatches.length > 0 ? (
+                              <div
+                                class={`rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 ${ui.divider} max-h-56 overflow-y-auto overscroll-contain`}
+                              >
+                                {itemSearchMatches.map((cand) => (
+                                  <button
+                                    key={cand.rowIndex}
+                                    type="button"
+                                    onClick={() => handlePickReplacementItem(item, cand)}
+                                    class="w-full text-left flex items-center justify-between gap-3 px-3 py-2 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/40 transition"
+                                  >
+                                    <div class="min-w-0">
+                                      <div class="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                        {cand.item}
+                                      </div>
+                                      <div class={`text-[11px] ${ui.textMuted} truncate`}>
+                                        {formatCatalogDisplayCategory(cand)}
+                                      </div>
+                                    </div>
+                                    <div class="text-right tabular-nums shrink-0">
+                                      <div class={`text-xs font-semibold ${ui.textAccent}`}>
+                                        Hi {formatCurrency(cand.effectiveHigh)}
+                                      </div>
+                                      <div class={`text-[11px] ${ui.textMuted}`}>
+                                        Med {formatCurrency(cand.effectiveMedium)}
+                                      </div>
+                                    </div>
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <p class={`text-xs ${ui.textMuted}`}>
+                                No Valuation Guide items matched “{itemSearchQuery.trim()}”. Try a
+                                simpler word, tap Browse categories, or use it as a custom item.
+                              </p>
+                            ))
+                          )}
+
+                          {itemSearchQuery.trim() && (
+                            <div class="flex justify-end pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleUseCustomName(item)}
+                                class="text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline"
+                              >
+                                Use “{itemSearchQuery.trim()}” as custom item
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
                         {/* Qty Stepper (clamps at 0 without disappearing) */}
