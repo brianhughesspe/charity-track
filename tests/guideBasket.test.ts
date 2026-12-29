@@ -806,4 +806,68 @@ describe('guideBasket state logic', () => {
     expect(sync.inputs[0].donationId).toBe('d-edit-1');
     expect(sync.inputs[0].itemName).toBe(SHIRT.item);
   });
+
+  it('previews and combines duplicate pasted rows in standalone mode (empty basket) while keeping different FMVs separate', () => {
+    const standaloneRows = [
+      {
+        id: 'bulk-0',
+        selectedItem: SHIRT,
+        itemName: SHIRT.item,
+        category: 'Clothing',
+        quality: 'High' as const,
+        quantity: 2,
+        unitFmv: SHIRT.effectiveHigh,
+      },
+      {
+        id: 'bulk-1',
+        selectedItem: SHIRT,
+        itemName: SHIRT.item,
+        category: 'Clothing',
+        quality: 'High' as const,
+        quantity: 3,
+        unitFmv: SHIRT.effectiveHigh,
+      },
+      {
+        id: 'bulk-2',
+        selectedItem: SHIRT,
+        itemName: SHIRT.item,
+        category: 'Clothing',
+        quality: 'Medium' as const,
+        quantity: 1,
+        unitFmv: SHIRT.effectiveMedium,
+      },
+    ];
+
+    const preview = previewBulkRowsForBasket([], standaloneRows);
+    expect(preview['bulk-0']).toEqual({
+      kind: 'new',
+      previousQty: 0,
+      nextQty: 2,
+      unclampedNextQty: 2,
+      mergedWithEarlierBulkRow: false,
+    });
+    expect(preview['bulk-1']).toEqual({
+      kind: 'new',
+      previousQty: 2,
+      nextQty: 5,
+      unclampedNextQty: 5,
+      mergedWithEarlierBulkRow: true,
+    });
+    expect(preview['bulk-2']).toEqual({
+      kind: 'new',
+      previousQty: 0,
+      nextQty: 1,
+      unclampedNextQty: 1,
+      mergedWithEarlierBulkRow: false,
+    });
+
+    const combined = appendBulkRowsToBasket(createEmptyBasket('2026-12-29'), standaloneRows);
+    expect(combined.addedLines).toBe(2);
+    expect(combined.updatedLines).toBe(0);
+    expect(combined.basket.items).toHaveLength(2);
+    expect(combined.basket.items[0].quantity).toBe(5);
+    expect(combined.basket.items[0].quality).toBe('High');
+    expect(combined.basket.items[1].quantity).toBe(1);
+    expect(combined.basket.items[1].quality).toBe('Medium');
+  });
 });
