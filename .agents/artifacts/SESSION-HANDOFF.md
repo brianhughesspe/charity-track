@@ -1,13 +1,39 @@
 # CharityTrack — Session Handoff
 
 **>> NEXT**
-No open branches, no pending fixes, and no failing tests. Next session starts clean on `main` (`https://charitytrack.hughesplex.uk` live and verified):
-- **Backlog — Valuation Guide Audit, Restructuring & AI Cleanup:**
-  1. **Hierarchy flattening & display labels:** Separate browse/navigation taxonomy from display category/item labels so every item shows clean, meaningful context everywhere (e.g., `Men's Clothing › Dress Shirt`) without overly deep redundant levels.
-  2. **Correctness & staleness audit:** Audit existing items for weird/ambiguous/outdated entries (e.g., `Automotive Accessories › Bra` — likely an old front-end car bra — and wildly outdated Digital Cameras).
-  3. **AI-assisted catalog review:** Run an AI review pass across categories for cleanup, deduplication, modern item additions, and FMV sanity checks.
-- **Other potential next steps:** Testing multi-user onboarding with a second Google account, or annual tax-season enhancements.
-- Key files for context: `CLAUDE.md`, `docs/specs/2026-12-28-donation-basket-and-promotion-design.md`, `docs/style-guide.md`.
+No open local branches, no open PRs, no pending fixes, and `200/200` Vitest tests green. Next session starts clean on `main` (`https://charitytrack.hughesplex.uk` live and verified through `e234445`):
+- **Immediate / optional follow-ups:**
+  1. Address any additional real-world user feedback from Brian's mom/sister using the updated Guide, Bulk Upload, optimistic deletes/saves, and receipt uploads.
+  2. Optional housekeeping: prune the 11 already-merged remote `origin/feat/*` and `origin/fix/*` branches on GitHub (left untouched per policy until Brian asks).
+  3. **Annual / future tooling:** Re-run `npm run audit:catalog -- --mode annual` once per tax year to refresh FMVs and catch stale items; test multi-user onboarding edge cases with another Google account if needed.
+- Key files for context: `CLAUDE.md`, `src/client/writeQueue.ts`, `src/server/receipts.ts`, `src/shared/bulkMatcher.ts`, `docs/style-guide.md`.
+
+---
+
+## 2026-12-29 — Valuation Guide Restructure, Non-Tech UX Overhaul, Bulk Matcher Upgrades, Optimistic Write Queue & Drive v3 REST Receipts
+
+### Shipped & Verified Live (`main` through `e234445`, PRs #1–#11)
+- **Valuation Guide Restructure & Reusable Audit CLI (PR #1 `ad0cb73` + live Sheet restructure `audit-2026-12-29`):**
+  - Added Col N `Display Category`, 3-level browse tree, and reusable annual/restructure catalog audit & backup-first apply CLIs (`npm run audit:catalog`, `npm run apply:catalog`).
+  - Applied the 5-slice audited restructure to the live `Valuation Guide` tab (1,113 active rows, full `Valuation Guide Legacy` backup tab preserved).
+- **Non-Tech-Friendly UX & Donations Flow (PR #2 `e28e3e0`, PR #3 `5ab209a`):**
+  - Forgiving Valuation Guide search (possessives, plural/singular, word order, clear-search / back-to-categories affordance).
+  - Removed the confusing Donations search bar in favor of filters + prominent top **+ Log Donation** button (`Donate Items`, `Donate Cash`, `Paste a List`), matching the extended `+ Donate` FAB; added direct basket Delete with confirmation and total-quantity preview parity.
+- **Bulk Upload Matching, Basket Paste & Auto-Combine (PR #4 `4023888`, PR #5 `dbe3bc6`, PR #6 `619d211`, PR #7 `6116658`, `39465ec`, PR #9 `8dc7ea9`):**
+  - Grouped match dropdown (`Best guess` / `Other guesses`), inline per-row `Search Guide` & `Browse categories`, empty Donations `Paste a List` CTA, and charity pre-selection only when exactly 1 active charity exists.
+  - Upgraded matcher with bidirectional synonyms (`blouse`↔`shirt`, `robe`↔`bathrobe`, `henley`, `polo`, `fleece`, `cami`, etc.), demographic-only match guard (`"women's robe"` → `Bathrobe`), spelled-out leading quantities (`"three men's hoodies"`, `"two dozen mugs"`) with compound guards (`"three piece men's suit"`), `-ie`/`-ies` plurals, and slash-variant scoring (`Sweatshirt / Fleece Pullover` beats `Hoodie`).
+  - Unified `+ Add Items` chooser (`Pick from Valuation Guide` vs `Paste a List`) inside `BasketCheckoutModal`, live merge pills (`Updates qty (2 → 5)` / `Combines (prev → next)`) with `> 10,000` overflow guard across both basket-paste and standalone Bulk Upload.
+- **Inline Basket Item Changer & PDF Layout/Contrast (PR #8 `647e3d8`):**
+  - Added inline **Change** item picker on every `BasketCheckoutModal` line (`replaceBasketLineCatalogItem` / `replaceBasketLineCustomName`).
+  - Removed whitespace-causing outer charity `page-break-inside: avoid` in `pdfTemplate.ts` (added repeating `thead` + `tr` break guards) and upgraded title & Grand Total banners to high-contrast dark-on-light-mint.
+- **Unified Optimistic Saves/Deletes & Serialized Write Queue (PR #10 `8bd92fc`):**
+  - Routed all donation saves and deletes (single cash/item, basket checkout/edit, bulk upload, single & drop-off deletes) through one shared `runOptimisticDonationBatch` + serialized FIFO `DonationWriteQueue` (`maxConcurrent = 1`, 50-row chunking, edit isolation, partial-chunk `BatchWriteError` rollback, ref-counted per-record locks, deferred post-idle `CONFLICT`/`NOT_FOUND` refresh, `temp-charity-*` resolution, `beforeunload` & live-ref PDF export guards, and synchronous modal double-submit guards).
+  - Removed duplicated single-save code and unused `api.donationSave`/`api.donationDelete` client wrappers.
+- **Drive v3 REST Receipts Under `drive.file` Scope (PR #11 `e234445`):**
+  - Replaced `DriveApp` in `src/server/receipts.ts` with `createDriveRestService()` (`UrlFetchApp.fetch` + `ScriptApp.getOAuthToken()`), fixing `DriveApp.createFolder` permission errors with zero scope widening and zero manual OAuth re-authorization.
+  - Added `appProperties` folder tagging/verification (`charityTrackRoot` / `charityTrackUserFolder`), `PropertiesService` root-folder ID caching, binary `multipart/related` uploads, gated Workspace PDF exports, 15 MB pre-download size check, and a `DriveApp` scope tripwire in `tests/appsScriptTripwire.test.ts`.
+  - Confirmed working live by Brian (`200/200` Vitest tests green, deploy run `52614591245` green).
+- **Global rule saved:** Added *"Reuse existing functionality first — minimize slop"* to `C:\Users\Brian\.gemini\config\plugins\claude-skills\rules\claude.md`.
 
 ---
 
