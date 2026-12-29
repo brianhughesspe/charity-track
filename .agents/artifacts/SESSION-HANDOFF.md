@@ -2,8 +2,25 @@
 
 **>> NEXT**
 No open branches, no pending fixes, and no failing tests. Next session starts clean on `main` (`https://charitytrack.hughesplex.uk` live and verified):
-- Start by asking Brian what feature or polish he wants to tackle next (e.g., testing multi-user onboarding with a second Google account, adding a tripwire test forbidding `new URL(` in `src/server` & `src/shared`, or annual tax-season enhancements).
-- Key files for context: `CLAUDE.md`, `docs/specs/2026-12-28-charity-track-design.md`, `docs/style-guide.md`.
+- **Backlog — Restructure & flatten Valuation Guide hierarchy:** Separate browse/navigation taxonomy from display category/item labels so every item shows clean, meaningful context everywhere (e.g., `Men's Clothing › Dress Shirt`) without overly deep redundant levels.
+- **Other potential next steps:** Testing multi-user onboarding with a second Google account, or annual tax-season enhancements.
+- Key files for context: `CLAUDE.md`, `docs/specs/2026-12-28-donation-basket-and-promotion-design.md`, `docs/style-guide.md`.
+
+---
+
+## 2026-12-28 — Donation Basket Storefront, 3-Layer Accordion, Multi-Receipts, Admin Promotion & Standalone PWA
+
+### Shipped & Verified Live (`main` through `108ad2e` + safe-area polish)
+- **Apps Script V8 tripwire (`3f72e92`):** Added `tests/appsScriptTripwire.test.ts` forbidding `new URL(` and `new URLSearchParams(` in `src/server/` and `src/shared/`.
+- **Unified Donation Basket & Guide Storefront (`d08fe03` → `e879781`):**
+  - Replaced the "Add Goods" modal with the Valuation Guide Storefront: direct `+ High $X` / `+ Med $Y` pickers on every Guide row, inline `+ Custom` drawer, sticky Basket Bar (hiding `SpeedDialFab` on Guide when active), and unified `BasketCheckoutModal` for both creating new drop-offs and reopening/editing existing drop-offs under the same `batchId`.
+  - Embedded `$` `CurrencyInput` (auto `.00` on blur), `High | Med` pills (no 3rd `Custom` button), and `0`-qty checkout state (stays dimmed with explicit Trash delete; drops/deletes on save).
+  - Non-destructive Col 19 (`batch_id`) header upgrade, atomic `donationSaveBatch(token, inputs, deleteIds)` under one `ScriptLock`, `\n`-delimited multi-receipts (max 10) with indexed `receiptGetFile`, Drive receipt refcount guard across delete/save/batch, and comma-separated labels in annual PDFs.
+  - 3-Layer Donations Accordion (`Charity Header + Donate` → `Expandable Goods Basket / Standalone Cash` → `Item Breakdown`), mobile Hero card gated to `Donations` tab, slim `DonationModal` (Cash add/edit + single-item Goods edit with live Valuation Guide typeahead & `Edit full basket →`), and 4-level cascading Admin Catalog Promotion (`Category → Sub1 → Sub2 → Sub3`).
+- **Guide Scroll, Full Category Paths & Standalone PWA (`5e4a04b` → `108ad2e` + safe-area polish):**
+  - Removed nested `max-h` scrolling on the full-page Valuation Guide and added bottom clearance above the sticky Basket Bar.
+  - Saved full normalized `Category › Sub1 › …` paths in `donation.category`, displayed them across Checkout and Donations Layer 3 (with active-first, ambiguity-safe legacy lookup), and enriched Layer 2 collapsed previews with `(Subcategory)` via word-tokenized deduplication.
+  - Added standalone PWA `manifest.webmanifest`, `192×192` / `512×512` / maskable PNG icons, dynamic `theme-color` matching `TopBar` (`#0f172a` dark / `#ffffff` light), and `viewport-fit=cover` + `env(safe-area-inset-*)` edge-to-edge header/footer/FAB/modal padding.
 
 ---
 

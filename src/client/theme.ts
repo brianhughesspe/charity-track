@@ -24,4 +24,9 @@ export function applyTheme(mode: ThemeMode): void {
     window.matchMedia?.('(prefers-color-scheme: dark)').matches;
   const isDark = mode === 'dark' || (mode === 'system' && prefersDark);
   document.documentElement.classList.toggle('dark', isDark);
+  const meta =
+    document.getElementById('ct-theme-color') || document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute('content', isDark ? '#0f172a' : '#ffffff');
+  }
 }

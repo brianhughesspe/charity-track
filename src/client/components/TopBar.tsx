@@ -55,11 +55,11 @@ export function TopBar({
   const pendingCount = me.pendingSuggestionsCount ?? 0;
 
   return (
-    <header class="sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
+    <header class="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
       {(syncing || finishing) && (
         <div
           aria-hidden="true"
-          class={`absolute top-0 inset-x-0 h-0.5 bg-emerald-100 dark:bg-emerald-950 overflow-hidden pointer-events-none transition-opacity duration-300 ${
+          class={`absolute top-[env(safe-area-inset-top)] inset-x-0 h-0.5 bg-emerald-100 dark:bg-emerald-950 overflow-hidden pointer-events-none transition-opacity duration-300 ${
             finishing ? 'opacity-0' : 'opacity-100'
           }`}
         >

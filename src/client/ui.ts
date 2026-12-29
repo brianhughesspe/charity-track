@@ -51,7 +51,7 @@ export const ui = {
   modalPanelDialog:
     'w-full bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 max-h-[90dvh] flex flex-col overflow-hidden',
   modalHeader:
-    'shrink-0 flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800',
+    'shrink-0 flex items-center justify-between gap-3 px-4 sm:px-5 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3.5 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800',
   modalBody: 'flex-1 overflow-y-auto overscroll-contain min-h-0 p-4 sm:p-6',
   modalFooter:
     'shrink-0 px-4 sm:px-5 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800',

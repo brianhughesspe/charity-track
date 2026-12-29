@@ -224,7 +224,7 @@ export function ValuationTab({
       </div>
 
       {showStickyBar && (
-        <div class="fixed bottom-[62px] sm:bottom-5 left-3 right-3 sm:left-auto sm:right-6 sm:w-[410px] z-[35] rounded-2xl bg-slate-900 dark:bg-emerald-950 text-white border border-slate-700/80 dark:border-emerald-600 px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-3">
+        <div class="fixed bottom-[calc(62px+env(safe-area-inset-bottom))] sm:bottom-5 left-3 right-3 sm:left-auto sm:right-6 sm:w-[410px] z-[35] rounded-2xl bg-slate-900 dark:bg-emerald-950 text-white border border-slate-700/80 dark:border-emerald-600 px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
             <div class="relative w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
               <IconBasket class="w-4 h-4" />

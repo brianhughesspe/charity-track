@@ -1004,7 +1004,7 @@ export function App() {
   ];
 
   return (
-    <div class={`${ui.page} pb-28 sm:pb-24`}>
+    <div class={`${ui.page} pb-[calc(7rem+env(safe-area-inset-bottom))] sm:pb-24`}>
       <TopBar
         me={me}
         taxYear={activeYear}
@@ -1210,7 +1210,7 @@ export function App() {
       {/* Mobile 3-tab bottom navigation bar (< sm) */}
       <nav
         aria-label="Primary navigation"
-        class="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-3 py-1.5"
+        class="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-3 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]"
       >
         {navItems.map((t) => {
           const Icon = t.icon;
@@ -1365,7 +1365,7 @@ export function App() {
       )}
 
       {toast && (
-        <div class="fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-24 z-[70] rounded-xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-2.5 text-xs font-medium shadow-lg border border-slate-700/60">
+        <div class="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-5 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-24 z-[70] rounded-xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-2.5 text-xs font-medium shadow-lg border border-slate-700/60">
           {toast}
         </div>
       )}
