@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { CharityRecord, DonationRecord, DonationType } from '../../shared/types';
 import { parseReceiptRef } from '../../shared/receiptRef';
 import { formatCurrency, formatDisplayDate, sortCharitiesAlpha } from '../state';
@@ -41,6 +41,14 @@ export function DonationsTab({
     for (const c of charities) m.set(c.charityId, c);
     return m;
   }, [charities]);
+
+  // Prune stale charity IDs if a charity is reconciled or removed
+  useEffect(() => {
+    setSelectedCharityIds((prev) => {
+      const pruned = prev.filter((id) => charityMap.has(id));
+      return pruned.length === prev.length ? prev : pruned;
+    });
+  }, [charityMap]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

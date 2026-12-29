@@ -164,7 +164,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
                 class="max-w-full max-h-full sm:max-h-[75vh] rounded-lg shadow-sm bg-white object-contain"
               />
             ) : (
-              <div class="w-full h-full flex items-center justify-center">
+              <div class="w-full h-full flex flex-col items-center justify-center gap-3">
                 {/* Mobile fallback: avoid third-party cookie Google Sign-In iframe */}
                 <div class={`${ui.card} sm:hidden p-5 max-w-sm w-full text-center space-y-3`}>
                   <div class="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -178,7 +178,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
                         : 'Tap below to open this receipt in a new browser tab.'}
                   </p>
                   {error && (
-                    <p class="text-[11px] font-mono text-rose-600 dark:text-rose-400 break-words bg-rose-50 dark:bg-rose-950/50 rounded-lg px-2.5 py-1.5">
+                    <p class={`${ui.alertError} font-mono text-[11px] text-left max-h-32 overflow-y-auto break-words`}>
                       {error}
                     </p>
                   )}
@@ -191,7 +191,12 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
                     {isDriveUrl ? 'Open in Google Drive ↗' : 'Open Receipt Link ↗'}
                   </a>
                 </div>
-                {/* Desktop iframe fallback */}
+                {/* Desktop iframe fallback (with error notice if Drive streaming failed) */}
+                {error && isDriveUrl && (
+                  <div class={`hidden sm:block w-full ${ui.alertError} font-mono text-[11px] break-words`}>
+                    Inline Drive streaming failed ({error}) — showing Google Drive embed fallback.
+                  </div>
+                )}
                 <iframe
                   src={embedUrl || parsed.raw}
                   title={filename}

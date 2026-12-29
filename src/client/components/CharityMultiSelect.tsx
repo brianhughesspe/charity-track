@@ -8,6 +8,8 @@ interface CharityMultiSelectProps {
   onChange: (ids: string[]) => void;
 }
 
+const LISTBOX_ID = 'charity-filter-listbox';
+
 export function CharityMultiSelect({
   charities,
   selectedIds,
@@ -15,6 +17,7 @@ export function CharityMultiSelect({
 }: CharityMultiSelectProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -24,13 +27,26 @@ export function CharityMultiSelect({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
+    const onFocusOut = (e: FocusEvent) => {
+      const next = e.relatedTarget as Node | null;
+      if (next && containerRef.current && !containerRef.current.contains(next)) {
+        setOpen(false);
+      }
+    };
+    const node = containerRef.current;
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
+    node?.addEventListener('focusout', onFocusOut);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
+      node?.removeEventListener('focusout', onFocusOut);
     };
   }, [open]);
 
@@ -53,10 +69,12 @@ export function CharityMultiSelect({
   return (
     <div ref={containerRef} class="relative w-full sm:flex-1 sm:min-w-[160px]">
       <button
+        ref={triggerRef}
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label="Filter by charities"
+        aria-controls={LISTBOX_ID}
+        aria-label={`Filter by charities: ${triggerLabel}`}
         onClick={() => setOpen((v) => !v)}
         class="w-full flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
       >
@@ -69,35 +87,31 @@ export function CharityMultiSelect({
       </button>
 
       {open && (
-        <div
-          role="listbox"
-          aria-multiselectable="true"
-          class="absolute left-0 right-0 sm:left-auto sm:right-0 sm:w-72 mt-1.5 z-30 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg overflow-hidden"
-        >
+        <div class="absolute left-0 right-0 sm:left-auto sm:right-0 sm:w-72 mt-1.5 z-[45] rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg overflow-hidden">
           <div class="flex items-center justify-between px-3 py-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60">
-            <button
-              type="button"
-              onClick={() => onChange([])}
-              class={`text-xs font-semibold transition ${
-                selectedIds.length === 0
-                  ? 'text-emerald-700 dark:text-emerald-400'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400'
-              }`}
-            >
-              All Charities
-            </button>
+            <span class="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {selectedIds.length === 0
+                ? 'All charities shown'
+                : `${selectedIds.length} selected`}
+            </span>
             {selectedIds.length > 0 && (
               <button
                 type="button"
                 onClick={() => onChange([])}
-                class="text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
               >
-                Clear ({selectedIds.length})
+                Clear
               </button>
             )}
           </div>
 
-          <div class="max-h-64 overflow-y-auto overscroll-contain py-1">
+          <div
+            id={LISTBOX_ID}
+            role="listbox"
+            aria-label="Charities"
+            aria-multiselectable="true"
+            class="max-h-60 overflow-y-auto overscroll-contain py-1"
+          >
             {charities.length === 0 ? (
               <div class="px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400">
                 No charities yet.
@@ -138,7 +152,12 @@ export function CharityMultiSelect({
                         </svg>
                       )}
                     </span>
-                    <span class="truncate">{c.name}</span>
+                    <span class="truncate flex-1">{c.name}</span>
+                    {c.archived && (
+                      <span class="text-[10px] font-normal text-slate-400 dark:text-slate-500 shrink-0">
+                        Archived
+                      </span>
+                    )}
                   </button>
                 );
               })

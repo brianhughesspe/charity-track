@@ -92,9 +92,9 @@ export function CharitiesTab({
                   )}
                 </div>
 
-                <div class="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
                   <span class={ui.textMuted}>{stats.count} entries this year</span>
-                  <div class="flex items-center gap-1">
+                  <div class="flex items-center gap-1 shrink-0">
                     {!c.archived && (
                       <button
                         type="button"

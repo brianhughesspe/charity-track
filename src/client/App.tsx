@@ -728,12 +728,19 @@ export function App() {
             charities={charities}
             donations={yearDonations}
             onAddCharity={() => setCharityModalTarget(null)}
-            onDonateCharity={(c) =>
+            onDonateCharity={(c) => {
+              if (
+                c.charityId.startsWith('temp-charity-') &&
+                !pendingCharityIdsRef.current.has(c.charityId)
+              ) {
+                showToast('Still saving this charity—try again in a moment.');
+                return;
+              }
               openAddDonation({
                 charityId: c.charityId,
                 type: c.defaultType === 'cash' ? 'cash' : 'goods',
-              })
-            }
+              });
+            }}
             onEditCharity={(c) => {
               if (c.charityId.startsWith('temp-charity-')) {
                 showToast('Still saving this charity—try again in a moment.');
