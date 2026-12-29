@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { AuthMeResponse } from '../../shared/types';
 import type { ThemeMode } from '../theme';
 import { ui } from '../ui';
@@ -33,15 +33,43 @@ export function TopBar({
   onSignOut,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const wasSyncingRef = useRef(syncing);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    if (wasSyncingRef.current && !syncing) {
+      setFinishing(true);
+      timer = window.setTimeout(() => setFinishing(false), 350);
+    } else if (syncing) {
+      setFinishing(false);
+    }
+    wasSyncingRef.current = syncing;
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [syncing]);
+
   const initial = (me.user.displayName || me.user.email || 'U').slice(0, 1).toUpperCase();
   const isAdmin = me.user.role === 'admin';
   const pendingCount = me.pendingSuggestionsCount ?? 0;
 
   return (
     <header class="sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
-      {syncing && (
-        <div class="h-0.5 w-full bg-emerald-100 dark:bg-emerald-950 overflow-hidden">
-          <div class="h-full w-1/3 bg-emerald-600 animate-pulse" />
+      {(syncing || finishing) && (
+        <div
+          aria-hidden="true"
+          class={`absolute top-0 inset-x-0 h-0.5 bg-emerald-100 dark:bg-emerald-950 overflow-hidden pointer-events-none transition-opacity duration-300 ${
+            finishing ? 'opacity-0' : 'opacity-100'
+          }`}
+        >
+          <div
+            class={
+              finishing
+                ? 'h-full w-full bg-emerald-600 dark:bg-emerald-400'
+                : 'h-full bg-emerald-600 dark:bg-emerald-400 ct-sync-bar'
+            }
+          />
         </div>
       )}
       <div class="max-w-6xl mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">

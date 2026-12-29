@@ -25,3 +25,17 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes ct-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.ct-sync-bar {
+  width: 30%;
+  animation: ct-indeterminate 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
