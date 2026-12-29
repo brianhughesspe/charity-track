@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { DonationRecord } from '../../shared/types';
 import {
   extractDriveFileIdFromUrl,
-  parseReceiptRef,
+  parseReceiptRefs,
   toDriveEmbedUrl,
 } from '../../shared/receiptRef';
 import { useScrollLock } from '../hooks';
@@ -15,12 +15,19 @@ import { PdfCanvasViewer } from './PdfCanvasViewer';
 interface ReceiptViewerModalProps {
   token: string;
   donation: DonationRecord;
+  receiptIndex?: number;
   onClose: () => void;
 }
 
-export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerModalProps) {
+export function ReceiptViewerModal({
+  token,
+  donation,
+  receiptIndex = 0,
+  onClose,
+}: ReceiptViewerModalProps) {
   useScrollLock(true);
-  const parsed = parseReceiptRef(donation.receiptRef);
+  const refs = parseReceiptRefs(donation.receiptRef);
+  const parsed = refs[receiptIndex] ?? { kind: 'none' as const, raw: '', label: '' };
   const isDriveUrl =
     parsed.kind === 'url' && Boolean(extractDriveFileIdFromUrl(parsed.raw));
   const shouldStreamViaApi = parsed.kind === 'drive' || isDriveUrl;
@@ -50,7 +57,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
     setBlobUrl('');
     setPdfBytes(null);
     api
-      .receiptGetFile(token, donation.donationId)
+      .receiptGetFile(token, donation.donationId, receiptIndex)
       .then((res) => {
         if (!active) return;
         const bin = atob(res.base64Data);
@@ -75,7 +82,7 @@ export function ReceiptViewerModal({ token, donation, onClose }: ReceiptViewerMo
       active = false;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [token, donation.donationId, donation.receiptRef, shouldStreamViaApi]);
+  }, [token, donation.donationId, donation.receiptRef, receiptIndex, shouldStreamViaApi]);
 
   const handleDownload = () => {
     if (!blobUrl) return;

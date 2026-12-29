@@ -108,3 +108,14 @@ export function IconList({ class: cls = 'w-4 h-4' }: IconProps) {
     </svg>
   );
 }
+
+export function IconBasket({ class: cls = 'w-4 h-4' }: IconProps) {
+  return (
+    <svg class={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 10h14l-1.5 9h-11L5 10Z" />
+      <path d="M9 10 11 4" />
+      <path d="M15 10 13 4" />
+      <line x1="3" y1="10" x2="21" y2="10" />
+    </svg>
+  );
+}
