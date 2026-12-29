@@ -3,29 +3,32 @@
 **Date:** 2026-12-28
 **Owner:** Brian (`brian.hughesspe@gmail.com`)
 **Repository:** `charity-track`
-**Approved Visual Reference:** `docs/mockups/donation-basket-and-typeahead.html` (Option A unified into primary goods flow)
+**Approved Visual Reference:** `docs/mockups/donations-3layer-and-editing.html` (and `docs/mockups/donation-basket-and-typeahead.html`)
 
 ---
 
 ## 1. Purpose, Constraints & Success Criteria
 
 ### Purpose
-Replace CharityTrack's fragmented single-item Goods modal + Valuation Guide flow with a single, e-commerce-style **Donation Basket & Checkout** workflow, elevate the Donations tab into a **3-layer accordion** (`Charity → Donation Basket / Cash Gift → Item Breakdown`) with **unique basket IDs** and **multi-receipt support**, reclaim mobile vertical space by restricting the emerald Hero card to the Donations tab, and fix **Admin Panel** custom-item promotion so promoted items are placed cleanly into existing or new Valuation Guide categories and subcategories.
+Replace CharityTrack's fragmented single-item Goods modal + Valuation Guide flow with a single, e-commerce-style **Donation Basket & Checkout** workflow, elevate the Donations tab into a **3-layer accordion** (`Charity → Donation Basket / Cash Gift → Item Breakdown`) with **unique basket IDs** and **multi-receipt support**, add embedded `$` currency inputs with automatic 2-decimal formatting app-wide, reclaim mobile vertical space by restricting the emerald Hero card to the Donations tab, and fix **Admin Panel** custom-item promotion so promoted items are placed cleanly into existing or new Valuation Guide categories and subcategories.
 
 ### Constraints
 - **Zero breaking changes to existing sheet data:** All 157 seeded legacy rows (`2022`–`2026`) and 18 existing single-receipt refs must load, render, edit, view, and export to PDF cleanly with zero manual migration.
 - **Strict multi-user isolation:** Every RPC (`donationSaveBatch`, `receiptGetFile`, `adminResolveSuggestion`) derives `userId` exclusively from the HMAC-SHA256 verified session token (`requireSession` / `requireAdmin`).
 - **Apps Script V8 runtime compatibility:** Zero `new URL(` or `new URLSearchParams(` in `src/server/` or `src/shared/` (pinned by `tests/appsScriptTripwire.test.ts`).
 - **UI & style invariants:** Centralized tokens in `src/client/ui.ts`, Light/Dark/System theme parity, zero `backdrop-blur` on modals, zero `window.confirm`/`window.alert`, custom SVG icons in `Icons.tsx` (pinned by `tests/styleTripwire.test.ts`).
-- **Single-batch persistence:** Basket checkout and basket-level receipt updates write through the existing `donationSaveBatch` endpoint (1 `ScriptLock`, 1 bulk write/update cycle).
+- **Atomic basket persistence:** Creating, editing, adding items to, or removing/zeroing items from a basket executes under **one** `ScriptLock` via `donationSaveBatch(token, inputs, deleteIds)`.
 
 ### Success Criteria
 1. All Goods donations (catalog and custom items) flow through one unified **Valuation Guide Storefront + Donation Basket Checkout** experience reachable from Donations charity headers (`+ Donate`), Charities cards (`+ Donate`), the Speed-Dial FAB (`Add Goods`), or the Guide tab directly.
-2. Two separate drop-offs to the same charity on the same date get distinct `batchId` values, remain separate expandable rows under that charity, and carry their own independent receipt list(s) and totals.
-3. Users can attach **one or more** receipts either during Basket Checkout or after the fact from any Goods Basket header or Cash row, view each receipt individually in `ReceiptViewerModal`, and delete a single item without trashing a Drive receipt still referenced by sibling items.
-4. On mobile (`< sm`), the emerald KPI Hero card renders **only** on the `Donations` tab; `Charities` and `Guide` reclaim full vertical height.
-5. `DonationModal` is slimmed strictly to **Add Cash** and **Edit Donation** (with inline live Item Description typeahead and a category-tree-only browser for Goods edits — no duplicate search input).
-6. Admin Panel **Promote** expands cascading `Category → Sub1 → Sub2 → Sub3` pickers (with `+ New…` inputs and smart default inference) plus editable High/Med FMV and writes all 4 hierarchy levels to `Valuation Guide`.
+2. Users pick **`High`** or **`Med`** directly on each Valuation Guide row (stacked 2-column pills on mobile; single horizontal row with aligned `128px` pills on desktop `sm+`) without needing a header default toggle, and can also adjust `High | Med` or type a custom `$` price per item inside Basket Checkout (no confusing 3rd `Custom` button).
+3. In Basket Checkout, stepping an item down to `0` keeps the row visible (dimmed, `$0.00`, marked *"dropped/removes on save"*), an explicit Trash button deletes immediately, and `0`-qty lines are automatically omitted/deleted on Save.
+4. Every dollar input (`Unit FMV`, Cash `Amount`, Custom Item `Unit FMV`, Admin Promote FMV, `BulkUploadModal` FMV) uses a shared `$` `CurrencyInput` allowing free entry of dollars and cents and auto-formatting to 2 decimal places (`.00`) on blur or preset selection.
+5. Two separate drop-offs to the same charity on the same date get distinct `batchId` values, remain separate expandable Layer 2 cards under that charity, and carry their own independent receipt list(s) and totals.
+6. Tapping **Edit Basket** (or **`+ Receipt`**) on any Layer 2 Goods drop-off reopens the exact same **Basket Checkout** modal preloaded with that drop-off's `batchId`, Charity, Date, Receipts, and all items (with **`+ Add More Items`** back to the Guide and **Delete Entire Drop-Off**), saving changes under the original `batchId` without creating a duplicate basket. Layer 3 rows also keep a quick single-item **Edit Item** modal (with live Valuation Guide typeahead + `"Edit full basket →"` shortcut).
+7. Users can attach **one or more** receipts per donation/basket, view each individually in `ReceiptViewerModal`, and delete a single item without trashing a Drive receipt still referenced by sibling items.
+8. On mobile (`< sm`), the emerald KPI Hero card renders **only** on the `Donations` tab; `Charities` and `Guide` reclaim full vertical height.
+9. Admin Panel **Promote** expands cascading `Category → Sub1 → Sub2 → Sub3` pickers (with `+ New…` inputs and smart default inference) plus `$` High/Med FMV inputs and writes all 4 hierarchy levels to `Valuation Guide`.
 
 ---
 
@@ -36,37 +39,36 @@ Replace CharityTrack's fragmented single-item Goods modal + Valuation Guide flow
 - **Non-destructive schema upgrade in `ensureSchema`:** When an existing sheet already has row 1 headers but fewer columns than `headers.length`, write only the missing trailing header cells (`sheet.getRange(1, existingCols + 1, 1, missing.length).setValues([missing])`). Never overwrite or reorder existing columns.
 - **`DonationRecord` & `DonationInput` (`src/shared/types.ts`):**
   - `DonationRecord.batchId: string` (`''` for legacy rows where Col 19 is missing/empty).
-  - `DonationInput.batchId?: string` (optional; trimmed & sanitized in `validateDonationInput`, max 64 chars, allowed pattern `/^[A-Za-z0-9_-]{1,64}$/` when non-empty).
+  - `DonationInput.batchId?: string` (optional; trimmed in `validateDonationInput`, validated against `/^[A-Za-z0-9_-]{1,64}$/` when non-empty).
 - **Server persistence (`src/server/api.ts`):**
   - `rowToDonation` reads `String(row[18] ?? '').trim()` as `batchId`.
   - `donationToRow` writes `d.batchId || ''` at index 18 (19 columns total).
   - `handleDonationSave` preserves `existing.batchId` on edit unless explicitly updated, and stores `s.batchId || ''` on create.
-  - `handleDonationSaveBatch` preserves `existing.batchId` when `s.batchId === undefined` on edit, updates `batchId` when explicitly provided (used when upgrading a legacy group to a stamped `batchId`), and stores `s.batchId || ''` on create.
+  - `handleDonationSaveBatch(token, inputs, deleteIds?, deps?)`:
+    - Accepts optional `deleteIds: string[]` (up to 50) alongside `inputs: DonationInput[]` (up to 50; allows `inputs.length === 0` when `deleteIds.length > 0`, e.g., deleting an entire drop-off!).
+    - Runs under **one** `withScriptLock`: validates ownership of all updated/deleted `donationId`s (`existing.userId === user.userId`), checks `expectedUpdatedAt` optimistic concurrency on updates, applies updates, appends new rows in one bulk `setValues`, deletes `deleteIds` in **descending sheet row order** so row indices never shift mid-loop, runs custom-item suggestion logging, and finally runs the receipt refcount guard across the post-mutation row snapshot before trashing unreferenced Drive files.
+    - Returns `{ saved: DonationRecord[]; deletedIds: string[] }` (backward-compatible extension of `DonationBatchSaveResult`).
 
 ### 2.2 Multi-Receipt Format (`src/shared/receiptRef.ts`)
-- Multiple receipts are stored in the existing `receipt_ref` column separated by `\n` (newline). `formatDriveReceiptRef` already strips `\r\n` from filenames, so single-receipt values are 100% backward compatible.
+- Multiple receipts are stored in the existing `receipt_ref` column separated by `\n`. `formatDriveReceiptRef` already strips `\r\n` from filenames, so existing single-receipt rows remain 100% compatible.
 - **Cap:** Maximum **10** receipts per donation/basket (`MAX_RECEIPTS_PER_DONATION = 10`).
 - **New pure helpers in `src/shared/receiptRef.ts`:**
-  - `parseReceiptRefs(raw: string | undefined | null): ParsedReceiptRef[]` — splits on `/\r?\n/`, trims, drops empty entries, parses each via `parseReceiptRef`, deduplicates identical `raw` strings while preserving order.
+  - `parseReceiptRefs(raw: string | undefined | null): ParsedReceiptRef[]` — splits on `/\r?\n/`, trims, drops empty lines, parses each via `parseReceiptRef`, deduplicates identical `raw` strings preserving order.
   - `formatReceiptRefs(refs: string[]): string` — trims, drops empty entries, deduplicates preserving order, caps at 10, joins with `'\n'`.
-  - `normalizeReceiptRefsForSheet(raw: string | undefined | null): string` — splits, sanitizes each line through `sanitizeSheetCell`, deduplicates, enforces max 10, joins with `'\n'`.
-  - Keep `parseReceiptRef(raw)` for single-entry parsing (when given a multi-line string, parses the first non-empty line for legacy callers).
+  - Keep `parseReceiptRef(raw)` for single-entry parsing (parses the first non-empty line if given a multi-line string).
 - **Validation (`src/shared/validation.ts`):**
   - `validateDonationInput` splits `input.receiptRef` on `/\r?\n/`, trims non-empty lines, returns a validation error if count > 10, and sanitizes every line individually with `sanitizeSheetCell` before joining with `'\n'`.
 - **Receipt streaming RPC (`api.receiptGetFile` & `handleReceiptGetFile`):**
-  - Signature becomes `receiptGetFile(token: string, donationId: string, receiptIndex = 0)` (backward compatible: omitted `receiptIndex` defaults to `0`).
+  - Signature: `receiptGetFile(token: string, donationId: string, receiptIndex = 0)` (backward compatible: omitted `receiptIndex` defaults to `0`).
   - `handleReceiptGetFile` parses `const refs = parseReceiptRefs(existing.receiptRef)`, validates integer `0 <= idx < refs.length` (throwing `NOT_FOUND` if out of range), and calls `downloadReceiptFromDrive(refs[idx].raw, user, deps.drive)`.
   - `ReceiptViewerModal` accepts `receiptIndex?: number` (default `0`), resolves `parseReceiptRefs(donation.receiptRef)[receiptIndex]`, and displays the selected `drive` or `url` receipt's filename/URL/inline canvas PDF.
 - **Annual Tax PDF (`src/shared/pdfTemplate.ts`):**
   - Display `parseReceiptRefs(d.receiptRef).map((r) => r.label).join(', ') || '—'` in both Cash and Goods tables.
 
 ### 2.3 Server Receipt Refcount Guard (`src/server/api.ts`)
-- Add helper `collectRemovedDriveRefs(oldReceiptRef: string, newReceiptRef: string): string[]` returning every `drive:` entry present in `parseReceiptRefs(oldReceiptRef)` whose `fileId` is no longer present in `parseReceiptRefs(newReceiptRef)`.
-- Add helper `isDriveFileReferencedInRows(rows: unknown[][], userId: string, fileId: string): boolean` scanning remaining `Donations` rows owned by `userId` (after the in-memory table update/delete/append) across all `parseReceiptRefs(row[12])`.
-- Apply in **all three** mutation handlers before calling `trashDriveReceiptBestEffort`:
-  1. `handleDonationDelete`: remove the deleted row from the snapshot, collect all `drive:` refs from `existing.receiptRef`, trash only those where `isDriveFileReferencedInRows === false`.
-  2. `handleDonationSave`: update the row snapshot, collect removed refs via `collectRemovedDriveRefs`, trash only unreferenced ones.
-  3. `handleDonationSaveBatch`: update/append all batch rows into the snapshot first, deduplicate candidate `drive:` refs by `fileId`, and trash only those where `isDriveFileReferencedInRows === false`.
+- `collectRemovedDriveRefs(oldReceiptRef: string, newReceiptRef: string): string[]` returns every `drive:` entry in `parseReceiptRefs(oldReceiptRef)` whose `fileId` is absent from `parseReceiptRefs(newReceiptRef)`.
+- `isDriveFileReferencedInRows(rows: unknown[][], userId: string, fileId: string): boolean` scans remaining `Donations` rows owned by `userId` (after in-memory updates, appends, and deletes) across all `parseReceiptRefs(row[12])`.
+- Enforced across **all three** mutation handlers (`handleDonationDelete`, `handleDonationSave`, `handleDonationSaveBatch`) before `trashDriveReceiptBestEffort`, deduplicating candidate refs by `fileId`.
 
 ### 2.4 Admin Suggestion Promotion Contract (`src/shared/types.ts`, `src/server/api.ts`, `src/server/index.ts`, `src/client/api.ts`)
 - Export `PromoteSuggestionPayload` in `src/shared/types.ts`:
@@ -81,170 +83,143 @@ Replace CharityTrack's fragmented single-item Goods modal + Valuation Guide flow
     mediumValue?: number;
   }
   ```
-- `handleAdminResolveSuggestion` validates non-empty `category` (falling back to `existing.suggestedCategory || 'General'`) and positive finite `highValue`/`mediumValue`, sanitizes `category`, `sub1`, `sub2`, `sub3`, `itemName`, and resolves trailing empty sub-levels using the `Valuation Guide` sheet convention:
-  - `s1 = sub1 || category`
-  - `s2 = sub2 || s1`
-  - `s3 = sub3 || s2`
-  - Appends `[category, s1, s2, s3, itemName, '', '', high, medium, high, medium, true, 'promoted']` and calls `invalidateCatalogCache`.
-  - `normalizeCatalogPath(category, s1, s2, s3)` collapses trailing duplicates cleanly into `[category]`, `[category, sub1]`, `[category, sub1, sub2]`, or `[category, sub1, sub2, sub3]`.
+- `handleAdminResolveSuggestion` validates non-empty `category` (defaulting to `existing.suggestedCategory || 'General'`) and positive finite `highValue`/`mediumValue`, sanitizes all strings, and resolves trailing empty sub-levels using the `Valuation Guide` sheet convention (`s1 = sub1 || category`, `s2 = sub2 || s1`, `s3 = sub3 || s2`), appending `[category, s1, s2, s3, itemName, '', '', high, medium, high, medium, true, 'promoted']` and calling `invalidateCatalogCache`.
 
 ---
 
 ## 3. Client Architecture & User Flows
 
 ### 3.1 Mobile Hero & App Shell (`KpiStrip.tsx`, `SpeedDialFab.tsx`, `App.tsx`)
-- **`KpiStrip.tsx`:** Change root `<section>` class to `isOnDonationsTab ? 'mb-5 sm:mb-6' : 'hidden sm:block sm:mb-6'`. On mobile (`< sm`), the emerald Hero renders exclusively on the `Donations` tab; desktop (`sm+`) renders the 3-card KPI strip on all tabs.
-- **Mobile Bottom Nav (`App.tsx`):** Show `Guide (${basketItemCount})` (or a compact emerald badge pill) on the Guide tab button whenever `basketItemCount > 0` and `activeTab !== 'valuation'`.
-- **`SpeedDialFab.tsx`:**
-  - Actions: **Add Goods (Guide)**, **Add Cash**, **Bulk Add Donations**, **Add Charity**.
-  - Hidden when `activeTab === 'valuation' && basketItemCount > 0` so it never collides with the sticky Basket Checkout bar.
+- **`KpiStrip.tsx`:** Root `<section>` uses `isOnDonationsTab ? 'mb-5 sm:mb-6' : 'hidden sm:block sm:mb-6'`. Mobile (`< sm`) renders the emerald Hero exclusively on `Donations`; desktop (`sm+`) keeps the 3-card KPI strip on all tabs.
+- **Mobile Bottom Nav (`App.tsx`):** Displays `Guide (${basketTotalQty})` on the Guide tab whenever `basketTotalQty > 0` and `activeTab !== 'valuation'`.
+- **`SpeedDialFab.tsx`:** Actions: **Add Goods (Guide)**, **Add Cash**, **Bulk Add Donations**, **Add Charity**. Hidden while `activeTab === 'valuation' && (basket.items.length > 0 || basket.editingBatchId !== null)` so it never overlaps the sticky Basket Checkout bar.
 
-### 3.2 Unified Donation Basket State (`src/client/guideBasket.ts`)
-- Pure TypeScript state & reducer module (fully unit-tested):
+### 3.2 Reusable `$` Currency Input (`src/client/components/CurrencyInput.tsx`)
+- Pure formatting helpers in `src/client/currency.ts` (unit-tested in `tests/currency.test.ts`):
+  - `sanitizeCurrencyDraft(raw: string): string` — strips non-numeric chars except the first decimal point and caps fractional digits to 2.
+  - `formatCurrencyDraftOnBlur(raw: string): string` — formats valid numbers to 2 fixed decimals (`12` → `12.00`, `12.5` → `12.50`, `.75` → `0.75`; empty stays `''`).
+  - `formatCurrencyValue(n: number | null | undefined): string` — returns `n.toFixed(2)` when finite, else `''`.
+- `CurrencyInput` renders an embedded `$` prefix inside a `relative` wrapper (`inputMode="decimal"`, `tabular-nums`, right-aligned or left-padded `pl-7`), allowing free entry of dollars and cents without fighting cursor position and auto-formatting to `.00` on blur.
+- Used across `BasketCheckoutModal` (Unit FMV), `ValuationTab` (Custom Item Unit FMV), `DonationModal` (Goods Unit FMV & Cash Amount), `AdminPanel` (Promote High/Med FMV), and `BulkUploadModal` (Unit FMV).
+
+### 3.3 Unified Donation Basket State (`src/client/guideBasket.ts`)
+- One unified `BasketState` powers **both** creating new drop-offs and editing existing drop-offs:
   ```ts
   export interface BasketItem {
-    key: string; // 'cat:<rowIndex>' or 'custom:<uuid>'
+    lineId: string; // stable unique key (e.g. 'cat:42:High', 'existing:<donationId>', 'custom:<uuid>')
+    donationId?: string; // present for existing saved rows when editing a drop-off
+    expectedUpdatedAt?: string;
     catalogItem: CatalogItem | null;
     itemName: string;
     category: string;
-    quality: GoodsQuality;
-    quantity: number;
+    quality: GoodsQuality; // 'High' | 'Medium' | 'Custom'
+    quantity: number; // >= 0 (0 stays visible in Checkout and is dropped/deleted on save)
     unitFmv: number;
     isCustomItem: boolean;
     notes: string;
   }
 
   export interface BasketState {
+    editingBatchId: string | null; // null = new basket; non-null = reopening an existing drop-off
+    originalDonationIds: string[]; // all saved donationIds originally in the edited drop-off
     charityId: string;
     donationDate: string; // YYYY-MM-DD
-    targetBatchId: string | null; // null = new basket; set when adding items to an existing basket
-    upgradeLegacyDonationIds: string[]; // non-empty when adding items to a legacy batchId === '' group
     receiptRef: string; // '\n'-delimited refs
     items: BasketItem[];
   }
   ```
-- Pure helpers:
+- Pure helpers (unit-tested in `tests/guideBasket.test.ts`):
   - `createEmptyBasket(date?)`
-  - `addCatalogItemToBasket(state, item)` (increments qty if `cat:<rowIndex>` exists, else appends `qty = 1`, `quality = 'High'`, `unitFmv = item.effectiveHigh`)
-  - `addCustomItemToBasket(state, { itemName, quantity, unitFmv, notes? })` (appends `custom:<id>`, `quality = 'Custom'`, `isCustomItem = true`)
-  - `stepBasketItemQty(state, key, delta)` (removes item when qty reaches `<= 0`)
-  - `updateBasketItem(state, key, patch)` (auto-syncs `unitFmv` when switching between `High` and `Medium` on a catalog item; flips `quality = 'Custom'` if user edits `unitFmv` directly to a non-catalog value)
-  - `removeBasketItem(state, key)`
-  - `computeBasketTotals(items)` → `{ lineCount, totalQuantity, totalValue }`
-  - `buildBasketDonationInputs(state, batchId)` → `DonationInput[]` (stamps `batchId = state.targetBatchId || batchId`, `charityId`, `donationDate`, `receiptRef` onto every row)
-  - `checkBasketCharityConflict(state, nextCharityId, nextBatchId)` → `'none' | 'conflict'` (returns `'conflict'` only when `state.items.length > 0` and either an existing `charityId` differs from `nextCharityId` or an existing `targetBatchId` differs from `nextBatchId`).
-- State lives in `App.tsx` so switching tabs or creating `+ New Charity` preserves the in-progress basket. Cleared on sign-out and on successful checkout.
+  - `loadBasketFromExistingDropOff(rows, catalog, fallbackBatchId)` — maps existing `DonationRecord[]` into `BasketState` preserving `donationId`, `expectedUpdatedAt`, `editingBatchId`, `originalDonationIds`, matching `catalogItem` by name when present, and copying `charityId`, `donationDate`, `receiptRef`.
+  - `stepGuideCatalogTier(state, catalogItem, tier: 'High' | 'Medium', delta: 1 | -1)`:
+    - Matches an existing catalog line for `(catalogItem.rowIndex, tier)` (preferring lines matching that exact tier FMV).
+    - On `+1`: increments qty if found, else appends a new line at `tier` (`effectiveHigh` or `effectiveMedium`).
+    - On `-1`: decrements qty to `Math.max(0, qty - 1)`; removes the line on the Guide storefront ONLY if `qty === 0 && !line.donationId` (existing saved rows remain at `qty = 0` so Checkout shows *"removes on save"*).
+  - `stepCheckoutItemQty(state, lineId, delta)` — clamps at `Math.max(0, qty + delta)` and **never** auto-removes the row (stays visible at `0` qty until Trash is clicked or Save drops/deletes it).
+  - `removeBasketLine(state, lineId)` — explicit removal via Trash button.
+  - `setBasketLineCondition(state, lineId, cond: 'High' | 'Medium')` — snaps `unitFmv` to catalog item's `effectiveHigh` or `effectiveMedium` and sets `quality = cond`.
+  - `setBasketLineFmv(state, lineId, fmv: number)` — updates `unitFmv` and automatically derives `quality`: `'High'` if `fmv === catalogItem.effectiveHigh`, `'Medium'` if `fmv === catalogItem.effectiveMedium`, otherwise `'Custom'`.
+  - `addCustomItemToBasket(state, { itemName, quantity, unitFmv, notes? })`
+  - `computeBasketTotals(items)` → `{ activeLineCount, zeroLineCount, totalQuantity, totalValue }` (only `quantity > 0` counts toward `activeLineCount`, `totalQuantity`, `totalValue`).
+  - `buildBasketSyncPayload(state, newBatchId)` → `{ inputs: DonationInput[]; deleteIds: string[]; batchId: string }`:
+    - Uses `state.editingBatchId || newBatchId` so editing **never** creates a new `batchId`.
+    - `inputs`: all items with `quantity > 0` (preserving `donationId` & `expectedUpdatedAt` on existing rows, stamping `batchId`, `charityId`, `donationDate`, `receiptRef` on every row).
+    - `deleteIds`: any ID in `state.originalDonationIds` that was either removed via Trash or dropped to `quantity === 0`.
+  - `hasBasketConflict(state, nextCharityId, nextEditingBatchId)` → `boolean` (true whenever `state.items.length > 0` and switching target charity or opening a different drop-off for edit would discard/reassign unsaved basket work).
 
-### 3.3 Unified `+ Donate` Routing & Conflict Dialog (`App.tsx`, `BasketSwitchModal.tsx`)
-- Single handler `handleDonateForCharity(charity, opts?: { targetBatchId?: string; donationDate?: string; receiptRef?: string })`:
-  1. Block if `charity.charityId` is an unresolved orphaned `temp-charity-` (same guard as today).
-  2. If `!opts?.targetBatchId && charity.defaultType === 'cash'`: open slim `DonationModal` in `add-cash` mode prefilled with `charity.charityId`.
-  3. Otherwise, run `checkBasketCharityConflict(basket, charity.charityId, opts?.targetBatchId ?? null)`:
-     - `'none'`: update basket (`charityId`, optional `targetBatchId`, `donationDate`, `receiptRef`), switch `activeTab` to `'valuation'`.
-     - `'conflict'`: open `BasketSwitchModal` (styled `ui.modalBackdropDialog` + `ui.modalPanelDialog`) with 3 choices:
-       - **Switch basket to `<New Charity>`** (updates basket's charity/target; clears `targetBatchId` unless adding to a specific target batch, switches to `'valuation'`)
-       - **Checkout `<Current Charity>` first** (switches to `'valuation'` and opens `BasketCheckoutModal`)
-       - **Cancel**
-
-### 3.4 Valuation Guide Storefront & Custom Items (`ValuationTab.tsx`, `CatalogExplorer.tsx`)
-- **Clean Storefront Header (`ValuationTab.tsx`):**
-  - Title + short subtitle (`Search or browse Fair Market Value items and tap + Add to build your donation basket.`).
-  - When `basket.charityId` is set (or `basket.targetBatchId` is set), show a compact emerald pill:
-    - New basket: `Donating to: <Charity Name>` + `×` (clears `charityId`) + subtle `Log Cash instead` link (opens slim Cash modal for that charity).
-    - Adding to existing basket (`targetBatchId !== null`): `Adding to: <Charity Name> · <Formatted Date>` + `Start new basket` button (clears `targetBatchId` and `receiptRef` while keeping items if desired, or resets context).
-- **Catalog Rows (`CatalogExplorer.tsx`):**
-  - Add optional props: `basketQtyByRowIndex?: Map<number, number>`, `onStepBasketQty?: (item: CatalogItem, delta: number) => void`, `hideSearch?: boolean`, `onRequestCustomItem?: (prefillName: string) => void`.
-  - In Guide Storefront mode (when `basketQtyByRowIndex` is provided):
-    - Items not in basket show **`+ Add`** button (`onSelectItem(item)`).
-    - Items in basket (`qty > 0`) show subtle emerald row highlight + inline **`− [qty] +`** stepper (`onStepBasketQty(item, -1 | +1)`).
-  - **Custom Item Entry right inside Guide:**
-    - Compact **`+ Custom Item`** button next to the search bar.
-    - When `isSearching` and no catalog result has an exact case-insensitive match to `query.trim()`, render an inline **`+ Add "<query>" as custom item`** row at the top of the empty state (or bottom of matches).
-    - Clicking either opens a compact inline panel inside `ValuationTab` with **Item Name** (prefilled from search query), **Quantity** (default `1`), **Unit FMV ($)**, and **Add to Basket** / **Cancel**. Submitting calls `addCustomItemToBasket`, clears the search query, and shows a brief toast.
+### 3.4 Valuation Guide Storefront (`ValuationTab.tsx`, `CatalogExplorer.tsx`)
+- **Responsive Direct High / Med Pickers on every Guide row (`CatalogExplorer.tsx`):**
+  - **Mobile (`< sm`):** Stacked layout (`flex-col gap-1.5`): Item Name + Category Path on top, 2-column full-width **`+ High · $12.00`** / **`+ Med · $6.00`** buttons underneath.
+  - **Desktop (`sm+`):** Single compact horizontal row (`sm:flex-row sm:items-center sm:justify-between sm:gap-3`): Item Name + Category Path on left (`min-w-0 flex-1`), two aligned `sm:w-[128px]` pills side-by-side on right (`sm:flex sm:items-center sm:gap-2 sm:shrink-0`).
+  - Once tapped, each active tier pill morphs into an inline stepper (`High · 2` with `−` / `+`, or `Med · 1` with `−` / `+`), letting users add High, Med, or both tiers of the same item in one tap.
+  - No `Default: High | Med` header toggle needed.
+- **Active Context Banner (`ValuationTab.tsx`):**
+  - When `editingBatchId !== null`: amber banner `Editing drop-off: <Charity> · <Date>` + **`Back to Basket`** button.
+  - When `editingBatchId === null && basket.charityId`: emerald pill `Donating to: <Charity>` + `×` clear + subtle **`Log Cash instead`** link.
+- **Custom Item Entry right in Guide:**
+  - Compact **`+ Custom`** button beside the search bar + inline **`+ Add "<query>" as custom item`** row whenever search has no exact catalog match.
+  - Inline drawer with Item Name, Qty, `$` `CurrencyInput` Unit FMV, and **Add to Basket** / **Cancel**.
 - **Sticky Basket Bar (`ValuationTab.tsx`):**
-  - Rendered fixed at `bottom-[60px] sm:bottom-5 left-3 right-3 sm:left-auto sm:right-6 sm:w-[400px] z-30` whenever `basket.items.length > 0`.
-  - Shows basket icon + quantity badge, `N items · $Total`, active charity name (or `"Choose charity at checkout"`), and **`Checkout →`** button opening `BasketCheckoutModal`.
+  - Shown at `bottom-[60px] sm:bottom-5` whenever `basket.items.length > 0 || basket.editingBatchId !== null`.
+  - Displays `N items · $Total`, charity/edit status, and **`Checkout →`** (or **`Review Edit →`** when editing).
 
-### 3.5 Basket Checkout Modal (`BasketCheckoutModal.tsx`)
-- Uses `ui.modalBackdrop` + `ui.modalPanel max-w-2xl` (full-screen mobile, pinned header/footer, `useScrollLock(true)`).
+### 3.5 Unified Basket Checkout & Edit Drop-Off Modal (`BasketCheckoutModal.tsx`)
+- Powers **both** new drop-off checkout (`editingBatchId === null`) and editing an existing drop-off (`editingBatchId !== null`).
+- Uses `ui.modalBackdrop` + `ui.modalPanel max-w-2xl` + `useScrollLock(true)`.
 - **Section 1 — Drop-Off Details:**
-  - When `targetBatchId !== null`: shows a read-only info card (`Adding to <Charity> · <Date>`, plus any existing receipt pills, and a `"Make this a separate drop-off"` link that clears `targetBatchId` so you can pick a fresh charity/date/receipt).
-  - When `targetBatchId === null`: editable **Charity** `<select>` + **`+ New Charity`** (reuses `CharityModal` + `temp-charity-*` reconciliation), **Donation Date** `<input type="date">`, and multi-receipt **`ReceiptField`**.
-- **Section 2 — Basket Items:**
-  - Header shows `Basket Items (N)` and **`Clear all`** (when >1 line, clicking `Clear all` toggles an inline `Confirm Clear | Cancel` confirmation to prevent accidental wipes — no `window.confirm`).
-  - Each item card shows Item Name (`Custom` badge if `isCustomItem`), category path, live line total, **`− [qty] +`** stepper, **Condition (`High` / `Med` / `Custom`)** toggle (disabled/locked to `Custom` for custom items), editable **Unit FMV ($)**, optional note input, and **Remove** (`IconTrash`).
-- **Pinned Footer:** `Basket Total` (`formatCurrency`), **`Keep Browsing`** (closes modal, preserves basket), and **`Complete Donation (N)`**.
-- **Save behavior:** Validates Charity, Date, and every item via `validateDonationInput`; generates a UUID `batchId` (via `crypto.randomUUID?.()` with fallback) when `targetBatchId === null`; calls `handleSaveBulk(payload)`; only on success clears basket, closes modal, switches to `'donations'` tab, and shows toast.
-  - **Adding items to an existing basket (`targetBatchId` / legacy upgrade):**
-    - When `+ Add items to this drop-off` is tapped on a basket that already has a `batchId`, `BasketCheckoutModal` submits the new items with that `targetBatchId`, `charityId`, `donationDate`, and `receiptRef`.
-    - When tapped on a **legacy** goods group (`batchId === ''`), the basket state records `upgradeLegacyDonationIds` (resolved from unfiltered `yearDonations`); on checkout, one fresh UUID `batchId` is generated and applied to both those existing legacy rows (preserving all their fields) and the newly added items in one `donationSaveBatch` call, upgrading the entire drop-off cleanly to a first-class basket.
-  - **`BulkUploadModal.tsx` alignment:** `BulkUploadModal` also generates one fresh UUID `batchId` per bulk submit so bulk-added items appear as one cohesive expandable basket card in `DonationsTab`.
+  - **Charity** `<select>` + **`+ New Charity`** (reuses `CharityModal` + `temp-charity-*` reconciliation).
+  - **Donation Date** `<input type="date">`.
+  - **Receipts** via shared multi-receipt **`ReceiptField`**.
+- **Section 2 — Items:**
+  - Header with **`+ Add More Items`** button (closes modal and switches to Guide tab while keeping `basket` loaded so you can pick more items into the exact same basket!) and **`Clear all`** (only in new-basket mode, inline confirmed when >1 line).
+  - Each item card displays:
+    - Item Name, `Custom` badge (if off-guide) or `Custom price` badge (if catalog item's FMV differs from High & Med), `0 qty · dropped/removes on save` badge (when `quantity === 0`, card dimmed with dashed border), live line total, and explicit **Trash (`IconTrash`)** delete button.
+    - Controls row (compact inline on desktop `sm+`): `− [qty] +` stepper (min `0`, never vanishes on `−`), 2-pill **`High | Med`** toggle (catalog items only — `sm:w-[120px]`), `$` **`CurrencyInput`** Unit FMV (`w-[96px]`), and optional item note input.
+- **Section 3 — Delete Entire Drop-Off (edit mode only):**
+  - Rose-tinted subtle bar with inline **`Delete`** → **`Confirm | Cancel`** (no `window.confirm`), calling `donationSaveBatch(token, [], originalDonationIds)` atomically.
+- **Pinned Footer:** `Basket Total`, **`Keep Browsing`** (new) / **`Cancel`** (edit — discards unsaved edit draft cleanly), and **`Complete (N)`** / **`Save Changes (N)`** (disabled in new mode if `activeLineCount === 0`; in edit mode if `activeLineCount === 0`, prompts or routes through delete confirmation so the user doesn't unintentionally delete all rows).
+- **Save behavior:** Executes `handleSyncBasket(inputs, deleteIds)`, reconciles via `mergeAndPruneDonations(existing, saved, deletedIds)`, clears basket, closes modal, and switches to `'donations'` tab only on success (preserving basket + showing inline error on failure).
 
-### 3.6 Shared Multi-Receipt Field & Attach Receipt Modal (`ReceiptField.tsx`, `AttachReceiptModal.tsx`)
-- **`ReceiptField.tsx`:**
-  - Extracted from `DonationModal.tsx` (retains image compression >2 MB to JPEG 2000px/0.82, 5 MB cap, allowed MIME validation, `api.receiptUpload`).
-  - Props: `token`, `value` (`'\n'`-delimited string), `onChange(nextValue: string)`, `onError(msg: string)`, `maxReceipts = 10`.
-  - Displays each attached receipt from `parseReceiptRefs(value)` as a compact chip/row with its label (`drive`, `url`, or `text`) and an individual **Remove** button.
-  - Below existing receipts (when count < 10), provides **`Attach File (PDF/Image)`** upload button AND an inline **"Add Drive URL or filename"** input + **`Add`** button so users can combine uploaded photos and linked Drive URLs freely.
-- **`AttachReceiptModal.tsx`:**
-  - Compact dialog (`ui.modalBackdropDialog` + `ui.modalPanelDialog max-w-lg`) opened from any Layer 2 Goods Basket header or Cash donation row.
-  - Title: `Receipts — <Charity Name> (<Formatted Date>)`, subtitle: `Applies to all N items in this drop-off` (for goods baskets) or `Applies to this cash donation`.
-  - Contains `ReceiptField` prefilled with the basket/donation's `receiptRef`, plus **Cancel** and **Save Receipts**.
-  - On save for a Goods Basket: resolves **all** unfiltered rows in that basket (stamping a new `batchId` if it was a legacy group with `batchId === ''`), updates their `receiptRef` optimistically, and persists them in one `handleSaveBulk` (`donationSaveBatch`) call with rollback on error.
-  - Blocks editing if any row in the target group has a `temp-` ID still syncing.
+### 3.6 Shared Multi-Receipt Field (`ReceiptField.tsx`)
+- Extracted from `DonationModal.tsx` (image compression >2 MB to JPEG 2000px/0.82, 5 MB limit, MIME allow-list, `api.receiptUpload`).
+- Supports 0–10 receipts: renders each entry from `parseReceiptRefs(value)` with its label and individual **Remove** button, plus **`Attach File (PDF/Image)`** upload button AND inline **"Paste Drive link or filename"** + **`Add`** input.
+- Reused in `BasketCheckoutModal` and `DonationModal` (`add-cash` & `edit` Cash).
 
 ### 3.7 3-Layer Donations Accordion (`src/client/donationGroups.ts`, `DonationsTab.tsx`)
-- **Pure grouping module `src/client/donationGroups.ts`:**
-  - Groups filtered donations into chronological **Donation Entries** (`GoodsBasketEntry | CashEntry`):
-    - **Goods Basket key:** `d.batchId ? 'batch:' + d.batchId : 'legacy:' + d.charityId + '|' + normalizeYmdDate(d.donationDate) + '|' + d.receiptRef`.
-    - **Cash Entry:** 1-to-1 per cash `DonationRecord`.
-    - Sorting inside each Charity (and in Chronological mode): newest `donationDate` desc, tie-break by newest `createdAt` desc.
-    - Builds concise collapsed preview text (e.g., `Winter Coat × 2` for 1-line, `3 items (5 qty) · Men's Dress Shirt, End Table +1` for multi-line).
-  - Exposes `resolveUnfilteredBasketItems(allYearDonations, basketEntry)` so receipt edits and `+ Add items` always act on the full unfiltered basket even when a Donations search filter is active.
+- **Pure grouping module `src/client/donationGroups.ts` (unit-tested in `tests/donationGroups.test.ts`):**
+  - Goods grouping key: `d.batchId ? 'batch:' + d.batchId : 'legacy:' + d.charityId + '|' + normalizeYmdDate(d.donationDate) + '|' + d.receiptRef`.
+  - Cash rows: standalone entries (never merged into goods baskets).
+  - Sorted newest `donationDate` desc, tie-break `createdAt` desc.
+  - Concise preview helper (`Winter Coat × 2` for 1 line; `3 items · Dress Shirt, End Table +1` for multi-line).
+  - `resolveUnfilteredBasketRows(allYearDonations, basketEntry)` ensures reopening a basket for edit (even while a Donations search filter is active) ALWAYS loads every item in that basket.
 - **`DonationsTab.tsx` Rendering:**
-  - **Layer 1 — Charity Header (in `By Charity` mode):** Flex row container (`ui.cardHeader`) with:
-    - Left `<button>` (`flex-1`): chevron, Charity Name, EIN, basket/gift count, address, Charity Total.
-    - Right sibling `<button>`: **`+ Donate`** (emerald subtle action button, hidden if charity is archived).
+  - **Layer 1 — Charity Header (`By Charity` mode):** Flex container with left collapse `<button>` and right sibling **`+ Donate`** `<button>` (hidden if charity is archived).
   - **Layer 2 — Goods Basket Header (collapsed by default; auto-expanded while `search.trim()` is non-empty):**
-    - Flex container with:
-      - Left `<button>` (`flex-1`): expand chevron + `Goods` badge + **Date** + item preview (`3 items (5 qty) · Dress Shirt, End Table +1`).
-      - Right sibling controls:
-        - Each receipt from `parseReceiptRefs(basket.receiptRef)` as a clickable pill (`View Receipt` / label) calling `onViewReceipt(firstItem, idx)`.
-        - **`+ Receipt`** button (when 0 receipts) or compact receipt-edit button (when ≥1 receipts) calling `onEditReceipts(basket)`.
-        - **Basket Total** (`formatCurrency(basket.total)`).
-  - **Layer 2 — Cash Row:** Standalone row with `Cash` badge, Date, Payment Type, clickable receipt pill(s), **`+ Receipt`** (or edit-receipt button), Notes, Amount, **`Edit`**, **`Delete`**.
+    - Top row: left expand `<button>` (chevron, `Goods` badge, Date, item preview) + right **Basket Total**.
+    - Actions row: clickable receipt pill(s) opening `ReceiptViewerModal(firstItem, receiptIndex)` (or copying text ref), **`+ Add Receipt`** / **`+ Receipt`** button (reopens that drop-off in `BasketCheckoutModal` focused on Receipts), and **`Edit Basket`** button (reopens that drop-off in `BasketCheckoutModal`).
+  - **Layer 2 — Cash Row:** Standalone row with `Cash` badge, Date, Payment Type, clickable receipt pill(s), **`+ Add Receipt`** / **`+ Receipt`** (opens `DonationModal` edit-cash), Notes, Amount, **`Edit`**, **`Delete`**.
   - **Layer 3 — Expanded Goods Basket Breakdown:**
-    - Indented rows (`bg-slate-50/60 dark:bg-slate-900/40`) listing each item (`itemName`, `quality · Qty N × $FMV`, notes, line total, **`Edit`**, **`Delete`**). Redundant per-item receipt badges are omitted here since all items in the basket share the Layer 2 receipt pills.
-    - Compact footer bar inside Layer 3: **`+ Add items to this drop-off`** button launching the Guide targeting `(charityId, targetBatchId, donationDate, receiptRef)` (stamping a batchId on save if legacy).
-  - **Chronological mode:** Renders the exact same Layer 2 expandable Goods Basket cards (with Charity Name displayed on the Layer 2 header) interleaved with Cash rows.
-  - **Client reconciliation (`src/client/state.ts`):** Add pure `mergeSavedDonations(existing, saved)` updating matching `donationId`s in place and prepending only new rows, used by `handleSaveBulk` in `App.tsx`.
+    - Indented rows listing each item (`itemName`, `Custom price` badge when `quality === 'Custom'`, `quality · Qty N × $FMV`, notes, line total, individual **`Edit`** opening `DonationModal` edit-goods, and **`Delete`** opening `ConfirmDeleteModal`).
+  - **Chronological mode:** Same Layer 2 expandable Goods Basket cards (with Charity Name displayed on Layer 2) interleaved with Cash rows.
+- **`BulkUploadModal.tsx` alignment:** Generates one fresh UUID `batchId` per bulk submit and uses `CurrencyInput` for Unit FMV so bulk uploads appear as one expandable basket card in `DonationsTab`.
 
-### 3.8 Slim `DonationModal.tsx` (`Add Cash` & `Edit Donation`)
-- Props: `mode: 'add-cash' | 'edit'` (no more `'add-goods'` mode).
-- **`add-cash` mode:** Title `Add Cash Donation`; hides `Goods | Cash` segmented toggle; Charity defaults to `""` when >1 active charity (or the sole active charity / prefilled charity); Date, Amount, Payment Type, `ReceiptField`, Notes; `Cancel`, `Save & Add Another`, `Save`.
-- **`edit` mode:** Title `Edit Donation`; preserves existing `type` (Goods or Cash) and `batchId`; uses `ReceiptField`; hides `Save & Add Another`.
-  - When editing a **Goods** row:
-    - **Item Description** input performs live inline typeahead via `searchCatalogItems(catalog, form.itemName, 12)` whenever the user edits the field (`typeaheadOpen` starts `false` on initial open so opening an existing donation doesn't immediately pop a list, and flips `true` on input).
-    - Inline scrollable match list (`max-h-56 overflow-y-auto overscroll-contain`) right below the input; tapping a match fills `itemName`, `category`, `quality`, `unitFmv`, sets `isCustomItem = false`, and closes the list.
-    - Clear (`×`) button inside the input when non-empty.
-    - **`Browse categories`** toggle opens `CatalogExplorer` with `hideSearch = true` (category tree only — zero second search input) and auto-closes on selection.
+### 3.8 Slim `DonationModal.tsx` (`Add Cash` & Quick Single-Item `Edit`)
+- `mode: 'add-cash' | 'edit'` (no `'add-goods'` mode).
+- **`add-cash` mode:** Title `Add Cash Donation`; hides `Goods | Cash` toggle; Charity defaults to `""` when >1 active charity (or sole active / prefilled charity); Date, `$` `CurrencyInput` Amount, Payment Type, multi-receipt `ReceiptField`, Notes; `Cancel`, `Save & Add Another`, `Save`.
+- **`edit` mode (Cash):** Charity, Date, `$` `CurrencyInput` Amount, Payment Type, multi-receipt `ReceiptField`, Notes; `Cancel`, `Save`.
+- **`edit` mode (Goods — Layer 3 quick single-item edit):**
+  - Quiet read-only drop-off banner at top: `Drop-Off: <Charity> · <Date>` + **`Edit full basket →`** button (switches directly into `BasketCheckoutModal` for that drop-off!).
+  - **Item Description** with inline live Valuation Guide typeahead (`searchCatalogItems(catalog, query, 12)`), clear `×` button, and category-tree-only **`Browse categories`** toggle (`CatalogExplorer` with `hideSearch = true`, zero duplicate search bar).
+  - **Condition (`High | Med` only)** when matched to a catalog item (both unselected + subtle `Custom price` badge if FMV differs from guide values; omitted for off-guide custom items).
+  - **Quantity** + `$` **`CurrencyInput`** Unit FMV + **Item Note**.
+  - Preserves existing `batchId`, `charityId`, `donationDate`, and `receiptRef` cleanly.
 
 ### 3.9 Admin Panel Category & Subcategory Promotion (`src/client/catalogPromote.ts`, `AdminPanel.tsx`)
-- **Pure helper `src/client/catalogPromote.ts`:**
-  - `inferDefaultCatalogPlacement(catalog, suggestion)` → `{ category, sub1, sub2, sub3 }` (checks if `suggestion.suggestedCategory` matches an existing top-level category, otherwise uses top token match from `searchCatalogItems(catalog, suggestion.itemName, 1)` if found, else `General`).
-  - `getSubOptionsAtPath(tree, path)` → sorted child names at that depth.
-  - `buildPromotePayload(draft)` → validates non-empty `category`, positive `highValue`/`mediumValue`, resolves any `__NEW__` sentinel selections from their paired text input, returns `PromoteSuggestionPayload` + preview path via `normalizeCatalogPath`.
-- **`AdminPanel.tsx`:**
-  - Receives `catalog: CatalogItem[]` from `App.tsx`.
-  - Clicking **Promote** on a pending suggestion expands an inline placement form on that row (only one row expanded at a time):
-    - **Item Name** input
-    - **Category** `<select>` (all existing categories + `+ New category…` revealing text input)
-    - **Subcategory 1** `<select>` (`(None)` + children of Category + `+ New subcategory…`)
-    - **Subcategory 2** `<select>` (shown when Sub1 is non-empty; `(None)` + children + `+ New subcategory…`)
-    - **Subcategory 3** `<select>` (shown when Sub2 is non-empty and either has children or user clicks `+ Add level 4`; `(None)` + children + `+ New subcategory…`)
-    - **High FMV ($)** & **Medium FMV ($)** inputs
-    - **Live path preview:** e.g. `Path: Clothing › Men's › Shirts`
-    - **Cancel** | **Confirm & Promote** → sends `api.adminResolveSuggestion(token, s.suggestionId, 'promote', payload)` and reloads catalog.
+- Pure helper `src/client/catalogPromote.ts` (unit-tested in `tests/catalogPromote.test.ts`):
+  - `inferDefaultCatalogPlacement(catalog, suggestion)` infers default `(category, sub1, sub2, sub3)` from `suggestedCategory` or top `searchCatalogItems` token match.
+  - `getSubOptionsAtPath(tree, path)` lists sorted child category names.
+  - `buildPromotePayload(draft)` validates non-empty `category`, positive High/Med FMV, resolves `+ New…` text fields, and returns `PromoteSuggestionPayload` + preview path via `normalizeCatalogPath`.
+- `AdminPanel.tsx` receives `catalog: CatalogItem[]` from `App.tsx`; clicking **Promote** expands an inline form with Item Name, cascading **Category → Sub1 → Sub2 → Sub3** pickers (`+ New…`), `$` `CurrencyInput` High/Med FMV, live path preview, and **Cancel** | **Confirm & Promote**.
 
 ---
 
@@ -252,60 +227,37 @@ Replace CharityTrack's fragmented single-item Goods modal + Valuation Guide flow
 
 | Screen | Control | Behavior |
 |---|---|---|
-| **DonationsTab** | Charity header (left button) | Expands / collapses that charity's Layer 2 entries |
-| **DonationsTab** | Charity header `+ Donate` | Opens Cash modal (`defaultType === 'cash'`) or routes to Guide basket for that charity (conflict modal if basket belongs to another charity) |
-| **DonationsTab** | Goods Basket header (left button) | Expands / collapses Layer 3 item breakdown |
-| **DonationsTab** | Basket / Cash receipt pill | Opens `ReceiptViewerModal` for that specific `receiptIndex` (or copies text ref) |
-| **DonationsTab** | Basket / Cash `+ Receipt` or receipt edit icon | Opens `AttachReceiptModal` for all items in that basket (or that Cash row) |
-| **DonationsTab** | Layer 3 `+ Add items to this drop-off` | Launches Guide linked to that basket's `batchId`, `charityId`, `donationDate`, `receiptRef` |
-| **DonationsTab** | Layer 3 item `Edit` / `Delete` | Opens slim `DonationModal` (`edit`) / `ConfirmDeleteModal` |
-| **DonationsTab** | Empty state `Browse Guide` / `Add Cash` | Jumps to Guide storefront / opens slim Cash modal |
+| **DonationsTab** | Charity header (left button) / `+ Donate` | Expands/collapses charity / opens Cash modal (`defaultType === 'cash'`) or routes to Guide basket for that charity |
+| **DonationsTab** | Goods Basket header (left button) | Expands/collapses Layer 3 item breakdown |
+| **DonationsTab** | Basket / Cash receipt pill | Opens `ReceiptViewerModal` for that `receiptIndex` (or copies text ref) |
+| **DonationsTab** | Goods Basket `+ Add Receipt` / `Edit Basket` | Reopens `BasketCheckoutModal` preloaded with all unfiltered items in that basket (conflict modal if an unsaved new basket has items) |
+| **DonationsTab** | Layer 3 item `Edit` / `Delete` | Opens slim `DonationModal` (`edit` goods) / `ConfirmDeleteModal` |
+| **DonationsTab** | Cash row `+ Add Receipt` / `Edit` / `Delete` | Opens slim `DonationModal` (`edit` cash) / `ConfirmDeleteModal` |
 | **CharitiesTab** | Charity card `+ Donate` | Same unified `handleDonateForCharity` handler |
-| **SpeedDialFab** | `Add Goods`, `Add Cash`, `Bulk Add`, `Add Charity` | Switches to Guide / opens Cash modal / opens Bulk modal / opens Charity modal (FAB hides on Guide when basket has items) |
-| **ValuationTab** | Active charity pill `×` / `Log Cash instead` | Clears active basket charity / opens slim Cash modal prefilled with that charity |
-| **ValuationTab** | `+ Custom Item` / inline `"Add '<query>' as custom item"` | Expands inline custom-item form (Name, Qty, Unit FMV) → adds straight to basket |
-| **CatalogExplorer** | Row `+ Add` / `− [qty] +` | Adds catalog item (`qty = 1`, `High`) to basket / decrements (removes at 0) or increments qty |
-| **ValuationTab** | Sticky Basket Bar `Checkout →` | Opens `BasketCheckoutModal` |
-| **BasketCheckoutModal** | Charity (`+ New`), Date, `ReceiptField`, item controls, `Clear all`, `Keep Browsing`, `Complete Donation (N)` | Edits drop-off metadata or items, clears basket (confirmed when >1 line), closes keeping basket, or batch-saves via `donationSaveBatch` |
-| **BasketSwitchModal** | `Switch basket`, `Checkout first`, `Cancel` | Reassigns basket to new charity / opens checkout for current basket / cancels |
-| **AttachReceiptModal** | `ReceiptField`, `Cancel`, `Save Receipts` | Uploads/adds/removes multiple receipts and batch-saves to all rows in that basket or Cash row |
-| **DonationModal (Edit Goods)** | Item Description, `×`, live match row, `Browse categories` | Live-filters catalog inline, clears text, fills item/category/FMV, toggles category-tree-only browser (`hideSearch`) |
-| **AdminPanel** | Suggestion `Promote` → `Confirm & Promote` / `Cancel` | Expands cascading Category/Sub1/Sub2/Sub3 + FMV form; writes full path to `Valuation Guide` & reloads catalog |
+| **SpeedDialFab** | `Add Goods`, `Add Cash`, `Bulk Add`, `Add Charity` | Jumps to Guide / opens Cash modal / opens Bulk modal / opens Charity modal (FAB hides on Guide when basket active) |
+| **ValuationTab** | Guide row `+ High $X` / `+ Med $Y` (or inline stepper) | Adds/increments/decrements that exact item tier directly in the basket |
+| **ValuationTab** | `+ Custom` / inline `"Add '<query>' as custom item"` | Expands inline custom-item drawer (Name, Qty, `$` Unit FMV) → adds to basket |
+| **ValuationTab** | Active charity pill `×` / `Log Cash instead` / `Back to Basket` | Clears basket charity / opens Cash modal for that charity / returns to `BasketCheckoutModal` |
+| **ValuationTab** | Sticky Basket Bar `Checkout →` / `Review Edit →` | Opens `BasketCheckoutModal` |
+| **BasketCheckoutModal** | Charity (`+ New`), Date, `ReceiptField`, `+ Add More Items`, item `−`/`+`/`High`/`Med`/`$`/Trash, `Delete Entire Drop-Off`, `Keep Browsing`/`Cancel`, `Complete`/`Save Changes` | Full drop-off creation or in-place basket editing under one `batchId` and one atomic `donationSaveBatch` call |
+| **BasketSwitchModal** | `Switch / Continue`, `Review current basket first`, `Cancel` | Resolves switching charity or opening an existing basket when an unsaved basket already holds items |
+| **DonationModal (Edit Goods)** | `Edit full basket →`, Item Description + live matches + `Browse categories`, `High \| Med`, Qty, `$` Unit FMV, Note | Quick single-item edit without duplicating drop-off metadata |
+| **AdminPanel** | Suggestion `Promote` → `Confirm & Promote` / `Cancel` | Expands cascading Category/Sub1/Sub2/Sub3 + `$` FMV editor; writes full path to `Valuation Guide` & reloads catalog |
 
 ---
 
-## 5. Entry Paths & Error Handling
-
-- **Tab switching mid-basket:** Basket state persists in `App.tsx` across tab switches and `+ New Charity` modal creation (reconciling `temp-charity-*` via `pendingCharityIdsRef`).
-- **Sign-out:** Resets basket state, checkout modal, attach-receipt modal, and switch modal cleanly.
-- **Offline / RPC failure during Basket Checkout or Attach Receipts:** Basket / previous donation receipts remain intact (rolled back on optimistic update failure), error message renders inline inside the open modal, and `CONFLICT` triggers `refreshAll`.
-- **Unresolved `temp-` donation rows:** Blocking guard prevents opening `AttachReceiptModal` or `Delete` until the background write reconciles a real `donationId`.
-- **Legacy 18-column sheet on first write:** `ensureSchema` appends `'batch_id'` header cell cleanly; `rowToDonation` handles 18-column rows without throwing.
-
----
-
-## 6. Decisions → Downsides → Mitigations
+## 5. Decisions → Downsides → Mitigations
 
 | Decision | Downside | Mitigation |
 |---|---|---|
-| Add trailing `batch_id` column (Col 19) to `Donations` | Existing live sheet has 18 columns; naive header checks or row reads could fail | Upgrade `ensureSchema` to append missing trailing headers non-destructively; treat missing Col 19 as `""` in `rowToDonation`; unit-test 18→19 column compatibility in `tests/sheets.test.ts` & `tests/api.test.ts` |
-| Store multiple receipts `\n`-delimited in `receipt_ref` | Line 2+ could carry a Sheets formula prefix (`=`, `+`, `-`, `@`) or unbounded entries | Sanitize every non-empty line via `sanitizeSheetCell`, enforce max 10 receipts in `validateDonationInput` & `formatReceiptRefs`, and test round-trips in `tests/receipts.test.ts` & `tests/validation.test.ts` |
-| Server-side receipt trashing on edit/delete/batch | Removing 1 item or 1 receipt from a basket could trash a Drive file still used by sibling rows | Add `collectRemovedDriveRefs` + `isDriveFileReferencedInRows` across all 3 server handlers in `src/server/api.ts` + unit tests in `tests/api.test.ts` |
-| Every `+ Donate` launches Guide basket for that charity | Tapping `+ Donate` on Charity B while basket has items for Charity A could silently reassign them | Show `BasketSwitchModal` (**Switch** / **Checkout first** / **Cancel**) whenever `checkBasketCharityConflict` detects a non-empty basket for a different charity/batch |
-| `+ Donate` in Donations charity accordion header & receipt buttons in Layer 2 header | Nested `<button>` elements are invalid HTML and trigger collapse unintentionally | Use flex containers with sibling `<button>` elements (left collapse button, right action buttons) in both Layer 1 and Layer 2 headers |
-| Removing "Add Goods" modal | Single off-guide item requires visiting Guide | Provide `+ Custom Item` button + inline `"Add '<query>' as custom item"` right in Guide search results so custom items drop directly into the basket |
-| Updating existing rows via `handleSaveBulk` | Existing `handleSaveBulk` only prepends saved records, causing duplicate rows on receipt edits | Extract unit-tested `mergeSavedDonations(existing, saved)` in `src/client/state.ts` and use it in `handleSaveBulk` |
-| Date/basket receipt edit while search filter is active | Updating only visible filtered rows would split a basket into mismatched receipts | Always resolve target rows from unfiltered `yearDonations` via `resolveUnfilteredBasketItems` and label `"Applies to all N items in this drop-off"` |
-| Hide mobile Hero off Donations tab | Year total isn't visible at top of Charities/Guide on mobile | Keep Year selector in `TopBar` and desktop 3-card `KpiStrip`; Donations tab stays 1 tap away on mobile bottom nav |
-| Sticky Basket Bar on mobile Guide tab | Could overlap `SpeedDialFab` above bottom nav | Anchor bar at `bottom-[60px] sm:bottom-5` and hide `SpeedDialFab` on Guide whenever basket has items |
-| Inline Admin Promote placement editor | Adds 1 confirmation click vs instant Promote | Pre-fill FMV + infer closest Category/Subcategory path via `inferDefaultCatalogPlacement` so 1-click confirm works when the guess is right |
-
----
-
-## 7. Scope & Implementation Structure
-
-This design is cohesive and fits cleanly into **one** implementation plan with clear modular boundaries:
-1. **Shared & Server foundation:** `batch_id` schema/column, multi-receipt parsing/validation/PDF/streaming, receipt refcount guard, and `PromoteSuggestionPayload` (`sub2`/`sub3`).
-2. **Pure client logic modules (TDD):** `guideBasket.ts`, `donationGroups.ts`, `catalogPromote.ts`, and `mergeSavedDonations` in `state.ts`.
-3. **Reusable UI primitives:** `ReceiptField.tsx`, `AttachReceiptModal.tsx`, `BasketSwitchModal.tsx`, `ReceiptViewerModal.tsx` (`receiptIndex`), and `CatalogExplorer.tsx` (basket stepper + `hideSearch` + custom item trigger).
-4. **Screen & App wiring:** `KpiStrip.tsx`, `SpeedDialFab.tsx`, `ValuationTab.tsx`, `BasketCheckoutModal.tsx`, `DonationsTab.tsx` (3-layer accordion), `DonationModal.tsx` (slim Cash + Edit live typeahead), `AdminPanel.tsx`, `App.tsx`, and `docs/style-guide.md`.
+| Add trailing `batch_id` column (Col 19) to `Donations` | Existing live sheet has 18 columns; naive header checks or row reads could fail | Upgrade `ensureSchema` to append missing trailing header cells non-destructively; treat missing Col 19 as `""` in `rowToDonation`; unit-test 18→19 column compatibility in `tests/sheets.test.ts` & `tests/api.test.ts` |
+| Store multiple receipts `\n`-delimited in `receipt_ref` | Line 2+ could carry a Sheets formula prefix or unbounded entries | Sanitize every non-empty line via `sanitizeSheetCell`, enforce max 10 receipts in `validateDonationInput` & `formatReceiptRefs`, and test in `tests/receipts.test.ts` & `tests/validation.test.ts` |
+| Reopening an existing basket can simultaneously edit, add, and delete rows | Splitting saves and deletes across 2 RPCs could leave a half-updated basket on error | Extend `donationSaveBatch(token, inputs, deleteIds)` to apply updates, bulk appends, and descending-row deletes under **one `ScriptLock`** with `isDriveFileReferencedInRows` checked afterward + unit tests in `tests/api.test.ts` |
+| Direct `+ High` & `+ Med` buttons on every Guide row | Full-width stacked buttons look overly tall on desktop | Responsive layout: stacked 2-column pills on `< sm`, compact single horizontal row with aligned `128px` pills on `sm+` |
+| Remove clickable `Custom` pill | Users might wonder whether Unit FMV is directly editable | Keep `$` `CurrencyInput` always enabled beside `High \| Med`, showing a subtle `"Custom price"` badge whenever FMV differs from guide values |
+| Keep qty `0` rows visible inside Basket Checkout | Users might think a `0`-qty row will save as a `$0` donation | Dim `0`-qty cards with an explicit `"0 qty · dropped/removes on save"` pill and filter `quantity > 0` in `buildBasketSyncPayload` (unit-tested) |
+| Embedded `$` `CurrencyInput` auto-formatting `.00` | Formatting on every keystroke fights cursor position while typing cents | Sanitize digits + single `.` (max 2 decimals) on input and format `.toFixed(2)` only on blur or `High`/`Med` click (unit-tested in `tests/currency.test.ts`) |
+| Opening an existing basket or tapping `+ Donate` on Charity B while unsaved basket has items | Could silently discard or reassign unsaved items | Guard with `BasketSwitchModal` whenever `hasBasketConflict` is true |
+| `+ Donate` in Donations charity header & receipt/edit buttons in Layer 2 header | Nested `<button>` elements break clicks & accessibility | Use flex rows with sibling `<button>` elements (left collapse toggle, right actions) |
+| Hide mobile Hero off Donations tab & hide FAB when sticky Basket Bar shows | Year total / FAB temporarily off-screen on Guide | Keep Year selector in `TopBar`, desktop 3-card `KpiStrip`, Donations 1 tap away on bottom nav, and FAB returning immediately when basket is empty or tab changes |
+| Inline Admin Promote placement editor | Adds 1 confirmation tap vs instant Promote | Pre-fill FMV + infer closest Category/Subcategory path via `inferDefaultCatalogPlacement` so 1-click confirm works when the guess is right |

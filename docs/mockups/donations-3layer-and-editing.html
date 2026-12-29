@@ -1,0 +1,1490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CharityTrack — Direct High/Med Picker, $ Currency Inputs & Unified Basket Edit Mockup</title>
+<style>
+  :root {
+    --bg-canvas: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-subtle: #f1f5f9;
+    --bg-subtle-2: #f8fafc;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --emerald: #059669;
+    --emerald-hover: #047857;
+    --emerald-soft: #ecfdf5;
+    --emerald-border: #a7f3d0;
+    --emerald-text: #047857;
+    --sky-soft: #f0f9ff;
+    --sky-text: #0369a1;
+    --sky-border: #bae6fd;
+    --amber-soft: #fffbeb;
+    --amber-text: #b45309;
+    --amber-border: #fde68a;
+    --rose: #e11d48;
+    --rose-soft: #fff1f2;
+    --rose-border: #fecdd3;
+    --backdrop: rgba(2, 6, 23, 0.62);
+    --shell-bg: #eef2f6;
+  }
+
+  .dark {
+    --bg-canvas: #020617;
+    --bg-surface: #0f172a;
+    --bg-subtle: #1e293b;
+    --bg-subtle-2: rgba(30, 41, 59, 0.55);
+    --border: #1e293b;
+    --border-strong: #334155;
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --emerald: #059669;
+    --emerald-hover: #047857;
+    --emerald-soft: rgba(6, 78, 59, 0.48);
+    --emerald-border: #065f46;
+    --emerald-text: #34d399;
+    --sky-soft: rgba(12, 74, 110, 0.5);
+    --sky-text: #7dd3fc;
+    --sky-border: #075985;
+    --amber-soft: rgba(120, 53, 15, 0.4);
+    --amber-text: #fcd34d;
+    --amber-border: #92400e;
+    --rose: #fb7185;
+    --rose-soft: rgba(136, 19, 55, 0.42);
+    --rose-border: #9f1239;
+    --backdrop: rgba(2, 6, 23, 0.75);
+    --shell-bg: #0b1120;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--shell-bg);
+    color: var(--text-primary);
+    min-height: 100vh;
+    transition: background 0.2s, color 0.2s;
+  }
+  .tabular { font-variant-numeric: tabular-nums; }
+
+  /* Workbench Header */
+  .wb-header {
+    position: sticky; top: 0; z-index: 40;
+    background: var(--bg-surface); border-bottom: 1px solid var(--border);
+    padding: 12px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .wb-title { display: flex; align-items: center; gap: 10px; }
+  .wb-title h1 { font-size: 15px; font-weight: 800; letter-spacing: -0.01em; }
+  .wb-title p { font-size: 12px; color: var(--text-muted); }
+  .wb-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .seg { display: inline-flex; background: var(--bg-subtle); padding: 3px; border-radius: 10px; gap: 2px; }
+  .seg button {
+    border: none; background: transparent; color: var(--text-muted);
+    font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 8px; cursor: pointer;
+  }
+  .seg button.active { background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+
+  .wb-main {
+    max-width: 1320px; margin: 0 auto; padding: 20px;
+    display: grid; grid-template-columns: auto 1fr; gap: 24px; align-items: start;
+  }
+  @media (max-width: 1020px) { .wb-main { grid-template-columns: 1fr; justify-items: center; } }
+
+  /* Device Frame */
+  .device-frame {
+    width: 400px; height: 800px;
+    border-radius: 36px; border: 8px solid #1e293b;
+    background: var(--bg-canvas);
+    box-shadow: 0 24px 60px rgba(0,0,0,0.22);
+    position: relative; overflow: hidden;
+    display: flex; flex-direction: column;
+    transition: width 0.25s ease, border-radius 0.25s ease;
+  }
+  .dark .device-frame { border-color: #334155; }
+  .device-frame.desktop { width: 820px; height: 760px; border-radius: 18px; border-width: 4px; }
+
+  .app-topbar {
+    height: 54px; flex-shrink: 0; background: var(--bg-surface); border-bottom: 1px solid var(--border);
+    padding: 0 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .app-brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 15px; }
+  .app-topbar-right { display: flex; align-items: center; gap: 6px; }
+  .yr-pill {
+    font-size: 12px; font-weight: 600; padding: 5px 8px; border-radius: 8px;
+    border: 1px solid var(--border-strong); background: var(--bg-subtle-2); color: var(--text-primary);
+  }
+  .top-btn {
+    font-size: 12px; font-weight: 600; padding: 5px 9px; border-radius: 8px;
+    border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-secondary); cursor: pointer;
+  }
+  .avatar {
+    width: 32px; height: 32px; border-radius: 999px; background: #0f172a; color: #fff;
+    font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+  }
+  .dark .avatar { background: #334155; }
+
+  .app-body { flex: 1; overflow-y: auto; padding: 12px 12px 136px; display: flex; flex-direction: column; gap: 12px; }
+  .device-frame.desktop .app-body { padding: 16px 20px 88px; }
+
+  .desktop-tabs { display: none; border-bottom: 1px solid var(--border); gap: 6px; }
+  .device-frame.desktop .desktop-tabs { display: flex; }
+  .desktop-tab {
+    border: none; background: transparent; padding: 8px 14px; font-size: 13px; font-weight: 700;
+    color: var(--text-muted); border-bottom: 2px solid transparent; cursor: pointer; margin-bottom: -1px;
+  }
+  .desktop-tab.active { color: var(--emerald-text); border-bottom-color: var(--emerald); }
+
+  .hero-mobile {
+    border-radius: 16px; background: linear-gradient(135deg, #059669, #047857);
+    color: #fff; padding: 14px; box-shadow: 0 4px 14px rgba(5,150,105,0.22);
+  }
+  .device-frame.desktop .hero-mobile { display: none; }
+  .kpi-desktop { display: none; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .device-frame.desktop .kpi-desktop { display: grid; }
+  .kpi-card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; }
+  .kpi-card.accent { border-color: var(--emerald-border); }
+
+  /* UI Primitives */
+  .card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
+  .card-pad { padding: 12px; }
+  .subtle-box { background: var(--bg-subtle-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+  .input, .select {
+    width: 100%; border-radius: 10px; border: 1px solid var(--border-strong);
+    background: var(--bg-surface); color: var(--text-primary);
+    font-size: 13px; padding: 7px 10px; outline: none;
+  }
+  .input:focus, .select:focus { border-color: var(--emerald); box-shadow: 0 0 0 2px rgba(16,185,129,0.22); }
+
+  /* Currency Input with embedded $ */
+  .money-wrap { position: relative; display: flex; align-items: center; }
+  .money-prefix {
+    position: absolute; left: 9px; font-size: 13px; font-weight: 700;
+    color: var(--text-muted); pointer-events: none; user-select: none;
+  }
+  .money-input { padding-left: 22px !important; text-align: right; font-variant-numeric: tabular-nums; }
+
+  .label { display: block; font-size: 11px; font-weight: 700; color: var(--text-secondary); margin-bottom: 4px; }
+  .btn-primary {
+    border: none; border-radius: 10px; background: var(--emerald); color: #fff;
+    font-size: 12px; font-weight: 700; padding: 8px 13px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  }
+  .btn-primary:hover { background: var(--emerald-hover); }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-sec {
+    border: 1px solid var(--border-strong); border-radius: 10px;
+    background: var(--bg-surface); color: var(--text-secondary);
+    font-size: 12px; font-weight: 600; padding: 7px 11px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  }
+  .btn-ghost {
+    border: none; border-radius: 8px; background: transparent; color: var(--text-secondary);
+    font-size: 11px; font-weight: 600; padding: 4px 7px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .btn-ghost:hover { background: var(--bg-subtle); color: var(--text-primary); }
+  .btn-ghost-danger {
+    border: none; border-radius: 8px; background: transparent; color: var(--rose);
+    font-size: 11px; font-weight: 600; padding: 4px 7px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .btn-ghost-danger:hover { background: var(--rose-soft); }
+  .btn-donate {
+    border: 1px solid var(--emerald-border); border-radius: 9px;
+    background: var(--emerald-soft); color: var(--emerald-text);
+    font-size: 11px; font-weight: 700; padding: 5px 9px; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+
+  .badge-goods {
+    display: inline-flex; align-items: center; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    background: var(--sky-soft); color: var(--sky-text); border: 1px solid var(--sky-border);
+  }
+  .badge-cash {
+    display: inline-flex; align-items: center; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    background: var(--emerald-soft); color: var(--emerald-text); border: 1px solid var(--emerald-border);
+  }
+  .badge-custom {
+    display: inline-flex; align-items: center; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+    background: var(--amber-soft); color: var(--amber-text); border: 1px solid var(--amber-border);
+  }
+  .badge-edit-mode {
+    display: inline-flex; align-items: center; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px;
+    background: var(--amber-soft); color: var(--amber-text); border: 1px solid var(--amber-border);
+  }
+  .badge-receipt {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600;
+    background: var(--emerald-soft); color: var(--emerald-text); border: 1px solid var(--emerald-border);
+    padding: 2px 7px; border-radius: 7px; cursor: pointer;
+  }
+  .badge-receipt-add {
+    display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600;
+    background: var(--bg-subtle); color: var(--text-secondary); border: 1px dashed var(--border-strong);
+    padding: 2px 7px; border-radius: 7px; cursor: pointer;
+  }
+
+  /* Guide Row Direct High / Med Pickers (Mobile stacked, Desktop compact single-line) */
+  .guide-row {
+    padding: 10px 11px; border-bottom: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .guide-row:last-child { border-bottom: none; }
+  .guide-row.has-any { background: rgba(16,185,129,0.05); }
+  .tier-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .device-frame.desktop .guide-row {
+    flex-direction: row; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 8px 12px;
+  }
+  .device-frame.desktop .tier-grid {
+    display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+  }
+  .device-frame.desktop .tier-btn,
+  .device-frame.desktop .tier-stepper {
+    width: 128px; padding: 5px 8px;
+  }
+  .device-frame.desktop .tier-stepper { padding: 2px 4px; }
+  .tier-btn {
+    border: 1px solid var(--border-strong); border-radius: 9px;
+    background: var(--bg-surface); color: var(--text-primary);
+    padding: 6px 8px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .tier-btn:hover { border-color: var(--emerald); background: var(--emerald-soft); }
+  .tier-btn .tier-lbl { color: var(--text-muted); font-weight: 600; }
+  .tier-btn .tier-val { color: var(--emerald-text); }
+  .tier-stepper {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    border: 1px solid var(--emerald); background: var(--emerald-soft);
+    border-radius: 9px; padding: 3px 5px;
+  }
+  .tier-stepper button {
+    width: 24px; height: 24px; border: none; border-radius: 6px;
+    background: var(--bg-surface); color: var(--emerald-text);
+    font-size: 14px; font-weight: 800; cursor: pointer;
+  }
+  .tier-stepper .ts-mid { font-size: 11px; font-weight: 800; color: var(--emerald-text); text-align: center; }
+
+  /* 3-Layer Accordion */
+  .l1-hdr {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--bg-subtle-2); border-bottom: 1px solid var(--border); padding: 10px 12px;
+  }
+  .l1-hdr.collapsed { border-bottom: none; }
+  .l1-toggle {
+    flex: 1; min-width: 0; border: none; background: transparent; text-align: left;
+    display: flex; align-items: flex-start; gap: 8px; cursor: pointer; color: inherit;
+  }
+  .chev { display: inline-block; font-size: 12px; color: var(--text-muted); transition: transform 0.16s; margin-top: 2px; flex-shrink: 0; }
+  .chev.rot { transform: rotate(-90deg); }
+  .l2-wrap { border-bottom: 1px solid var(--border); }
+  .l2-wrap:last-child { border-bottom: none; }
+  .l2-hdr { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 10px 14px; background: var(--bg-surface); }
+  .l2-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .l2-toggle {
+    flex: 1; min-width: 0; border: none; background: transparent; text-align: left;
+    display: flex; align-items: flex-start; gap: 7px; cursor: pointer; color: inherit;
+  }
+  .l2-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-left: 19px; }
+  .l2-receipts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+  .l3-box { background: var(--bg-subtle-2); border-top: 1px solid var(--border); padding: 4px 12px 8px 28px; }
+  .l3-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .l3-row:last-of-type { border-bottom: none; }
+
+  .cond-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .device-frame.desktop .checkout-cond { flex: 0 0 auto !important; width: 120px; }
+  .cond-btn {
+    border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-secondary);
+    border-radius: 8px; padding: 6px 8px; font-size: 11px; font-weight: 700; cursor: pointer;
+  }
+  .cond-btn.active { background: var(--emerald-soft); border-color: var(--emerald); color: var(--emerald-text); }
+
+  .stepper {
+    display: inline-flex; align-items: center; gap: 2px;
+    background: var(--emerald-soft); border: 1px solid var(--emerald-border); border-radius: 9px; padding: 2px;
+  }
+  .stepper.zero { background: var(--bg-subtle); border-color: var(--border-strong); }
+  .stepper button {
+    width: 24px; height: 24px; border: none; border-radius: 7px;
+    background: var(--bg-surface); color: var(--emerald-text); font-size: 14px; font-weight: 800; cursor: pointer;
+  }
+  .stepper.zero button { color: var(--text-secondary); }
+  .stepper button:disabled { opacity: 0.35; cursor: not-allowed; }
+  .stepper span { min-width: 22px; text-align: center; font-size: 12px; font-weight: 800; color: var(--emerald-text); }
+  .stepper.zero span { color: var(--text-muted); }
+
+  .basket-bar {
+    position: absolute; left: 10px; right: 10px; bottom: 64px; z-index: 25;
+    background: #0f172a; color: #fff; border-radius: 14px; padding: 10px 12px;
+    box-shadow: 0 10px 28px rgba(2,6,23,0.35);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    border: 1px solid rgba(255,255,255,0.14);
+  }
+  .device-frame.desktop .basket-bar { bottom: 16px; left: auto; right: 20px; width: 410px; }
+  .dark .basket-bar { background: #064e3b; border-color: #10b981; }
+  .btn-checkout {
+    border: none; border-radius: 10px; background: #10b981; color: #022c22;
+    font-size: 12px; font-weight: 800; padding: 8px 12px; cursor: pointer; white-space: nowrap;
+  }
+
+  .fab {
+    position: absolute; right: 14px; bottom: 68px; z-index: 24;
+    width: 48px; height: 48px; border-radius: 999px; border: none;
+    background: var(--emerald); color: #fff; font-size: 22px; cursor: pointer;
+    box-shadow: 0 8px 22px rgba(5,150,105,0.4);
+  }
+  .device-frame.desktop .fab { bottom: 20px; right: 20px; }
+  .app-nav {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 56px; z-index: 26;
+    background: var(--bg-surface); border-top: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(3, 1fr);
+  }
+  .device-frame.desktop .app-nav { display: none; }
+  .nav-btn {
+    border: none; background: transparent; color: var(--text-muted);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    font-size: 10px; font-weight: 700; cursor: pointer;
+  }
+  .nav-btn.active { color: var(--emerald-text); }
+
+  .modal-overlay {
+    position: absolute; inset: 0; z-index: 50; background: var(--backdrop);
+    display: flex; align-items: center; justify-content: center; padding: 0;
+  }
+  .device-frame.desktop .modal-overlay { padding: 24px; }
+  .modal-sheet {
+    width: 100%; height: 100%; background: var(--bg-surface);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .device-frame.desktop .modal-sheet {
+    max-width: 560px; height: auto; max-height: 92%; border-radius: 18px; border: 1px solid var(--border);
+  }
+  .modal-hdr {
+    padding: 13px 15px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .modal-hdr h3 { font-size: 15px; font-weight: 800; }
+  .modal-bdy { flex: 1; overflow-y: auto; padding: 14px 15px; display: flex; flex-direction: column; gap: 12px; }
+  .modal-ftr {
+    padding: 12px 15px; border-top: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .ta-list { margin-top: 6px; border: 1px solid var(--border-strong); border-radius: 10px; max-height: 160px; overflow-y: auto; background: var(--bg-surface); }
+  .ta-row {
+    width: 100%; border: none; background: transparent; text-align: left;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 10px; border-bottom: 1px solid var(--border); cursor: pointer; color: inherit;
+  }
+  .ta-row:last-child { border-bottom: none; }
+  .ta-row:hover { background: var(--emerald-soft); }
+
+  .guide-col { display: flex; flex-direction: column; gap: 14px; min-width: 300px; }
+  .info-card {
+    background: var(--bg-surface); border: 1px solid var(--border);
+    border-radius: 16px; padding: 15px 16px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .info-card h2 { font-size: 14px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+  .info-card p, .info-card li { font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; }
+  .info-card ul { padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+  .try-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    border: 1px solid var(--emerald-border); background: var(--emerald-soft); color: var(--emerald-text);
+    border-radius: 8px; padding: 5px 9px; font-size: 11px; font-weight: 700; cursor: pointer;
+  }
+  .phone-toast {
+    position: absolute; left: 14px; right: 14px; top: 62px; z-index: 60;
+    background: #0f172a; color: #fff; font-size: 12px; font-weight: 600;
+    padding: 9px 12px; border-radius: 10px; text-align: center;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.28);
+  }
+</style>
+</head>
+<body>
+  <header class="wb-header">
+    <div class="wb-title">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#059669"/>
+        <path d="M16 25.5s-8.5-5.2-8.5-11.2A4.8 4.8 0 0 1 16 11a4.8 4.8 0 0 1 8.5 3.3c0 6-8.5 11.2-8.5 11.2z" fill="#fff"/>
+        <path d="M12.3 16.3l2.5 2.5 5-5.3" fill="none" stroke="#059669" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div>
+        <h1>CharityTrack v2 — Direct High/Med Picker, $ Currency Inputs &amp; Unified Basket Editing</h1>
+        <p>Test picking High &amp; Med directly on Guide rows, dropping qty to 0 without vanishing, $XX.XX inputs, and reopening existing baskets.</p>
+      </div>
+    </div>
+    <div class="wb-controls">
+      <div class="seg" id="viewSeg">
+        <button data-view="mobile" class="active">Mobile (400px)</button>
+        <button data-view="desktop">Desktop (820px)</button>
+      </div>
+      <div class="seg" id="themeSeg">
+        <button data-theme="light" class="active">Light</button>
+        <button data-theme="dark">Dark</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wb-main">
+    <div class="device-frame" id="appRoot"></div>
+
+    <aside class="guide-col">
+      <div class="info-card">
+        <h2><span class="badge-goods">1</span> Pick High or Med Directly on Every Guide Row</h2>
+        <p>No header default toggle needed. Each Valuation Guide item shows two direct pick buttons — <b>+ High $12.00</b> and <b>+ Med $6.00</b> — so you can add either tier (or mix both High &amp; Med of the same item!) in 1 tap.</p>
+        <div><button class="try-pill" onclick="jumpToGuide()">Try Direct High / Med Picker →</button></div>
+      </div>
+
+      <div class="info-card">
+        <h2><span class="badge-cash">2</span> Qty 0 Stays Visible in Basket + Explicit Delete</h2>
+        <p>In Checkout, tapping <b>−</b> from <code>1</code> drops to <b>0</b> (<code>$0.00</code>, dimmed with <i>"0 qty — dropped on save"</i>) instead of vanishing. Tap <b>+</b> to bring it back, or tap the <b>🗑 Trash</b> button to explicitly remove it.</p>
+        <div><button class="try-pill" onclick="openEditBasket('batch-am')">Try Dropping Qty to 0 in Basket →</button></div>
+      </div>
+
+      <div class="info-card">
+        <h2><span class="badge-custom">3</span> $ Currency Inputs with Auto .00 &amp; Cents</h2>
+        <p>Every FMV and Cash amount input displays <b>$</b> inside the field, accepts dollars and cents cleanly while typing (e.g., type <code>14.5</code> or <code>18</code>), and auto-formats to 2 decimals (<code>14.50</code>, <code>18.00</code>) on blur.</p>
+        <div><button class="try-pill" onclick="openSampleItemEdit()">Try $ Input in Edit Item →</button></div>
+      </div>
+
+      <div class="info-card">
+        <h2><span class="badge-edit-mode">4</span> Edit Drop-Off Reopens the Exact Same Basket!</h2>
+        <p>Tapping <b>Edit Basket</b> (or <b>+ Receipt</b>) on any Layer 2 drop-off reopens the exact same <b>Basket Checkout</b> screen preloaded with its existing <code>batchId</code>, Charity, Date, Receipts, and all items:</p>
+        <ul>
+          <li>Tap <b>+ Add More Items</b> to jump into the Guide and pick more items into that same basket.</li>
+          <li>Drop an existing item to <b>0</b> (or Trash it) to remove it on save.</li>
+          <li><b>Save Changes</b> preserves the original <code>batchId</code> (never creates a duplicate basket!).</li>
+          <li>Individual Layer 3 rows still have a quick <b>Edit Item</b> modal for fast single-item fixes.</li>
+        </ul>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;">
+          <button class="try-pill" onclick="openEditBasket('batch-am')">Reopen Goodwill Morning Basket →</button>
+          <button class="try-pill" onclick="startNewSameDayBasket()">Start 3rd Separate Basket Today →</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+<script>
+const CATALOG = [
+  { id: 1, item: "Men's Dress Shirt", category: 'Clothing', path: ['Clothing', "Men's"], high: 12, med: 6 },
+  { id: 2, item: "Men's Jeans", category: 'Clothing', path: ['Clothing', "Men's"], high: 15, med: 8 },
+  { id: 3, item: "Women's Winter Coat", category: 'Clothing', path: ['Clothing', "Women's"], high: 40, med: 20 },
+  { id: 4, item: 'End Table', category: 'Furniture', path: ['Furniture', 'Living Room'], high: 50, med: 25 },
+  { id: 5, item: 'Coffee Table', category: 'Furniture', path: ['Furniture', 'Living Room'], high: 65, med: 32 },
+  { id: 6, item: 'Hardcover Book', category: 'Books & Media', path: ['Books & Media', 'Books'], high: 3, med: 1.5 },
+  { id: 7, item: 'Coffee Maker', category: 'Appliances', path: ['Appliances', 'Kitchen'], high: 18, med: 9 },
+  { id: 8, item: 'Table Lamp', category: 'Household', path: ['Household', 'Lighting'], high: 16, med: 8 },
+];
+
+const CHARITIES = [
+  { id: 'c1', name: 'Goodwill Industries', ein: '36-2167730', defaultType: 'goods' },
+  { id: 'c2', name: 'Salvation Army', ein: '36-2167910', defaultType: 'both' },
+  { id: 'c3', name: 'Greater Chicago Food Depository', ein: '36-2971864', defaultType: 'cash' },
+];
+
+const fmt = (n) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtDec = (n) => Number.isFinite(Number(n)) ? Number(n).toFixed(2) : '0.00';
+const fmtDate = (ymd) => {
+  const [y,m,d] = ymd.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+const charityById = (id) => CHARITIES.find(c => c.id === id);
+
+const state = {
+  view: 'mobile',
+  theme: 'light',
+  tab: 'guide', // start on Guide so direct High/Med pickers are immediately visible!
+  search: '',
+  groupByCharity: true,
+  collapsedCharities: {},
+  expandedBaskets: { 'batch-am': true },
+
+  donations: [
+    { id: 'd1', batchId: 'batch-am', charityId: 'c1', date: '2026-12-28', type: 'goods', itemName: "Men's Dress Shirt", catalogId: 1, quality: 'High', qty: 3, fmv: 12, receipts: ['goodwill_slip_p1.jpg', 'goodwill_slip_p2.jpg'], note: 'Dry-cleaned' },
+    { id: 'd2', batchId: 'batch-am', charityId: 'c1', date: '2026-12-28', type: 'goods', itemName: 'End Table', catalogId: 4, quality: 'Medium', qty: 1, fmv: 25, receipts: ['goodwill_slip_p1.jpg', 'goodwill_slip_p2.jpg'], note: '' },
+    { id: 'd3', batchId: 'batch-pm', charityId: 'c1', date: '2026-12-28', type: 'goods', itemName: "Women's Winter Coat", catalogId: 3, quality: 'High', qty: 2, fmv: 40, receipts: [], note: '' },
+    { id: 'd4', batchId: 'batch-pm', charityId: 'c1', date: '2026-12-28', type: 'goods', itemName: 'Hardcover Book', catalogId: 6, quality: 'High', qty: 6, fmv: 3, receipts: [], note: '' },
+    { id: 'd5', batchId: '', charityId: 'c3', date: '2026-12-15', type: 'cash', paymentType: 'Card', amount: 250, receipts: ['gcfd_2026_receipt.pdf'], note: 'Holiday drive' },
+    { id: 'd6', batchId: 'batch-sa', charityId: 'c2', date: '2026-11-10', type: 'goods', itemName: 'Coffee Maker', catalogId: 7, quality: 'Custom', qty: 1, fmv: 22.5, receipts: ['sa_nov10.pdf'], note: '' },
+  ],
+
+  guideQuery: '',
+  customOpen: false,
+  customName: '',
+  customQty: '1',
+  customFmvStr: '',
+
+  // Unified Basket (used for BOTH new drop-offs AND editing existing drop-offs!)
+  basket: {
+    editingBatchId: null, // null = new basket; string = reopening existing batch!
+    originalRowIds: [],   // tracks existing saved donationIds when editing
+    charityId: '',
+    date: '2026-12-28',
+    receipts: [],
+    confirmDeleteBasket: false,
+    items: [
+      { key: 'cat:1:High', donationId: null, catalogId: 1, itemName: "Men's Dress Shirt", quality: 'High', qty: 2, fmv: 12, fmvStr: '12.00', note: '' },
+      { key: 'cat:1:Medium', donationId: null, catalogId: 1, itemName: "Men's Dress Shirt", quality: 'Medium', qty: 1, fmv: 6, fmvStr: '6.00', note: '' },
+    ],
+  },
+
+  modal: null, // { kind: 'checkout' } | { kind: 'edit-item' }
+  draftItem: null,
+  itemTaOpen: false,
+  newReceiptText: '',
+  toast: '',
+};
+
+const rowTotal = (d) => d.type === 'cash' ? d.amount : d.qty * d.fmv;
+const activeBasketItems = () => state.basket.items.filter(i => i.qty > 0);
+const basketQtyCount = () => state.basket.items.reduce((s, i) => s + Math.max(0, i.qty), 0);
+const basketTotalVal = () => state.basket.items.reduce((s, i) => s + Math.max(0, i.qty) * i.fmv, 0);
+
+function flash(msg) {
+  state.toast = msg;
+  render();
+  setTimeout(() => { if (state.toast === msg) { state.toast = ''; render(); } }, 2600);
+}
+
+function groupIntoEntries(list) {
+  const map = new Map();
+  const entries = [];
+  for (const d of list) {
+    if (d.type === 'cash') {
+      entries.push({ kind: 'cash', key: 'cash:' + d.id, charityId: d.charityId, date: d.date, item: d, total: d.amount });
+    } else {
+      const k = d.batchId || `legacy:${d.charityId}|${d.date}|${d.receipts.join('\n')}`;
+      let g = map.get(k);
+      if (!g) {
+        g = { kind: 'basket', key: k, batchId: d.batchId, charityId: d.charityId, date: d.date, receipts: [...d.receipts], items: [], total: 0 };
+        map.set(k, g);
+        entries.push(g);
+      }
+      g.items.push(d);
+      g.total += rowTotal(d);
+    }
+  }
+  entries.sort((a, b) => b.date.localeCompare(a.date));
+  return entries;
+}
+
+function previewText(items) {
+  if (items.length === 1) return `${items[0].itemName}${items[0].qty > 1 ? ` × ${items[0].qty}` : ''}`;
+  const names = items.slice(0, 2).map(i => i.itemName).join(', ');
+  return `${items.length} items · ${names}${items.length > 2 ? ` +${items.length - 2}` : ''}`;
+}
+
+function openEditBasket(batchKey) {
+  const rows = state.donations.filter(d => d.type === 'goods' && (d.batchId === batchKey || `legacy:${d.charityId}|${d.date}|${d.receipts.join('\n')}` === batchKey));
+  if (!rows.length) return;
+  state.basket = {
+    editingBatchId: rows[0].batchId || batchKey,
+    originalRowIds: rows.map(r => r.id),
+    charityId: rows[0].charityId,
+    date: rows[0].date,
+    receipts: [...rows[0].receipts],
+    confirmDeleteBasket: false,
+    items: rows.map(r => ({
+      key: r.catalogId && (r.quality === 'High' || r.quality === 'Medium') ? `cat:${r.catalogId}:${r.quality}` : `existing:${r.id}`,
+      donationId: r.id,
+      catalogId: r.catalogId,
+      itemName: r.itemName,
+      quality: r.quality,
+      qty: r.qty,
+      fmv: r.fmv,
+      fmvStr: fmtDec(r.fmv),
+      note: r.note || '',
+    })),
+  };
+  state.newReceiptText = '';
+  state.modal = { kind: 'checkout' };
+  render();
+}
+
+function openEditItem(id) {
+  const d = state.donations.find(x => x.id === id);
+  if (!d) return;
+  state.draftItem = {
+    ...d,
+    receipts: [...(d.receipts || [])],
+    fmvStr: d.type === 'cash' ? fmtDec(d.amount) : fmtDec(d.fmv),
+  };
+  state.itemTaOpen = false;
+  state.modal = { kind: 'edit-item' };
+  render();
+}
+
+function render() {
+  const root = document.getElementById('appRoot');
+  root.className = 'device-frame' + (state.view === 'desktop' ? ' desktop' : '');
+
+  const goodsTotal = state.donations.filter(d => d.type === 'goods').reduce((s, d) => s + rowTotal(d), 0);
+  const cashTotal = state.donations.filter(d => d.type === 'cash').reduce((s, d) => s + rowTotal(d), 0);
+  const grandTotal = goodsTotal + cashTotal;
+  const bQty = basketQtyCount();
+  const bTotal = basketTotalVal();
+  const isEditingBasket = Boolean(state.basket.editingBatchId);
+
+  const q = state.search.trim().toLowerCase();
+  const filtered = state.donations.filter(d => {
+    if (!q) return true;
+    const ch = charityById(d.charityId)?.name.toLowerCase() || '';
+    return `${d.itemName || ''} ${d.paymentType || ''} ${d.note || ''} ${ch}`.toLowerCase().includes(q);
+  });
+
+  const byCharity = new Map();
+  for (const d of filtered) {
+    if (!byCharity.has(d.charityId)) byCharity.set(d.charityId, []);
+    byCharity.get(d.charityId).push(d);
+  }
+  const charityGroups = Array.from(byCharity.entries())
+    .map(([cid, rows]) => ({
+      charity: charityById(cid),
+      entries: groupIntoEntries(rows),
+      total: rows.reduce((s, r) => s + rowTotal(r), 0),
+    }))
+    .sort((a, b) => b.total - a.total);
+
+  let mainHtml = '';
+
+  if (state.tab === 'donations') {
+    mainHtml += `
+      <div class="hero-mobile">
+        <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#d1fae5;">
+          <span>2026 Total Deductible</span><span>${state.donations.length} entries</span>
+        </div>
+        <div class="tabular" style="font-size:26px;font-weight:800;margin:2px 0 8px;">${fmt(grandTotal)}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div style="background:rgba(255,255,255,0.16);border-radius:10px;padding:6px 9px;">
+            <div style="font-size:10px;color:#d1fae5;">Goods</div>
+            <strong class="tabular" style="font-size:13px;">${fmt(goodsTotal)}</strong>
+          </div>
+          <div style="background:rgba(255,255,255,0.16);border-radius:10px;padding:6px 9px;">
+            <div style="font-size:10px;color:#d1fae5;">Cash</div>
+            <strong class="tabular" style="font-size:13px;">${fmt(cashTotal)}</strong>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  mainHtml += `
+    <div class="kpi-desktop">
+      <div class="kpi-card accent">
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--emerald-text);">2026 Total Deductible</div>
+        <div class="tabular" style="font-size:22px;font-weight:800;margin-top:2px;">${fmt(grandTotal)}</div>
+      </div>
+      <div class="kpi-card">
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--text-muted);">Goods Donated</div>
+        <div class="tabular" style="font-size:20px;font-weight:800;margin-top:2px;">${fmt(goodsTotal)}</div>
+      </div>
+      <div class="kpi-card">
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--text-muted);">Cash Donated</div>
+        <div class="tabular" style="font-size:20px;font-weight:800;margin-top:2px;">${fmt(cashTotal)}</div>
+      </div>
+    </div>
+
+    <div class="desktop-tabs">
+      <button class="desktop-tab ${state.tab==='donations'?'active':''}" onclick="setTab('donations')">Donations</button>
+      <button class="desktop-tab ${state.tab==='charities'?'active':''}" onclick="setTab('charities')">Charities</button>
+      <button class="desktop-tab ${state.tab==='guide'?'active':''}" onclick="setTab('guide')">Valuation Guide${bQty>0?` (${bQty})`:''}</button>
+    </div>
+  `;
+
+  // TAB 1: DONATIONS (3-LAYER ACCORDION)
+  if (state.tab === 'donations') {
+    mainHtml += `
+      <div class="card card-pad" style="display:flex;gap:8px;">
+        <input id="donSearchInput" class="input" placeholder="Search donations…"
+          value="${state.search.replace(/"/g,'&quot;')}" oninput="onDonSearch(this.value)" />
+        <button class="btn-sec" style="white-space:nowrap;" onclick="state.groupByCharity=!state.groupByCharity;render();">
+          ${state.groupByCharity ? 'By Charity' : 'Chronological'}
+        </button>
+      </div>
+    `;
+
+    const renderEntry = (entry, showCharity) => {
+      if (entry.kind === 'cash') {
+        const d = entry.item;
+        return `
+          <div class="l2-wrap">
+            <div class="l2-hdr">
+              <div class="l2-top">
+                <div style="min-width:0;flex:1;">
+                  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+                    <span class="badge-cash">Cash</span>
+                    <span style="font-size:12px;font-weight:700;">${fmtDate(d.date)}</span>
+                    ${showCharity ? `<span style="font-size:11px;color:var(--text-muted);">· ${charityById(d.charityId)?.name}</span>` : ''}
+                  </div>
+                  <div style="font-size:13px;font-weight:600;margin-top:3px;">${d.paymentType} Donation${d.note ? ` <span style="font-size:11px;color:var(--text-muted);font-weight:400;">· ${d.note}</span>` : ''}</div>
+                </div>
+                <strong class="tabular" style="font-size:13px;">${fmt(d.amount)}</strong>
+              </div>
+              <div class="l2-actions" style="padding-left:0;">
+                <div class="l2-receipts">
+                  ${d.receipts.map(r => `<button class="badge-receipt" onclick="flash('Viewing ${r}')">🧾 ${r}</button>`).join('')}
+                  <button class="badge-receipt-add" onclick="openEditItem('${d.id}')">${d.receipts.length ? '+ Receipt' : '+ Add Receipt'}</button>
+                </div>
+                <div style="display:flex;gap:2px;">
+                  <button class="btn-ghost" onclick="openEditItem('${d.id}')">✎ Edit</button>
+                  <button class="btn-ghost-danger" onclick="deleteRow('${d.id}')">🗑 Delete</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      const isOpen = Boolean(q) || Boolean(state.expandedBaskets[entry.key]);
+      return `
+        <div class="l2-wrap">
+          <div class="l2-hdr">
+            <div class="l2-top">
+              <button class="l2-toggle" onclick="toggleBasket('${entry.key}')">
+                <span class="chev ${isOpen ? '' : 'rot'}">▾</span>
+                <div style="min-width:0;">
+                  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+                    <span class="badge-goods">Goods</span>
+                    <span style="font-size:12px;font-weight:700;">${fmtDate(entry.date)}</span>
+                    ${showCharity ? `<span style="font-size:11px;color:var(--text-muted);">· ${charityById(entry.charityId)?.name}</span>` : ''}
+                  </div>
+                  <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:255px;">
+                    ${previewText(entry.items)}
+                  </div>
+                </div>
+              </button>
+              <strong class="tabular" style="font-size:13px;color:var(--emerald-text);flex-shrink:0;">${fmt(entry.total)}</strong>
+            </div>
+
+            <div class="l2-actions">
+              <div class="l2-receipts">
+                ${entry.receipts.map((r, i) => `<button class="badge-receipt" onclick="flash('Viewing ${r}')">🧾 ${entry.receipts.length > 1 ? `Receipt ${i+1}` : r}</button>`).join('')}
+                <button class="badge-receipt-add" onclick="openEditBasket('${entry.key}')">
+                  ${entry.receipts.length ? '+ Receipt' : '+ Add Receipt'}
+                </button>
+              </div>
+              <button class="btn-ghost" onclick="openEditBasket('${entry.key}')">✎ Edit Basket</button>
+            </div>
+          </div>
+
+          ${isOpen ? `
+            <div class="l3-box">
+              ${entry.items.map(it => `
+                <div class="l3-row">
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-size:13px;font-weight:600;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                      <span>${it.itemName}</span>
+                      ${it.quality === 'Custom' ? `<span class="badge-custom">Custom price</span>` : ''}
+                    </div>
+                    <div style="font-size:11px;color:var(--text-muted);">
+                      ${it.quality} · Qty ${it.qty} × ${fmt(it.fmv)}${it.note ? ` · ${it.note}` : ''}
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                    <strong class="tabular" style="font-size:12px;margin-right:2px;">${fmt(rowTotal(it))}</strong>
+                    <button class="btn-ghost" onclick="openEditItem('${it.id}')" title="Edit item">✎</button>
+                    <button class="btn-ghost-danger" onclick="deleteRow('${it.id}')" title="Delete item">🗑</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    };
+
+    if (state.groupByCharity) {
+      mainHtml += charityGroups.map(g => {
+        const cid = g.charity.id;
+        const collapsed = Boolean(state.collapsedCharities[cid]) && !q;
+        return `
+          <div class="card">
+            <div class="l1-hdr ${collapsed ? 'collapsed' : ''}">
+              <button class="l1-toggle" onclick="toggleCharity('${cid}')">
+                <span class="chev ${collapsed ? 'rot' : ''}">▾</span>
+                <div style="min-width:0;">
+                  <div style="font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${g.charity.name}</div>
+                  <div style="font-size:11px;color:var(--text-muted);">${g.entries.length} donation${g.entries.length===1?'':'s'} · <strong class="tabular" style="color:var(--emerald-text);">${fmt(g.total)}</strong></div>
+                </div>
+              </button>
+              <button class="btn-donate" onclick="startDonateForCharity('${cid}')">+ Donate</button>
+            </div>
+            ${!collapsed ? `<div>${g.entries.map(e => renderEntry(e, false)).join('')}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+    } else {
+      mainHtml += `<div class="card">${groupIntoEntries(filtered).map(e => renderEntry(e, true)).join('')}</div>`;
+    }
+  }
+
+  // TAB 2: CHARITIES
+  if (state.tab === 'charities') {
+    mainHtml += CHARITIES.map(c => `
+      <div class="card card-pad" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <div>
+          <div style="font-size:14px;font-weight:700;">${c.name}</div>
+          <div style="font-size:11px;color:var(--text-muted);">EIN ${c.ein} · Default: ${c.defaultType}</div>
+        </div>
+        <button class="btn-donate" onclick="startDonateForCharity('${c.id}')">+ Donate</button>
+      </div>
+    `).join('');
+  }
+
+  // TAB 3: VALUATION GUIDE STOREFRONT (Direct High & Med Buttons on Every Row!)
+  if (state.tab === 'guide') {
+    const gq = state.guideQuery.trim().toLowerCase();
+    const matches = CATALOG.filter(c => !gq || (c.item + ' ' + c.path.join(' ')).toLowerCase().includes(gq));
+    const exactMatch = CATALOG.some(c => c.item.toLowerCase() === gq);
+
+    mainHtml += `
+      <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px;">
+        <div>
+          <div style="font-size:15px;font-weight:800;">Valuation Guide</div>
+          <div style="font-size:11px;color:var(--text-muted);">Tap <b>High</b> or <b>Med</b> directly on any item to add it to your basket</div>
+        </div>
+
+        ${isEditingBasket ? `
+          <div class="subtle-box" style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--amber-soft);border-color:var(--amber-border);">
+            <div style="font-size:12px;font-weight:700;color:var(--amber-text);">
+              Editing drop-off: ${charityById(state.basket.charityId)?.name} · ${fmtDate(state.basket.date)}
+            </div>
+            <button class="btn-sec" style="padding:4px 8px;font-size:11px;" onclick="state.modal={kind:'checkout'};render();">Back to Basket</button>
+          </div>
+        ` : (state.basket.charityId ? `
+          <div class="subtle-box" style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--emerald-soft);border-color:var(--emerald-border);">
+            <div style="font-size:12px;font-weight:700;color:var(--emerald-text);">
+              Donating to: ${charityById(state.basket.charityId)?.name}
+            </div>
+            <button class="btn-ghost" style="color:var(--emerald-text);" onclick="state.basket.charityId='';render();">✕</button>
+          </div>
+        ` : '')}
+
+        <div style="display:flex;gap:6px;">
+          <input id="guideSearchInput" class="input" placeholder="Search items (e.g. shirt, table, lamp)…"
+            value="${state.guideQuery.replace(/"/g,'&quot;')}" oninput="onGuideSearch(this.value)" />
+          <button class="btn-sec" style="white-space:nowrap;" onclick="state.customOpen=!state.customOpen;state.customName=state.guideQuery;render();">+ Custom</button>
+        </div>
+
+        ${state.customOpen ? `
+          <div class="subtle-box" style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:12px;font-weight:800;">Add Custom Item to Basket</div>
+            <input class="input" placeholder="Item name (e.g. Standing Desk Converter)" value="${state.customName.replace(/"/g,'&quot;')}" oninput="state.customName=this.value" />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div><label class="label">Qty</label><input type="number" min="1" class="input tabular" value="${state.customQty}" oninput="state.customQty=this.value" /></div>
+              <div>
+                <label class="label">Unit FMV</label>
+                <div class="money-wrap">
+                  <span class="money-prefix">$</span>
+                  <input id="customFmvInput" type="text" inputmode="decimal" class="input money-input" placeholder="0.00"
+                    value="${state.customFmvStr}" oninput="state.customFmvStr=sanitizeMoneyInput(this.value);this.value=state.customFmvStr;"
+                    onblur="state.customFmvStr=blurMoneyFormat(this.value);this.value=state.customFmvStr;" />
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:6px;">
+              <button class="btn-sec" onclick="state.customOpen=false;render();">Cancel</button>
+              <button class="btn-primary" onclick="submitCustomToBasket()">Add to Basket</button>
+            </div>
+          </div>
+        ` : ''}
+
+        <div style="border:1px solid var(--border);border-radius:12px;overflow:hidden;">
+          ${matches.map(c => {
+            const hiItem = state.basket.items.find(i => i.key === `cat:${c.id}:High` && i.qty > 0);
+            const medItem = state.basket.items.find(i => i.key === `cat:${c.id}:Medium` && i.qty > 0);
+            return `
+              <div class="guide-row ${hiItem || medItem ? 'has-any' : ''}">
+                <div>
+                  <div style="font-size:13px;font-weight:700;">${c.item}</div>
+                  <div style="font-size:11px;color:var(--text-muted);">${c.path.join(' › ')}</div>
+                </div>
+                <div class="tier-grid">
+                  ${hiItem ? `
+                    <div class="tier-stepper">
+                      <button onclick="stepGuideTier(${c.id}, 'High', -1)">−</button>
+                      <span class="ts-mid tabular">High · ${hiItem.qty}</span>
+                      <button onclick="stepGuideTier(${c.id}, 'High', 1)">+</button>
+                    </div>
+                  ` : `
+                    <button class="tier-btn" onclick="stepGuideTier(${c.id}, 'High', 1)">
+                      <span class="tier-lbl">+ High</span>
+                      <span class="tier-val tabular">${fmt(c.high)}</span>
+                    </button>
+                  `}
+
+                  ${medItem ? `
+                    <div class="tier-stepper">
+                      <button onclick="stepGuideTier(${c.id}, 'Medium', -1)">−</button>
+                      <span class="ts-mid tabular">Med · ${medItem.qty}</span>
+                      <button onclick="stepGuideTier(${c.id}, 'Medium', 1)">+</button>
+                    </div>
+                  ` : `
+                    <button class="tier-btn" onclick="stepGuideTier(${c.id}, 'Medium', 1)">
+                      <span class="tier-lbl">+ Med</span>
+                      <span class="tier-val tabular">${fmt(c.med)}</span>
+                    </button>
+                  `}
+                </div>
+              </div>
+            `;
+          }).join('')}
+          ${gq && !exactMatch ? `
+            <button class="ta-row" style="background:var(--bg-subtle-2);" onclick="state.customOpen=true;state.customName=state.guideQuery;render();">
+              <span style="font-size:12px;font-weight:700;color:var(--emerald-text);">+ Add "${state.guideQuery}" as custom item</span>
+              <span style="font-size:11px;color:var(--text-muted);">Set $ price →</span>
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  // MODALS
+  let modalHtml = '';
+
+  // UNIFIED BASKET MODAL (Both New Checkout AND Edit Existing Drop-Off!)
+  if (state.modal?.kind === 'checkout') {
+    const b = state.basket;
+    const activeCount = activeBasketItems().length;
+    const zeroCount = b.items.length - activeCount;
+
+    modalHtml = `
+      <div class="modal-overlay">
+        <div class="modal-sheet">
+          <div class="modal-hdr">
+            <div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <h3>${isEditingBasket ? 'Edit Drop-Off Basket' : 'Donation Basket Checkout'}</h3>
+                ${isEditingBasket ? `<span class="badge-edit-mode">ID: ${b.editingBatchId}</span>` : ''}
+              </div>
+              <div style="font-size:11px;color:var(--text-muted);">
+                ${bQty} item${bQty===1?'':'s'} across ${activeCount} active line${activeCount===1?'':'s'}
+                ${zeroCount > 0 ? ` · ${zeroCount} at 0 qty (dropped on save)` : ''}
+              </div>
+            </div>
+            <button class="btn-sec" style="padding:5px 8px;" onclick="closeModalKeepOrDiscard()">✕</button>
+          </div>
+          <div class="modal-bdy">
+            <div class="subtle-box" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--emerald-text);">1 · Drop-Off Details</div>
+              <div>
+                <label class="label">Charity *</label>
+                <select class="select" onchange="state.basket.charityId=this.value">
+                  <option value="">Select a charity…</option>
+                  ${CHARITIES.map(c => `<option value="${c.id}" ${b.charityId===c.id?'selected':''}>${c.name}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="label">Donation Date *</label>
+                <input type="date" class="input" value="${b.date}" onchange="state.basket.date=this.value" />
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                  <label class="label" style="margin:0;">Receipts (${b.receipts.length}/10)</label>
+                  <button class="btn-donate" style="padding:3px 8px;" onclick="attachMockReceipt('basket')">+ Upload Photo / PDF</button>
+                </div>
+                ${b.receipts.length === 0 ? `<div style="font-size:11px;color:var(--text-muted);margin-bottom:4px;">Optional — attach now or add later from Donations.</div>` : b.receipts.map((r, i) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;padding:4px 8px;font-size:11px;margin-bottom:4px;">
+                    <span>🧾 ${r}</span>
+                    <button class="btn-ghost-danger" onclick="state.basket.receipts.splice(${i},1);render();">Remove</button>
+                  </div>
+                `).join('')}
+                <div style="display:flex;gap:6px;margin-top:4px;">
+                  <input class="input" style="font-size:12px;padding:5px 8px;" placeholder="Or paste Drive link / filename…" value="${state.newReceiptText}" oninput="state.newReceiptText=this.value" />
+                  <button class="btn-sec" style="padding:5px 9px;" onclick="addTextReceipt('basket')">Add</button>
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--text-muted);">2 · Items</span>
+                <button class="btn-donate" style="padding:4px 9px;" onclick="state.modal=null;state.tab='guide';render();">+ Add More Items</button>
+              </div>
+
+              ${b.items.length === 0 ? `
+                <div class="subtle-box" style="text-align:center;padding:18px;font-size:12px;color:var(--text-muted);">
+                  Basket is empty. Tap <b>+ Add More Items</b> to pick from the Valuation Guide.
+                </div>
+              ` : b.items.map((it, idx) => {
+                const cat = it.catalogId ? CATALOG.find(c => c.id === it.catalogId) : null;
+                const activePill = cat && Number(it.fmv) === cat.high ? 'High' : cat && Number(it.fmv) === cat.med ? 'Medium' : null;
+                const isZero = it.qty === 0;
+                return `
+                  <div class="card card-pad" style="display:flex;flex-direction:column;gap:7px;${isZero ? 'opacity:0.58;border-style:dashed;' : ''}">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                      <div style="font-size:13px;font-weight:700;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                        <span>${it.itemName}</span>
+                        ${!cat ? `<span class="badge-custom">Custom</span>` : (!activePill ? `<span class="badge-custom">Custom price</span>` : '')}
+                        ${isZero ? `<span class="badge-custom" style="background:var(--rose-soft);color:var(--rose);border-color:var(--rose-border);">${it.donationId ? '0 qty · removes on save' : '0 qty · dropped on save'}</span>` : ''}
+                      </div>
+                      <div style="display:flex;align-items:center;gap:4px;shrink:0;">
+                        <strong class="tabular" style="font-size:13px;color:${isZero ? 'var(--text-muted)' : 'var(--emerald-text)'};">${fmt(it.qty * it.fmv)}</strong>
+                        <button class="btn-ghost-danger" onclick="removeBasketRow(${idx})" title="Remove line">🗑</button>
+                      </div>
+                    </div>
+
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <div class="stepper ${isZero ? 'zero' : ''}">
+                        <button ${isZero ? 'disabled' : ''} onclick="stepCheckoutQty(${idx}, -1)">−</button>
+                        <span class="tabular">${it.qty}</span>
+                        <button onclick="stepCheckoutQty(${idx}, 1)">+</button>
+                      </div>
+                      ${cat ? `
+                        <div class="cond-2 checkout-cond" style="flex:1;min-width:110px;">
+                          <button class="cond-btn ${activePill==='High'?'active':''}" onclick="setBasketCond(${idx}, 'High')">High</button>
+                          <button class="cond-btn ${activePill==='Medium'?'active':''}" onclick="setBasketCond(${idx}, 'Medium')">Med</button>
+                        </div>
+                      ` : `<span style="flex:1;font-size:11px;color:var(--text-muted);">Custom item</span>`}
+                      <div class="money-wrap" style="width:94px;">
+                        <span class="money-prefix">$</span>
+                        <input id="basketFmv-${idx}" type="text" inputmode="decimal" class="input money-input" style="padding:5px 7px;font-size:12px;"
+                          value="${it.fmvStr}"
+                          oninput="onBasketFmvInput(${idx}, this.value)"
+                          onblur="onBasketFmvBlur(${idx}, this.value)" />
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            ${isEditingBasket ? `
+              <div class="subtle-box" style="border-color:var(--rose-border);background:var(--rose-soft);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:var(--rose);">Delete Entire Drop-Off</div>
+                  <div style="font-size:11px;color:var(--text-secondary);">Removes all ${b.originalRowIds.length} saved items in this basket.</div>
+                </div>
+                ${b.confirmDeleteBasket ? `
+                  <div style="display:flex;gap:5px;">
+                    <button class="btn-sec" onclick="state.basket.confirmDeleteBasket=false;render();">Cancel</button>
+                    <button class="btn-primary" style="background:var(--rose);" onclick="deleteEditingBasket()">Confirm</button>
+                  </div>
+                ` : `
+                  <button class="btn-ghost-danger" style="border:1px solid var(--rose-border);" onclick="state.basket.confirmDeleteBasket=true;render();">Delete</button>
+                `}
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="modal-ftr">
+            <div>
+              <div style="font-size:10px;color:var(--text-muted);font-weight:700;text-transform:uppercase;">Basket Total</div>
+              <div class="tabular" style="font-size:16px;font-weight:800;color:var(--emerald-text);">${fmt(bTotal)}</div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn-sec" onclick="closeModalKeepOrDiscard()">${isEditingBasket ? 'Cancel' : 'Keep Browsing'}</button>
+              <button class="btn-primary" ${!isEditingBasket && activeCount === 0 ? 'disabled' : ''} onclick="completeCheckout()">
+                ${isEditingBasket ? `Save Changes (${activeCount})` : `Complete (${activeCount})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // INDIVIDUAL ITEM EDIT MODAL (Layer 3 Quick Edit or Cash Row Edit)
+  if (state.modal?.kind === 'edit-item' && state.draftItem) {
+    const it = state.draftItem;
+    const cat = it.catalogId ? CATALOG.find(c => c.id === it.catalogId) : null;
+    const activePill = cat && Number(it.fmv) === cat.high ? 'High' : cat && Number(it.fmv) === cat.med ? 'Medium' : null;
+    const taMatches = state.itemTaOpen && it.itemName?.trim()
+      ? CATALOG.filter(c => (c.item + ' ' + c.path.join(' ')).toLowerCase().includes(it.itemName.trim().toLowerCase())).slice(0, 5)
+      : [];
+
+    modalHtml = `
+      <div class="modal-overlay">
+        <div class="modal-sheet">
+          <div class="modal-hdr">
+            <h3>${it.type === 'cash' ? 'Edit Cash Donation' : 'Edit Item'}</h3>
+            <button class="btn-sec" style="padding:5px 8px;" onclick="state.modal=null;render();">✕</button>
+          </div>
+          <div class="modal-bdy">
+            ${it.type === 'goods' ? `
+              <div class="subtle-box" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div style="font-size:12px;">
+                  <span style="color:var(--text-muted);">Drop-Off:</span> <b>${charityById(it.charityId)?.name}</b> · ${fmtDate(it.date)}
+                </div>
+                <button class="btn-ghost" style="color:var(--emerald-text);" onclick="openEditBasket('${it.batchId}')">Edit full basket →</button>
+              </div>
+
+              <div>
+                <label class="label">Item Description *</label>
+                <input id="editItemNameInput" class="input" value="${it.itemName.replace(/"/g,'&quot;')}"
+                  oninput="onEditItemName(this.value)" placeholder="Type to search Valuation Guide…" />
+                ${taMatches.length > 0 ? `
+                  <div class="ta-list">
+                    ${taMatches.map(m => `
+                      <button class="ta-row" onclick="pickEditItemCatalog(${m.id})">
+                        <div><div style="font-size:12px;font-weight:700;">${m.item}</div><div style="font-size:10px;color:var(--text-muted);">${m.path.join(' › ')}</div></div>
+                        <div class="tabular" style="font-size:11px;font-weight:700;color:var(--emerald-text);">Hi ${fmt(m.high)} / Med ${fmt(m.med)}</div>
+                      </button>
+                    `).join('')}
+                  </div>
+                ` : ''}
+              </div>
+
+              ${cat ? `
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                    <label class="label" style="margin:0;">Condition</label>
+                    ${!activePill ? `<span class="badge-custom">Custom price</span>` : `<span style="font-size:10px;color:var(--text-muted);">Guide FMV active</span>`}
+                  </div>
+                  <div class="cond-2">
+                    <button class="cond-btn ${activePill==='High'?'active':''}" onclick="setEditItemCond('High')">High (${fmt(cat.high)})</button>
+                    <button class="cond-btn ${activePill==='Medium'?'active':''}" onclick="setEditItemCond('Medium')">Medium (${fmt(cat.med)})</button>
+                  </div>
+                </div>
+              ` : `<div style="font-size:11px;color:var(--amber-text);font-weight:600;">Custom item — set Unit FMV below.</div>`}
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div>
+                  <label class="label">Quantity *</label>
+                  <input id="editItemQtyInput" type="number" min="1" class="input tabular" value="${it.qty}" oninput="onEditItemQty(this.value)" />
+                </div>
+                <div>
+                  <label class="label">Unit FMV *</label>
+                  <div class="money-wrap">
+                    <span class="money-prefix">$</span>
+                    <input id="editItemFmvInput" type="text" inputmode="decimal" class="input money-input"
+                      value="${it.fmvStr}" oninput="onEditItemFmvInput(this.value)" onblur="onEditItemFmvBlur(this.value)" />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label class="label">Item Note (optional)</label>
+                <input class="input" value="${(it.note || '').replace(/"/g,'&quot;')}" oninput="state.draftItem.note=this.value" />
+              </div>
+            ` : `
+              <div>
+                <label class="label">Charity *</label>
+                <select class="select" onchange="state.draftItem.charityId=this.value">
+                  ${CHARITIES.map(c => `<option value="${c.id}" ${it.charityId===c.id?'selected':''}>${c.name}</option>`).join('')}
+                </select>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div><label class="label">Date *</label><input type="date" class="input" value="${it.date}" onchange="state.draftItem.date=this.value" /></div>
+                <div>
+                  <label class="label">Amount *</label>
+                  <div class="money-wrap">
+                    <span class="money-prefix">$</span>
+                    <input id="editCashAmtInput" type="text" inputmode="decimal" class="input money-input"
+                      value="${it.fmvStr}" oninput="onEditCashAmtInput(this.value)" onblur="onEditCashAmtBlur(this.value)" />
+                  </div>
+                </div>
+              </div>
+            `}
+          </div>
+          <div class="modal-ftr">
+            <div>
+              <span style="font-size:11px;color:var(--text-muted);">Total: </span>
+              <strong class="tabular" style="font-size:15px;color:var(--emerald-text);">${fmt(rowTotal(it))}</strong>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn-sec" onclick="state.modal=null;render();">Cancel</button>
+              <button class="btn-primary" onclick="saveItemEdit()">Save Item</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const showStickyBar = state.tab === 'guide' && (state.basket.items.length > 0 || isEditingBasket);
+
+  root.innerHTML = `
+    <div class="app-topbar">
+      <div class="app-brand">
+        <svg width="26" height="26" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#059669"/><path d="M16 25.5s-8.5-5.2-8.5-11.2A4.8 4.8 0 0 1 16 11a4.8 4.8 0 0 1 8.5 3.3c0 6-8.5 11.2-8.5 11.2z" fill="#fff"/><path d="M12.3 16.3l2.5 2.5 5-5.3" fill="none" stroke="#059669" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>CharityTrack</span>
+      </div>
+      <div class="app-topbar-right">
+        <span class="yr-pill">2026 ▾</span>
+        <button class="top-btn" onclick="flash('Exported 2026 PDF receipt')">Export</button>
+        <div class="avatar">B</div>
+      </div>
+    </div>
+
+    <div class="app-body">${mainHtml}</div>
+
+    ${showStickyBar ? `
+      <div class="basket-bar">
+        <div>
+          <strong class="tabular" style="font-size:13px;">🛒 ${bQty} item${bQty===1?'':'s'} · ${fmt(bTotal)}</strong>
+          <div style="font-size:11px;color:#cbd5e1;">${isEditingBasket ? `Editing ${charityById(state.basket.charityId)?.name}` : (charityById(state.basket.charityId)?.name || 'Choose charity at checkout')}</div>
+        </div>
+        <button class="btn-checkout" onclick="state.modal={kind:'checkout'};render();">${isEditingBasket ? 'Review Edit →' : 'Checkout →'}</button>
+      </div>
+    ` : `<button class="fab" onclick="setTab('guide');flash('FAB → Guide Storefront (or Cash / Bulk / Charity)')">+</button>`}
+
+    <nav class="app-nav">
+      <button class="nav-btn ${state.tab==='donations'?'active':''}" onclick="setTab('donations')"><span>♥</span><span>Donations</span></button>
+      <button class="nav-btn ${state.tab==='charities'?'active':''}" onclick="setTab('charities')"><span>🏛</span><span>Charities</span></button>
+      <button class="nav-btn ${state.tab==='guide'?'active':''}" onclick="setTab('guide')"><span>📖</span><span>Guide${bQty>0 && state.tab!=='guide' ? ` (${bQty})` : ''}</span></button>
+    </nav>
+
+    ${modalHtml}
+    ${state.toast ? `<div class="phone-toast">${state.toast}</div>` : ''}
+  `;
+}
+
+// Currency Input Helpers ($XX.XX)
+window.sanitizeMoneyInput = (raw) => {
+  const cleaned = String(raw || '').replace(/[^0-9.]/g, '');
+  const parts = cleaned.split('.');
+  if (parts.length === 1) return parts[0];
+  return parts[0] + '.' + parts.slice(1).join('').slice(0, 2);
+};
+window.blurMoneyFormat = (raw) => {
+  const num = Number(window.sanitizeMoneyInput(raw));
+  if (!Number.isFinite(num) || raw.trim() === '') return '';
+  return num.toFixed(2);
+};
+
+// Guide & Basket Handlers
+window.onDonSearch = (val) => { state.search = val; render(); const el = document.getElementById('donSearchInput'); if (el) { el.focus(); el.setSelectionRange(val.length, val.length); } };
+window.onGuideSearch = (val) => { state.guideQuery = val; render(); const el = document.getElementById('guideSearchInput'); if (el) { el.focus(); el.setSelectionRange(val.length, val.length); } };
+window.setTab = (t) => { state.tab = t; render(); };
+window.toggleCharity = (cid) => { state.collapsedCharities[cid] = !state.collapsedCharities[cid]; render(); };
+window.toggleBasket = (key) => { state.expandedBaskets[key] = !state.expandedBaskets[key]; render(); };
+window.openEditBasket = openEditBasket;
+window.openEditItem = openEditItem;
+window.flash = flash;
+
+window.stepGuideTier = (catId, quality, delta) => {
+  const c = CATALOG.find(x => x.id === catId);
+  if (!c) return;
+  const key = `cat:${catId}:${quality}`;
+  const idx = state.basket.items.findIndex(i => i.key === key);
+  if (idx >= 0) {
+    state.basket.items[idx].qty = Math.max(0, state.basket.items[idx].qty + delta);
+    // On Guide storefront, if a brand-new (unsaved) item drops to 0, drop it back to "+ High $12.00"
+    if (state.basket.items[idx].qty === 0 && !state.basket.items[idx].donationId) {
+      state.basket.items.splice(idx, 1);
+    }
+  } else if (delta > 0) {
+    const fmv = quality === 'Medium' ? c.med : c.high;
+    state.basket.items.push({ key, donationId: null, catalogId: c.id, itemName: c.item, quality, qty: 1, fmv, fmvStr: fmtDec(fmv), note: '' });
+  }
+  render();
+};
+
+window.stepCheckoutQty = (idx, delta) => {
+  const it = state.basket.items[idx];
+  if (!it) return;
+  // Drops down to 0 and STAYS in the basket (dropped on save; explicit Trash removes immediately)
+  it.qty = Math.max(0, it.qty + delta);
+  render();
+};
+
+window.removeBasketRow = (idx) => {
+  state.basket.items.splice(idx, 1);
+  render();
+};
+
+window.setBasketCond = (idx, cond) => {
+  const it = state.basket.items[idx];
+  const cat = CATALOG.find(c => c.id === it.catalogId);
+  if (!cat) return;
+  it.quality = cond;
+  it.fmv = cond === 'Medium' ? cat.med : cat.high;
+  it.fmvStr = fmtDec(it.fmv);
+  render();
+};
+
+window.onBasketFmvInput = (idx, raw) => {
+  const clean = window.sanitizeMoneyInput(raw);
+  const it = state.basket.items[idx];
+  it.fmvStr = clean;
+  const num = Number(clean);
+  it.fmv = Number.isFinite(num) ? num : 0;
+  const cat = it.catalogId ? CATALOG.find(c => c.id === it.catalogId) : null;
+  it.quality = cat && it.fmv === cat.high ? 'High' : cat && it.fmv === cat.med ? 'Medium' : 'Custom';
+  render();
+  const el = document.getElementById('basketFmv-' + idx);
+  if (el) { el.focus(); el.setSelectionRange(clean.length, clean.length); }
+};
+window.onBasketFmvBlur = (idx, raw) => {
+  const formatted = window.blurMoneyFormat(raw) || '0.00';
+  const it = state.basket.items[idx];
+  it.fmvStr = formatted;
+  it.fmv = Number(formatted) || 0;
+  render();
+};
+
+window.submitCustomToBasket = () => {
+  const name = state.customName.trim();
+  const qty = Math.max(1, parseInt(state.customQty, 10) || 1);
+  const fmv = Number(window.sanitizeMoneyInput(state.customFmvStr));
+  if (!name || !Number.isFinite(fmv) || fmv <= 0) { flash('Enter item name and positive $ Unit FMV.'); return; }
+  state.basket.items.push({ key: 'custom:' + Date.now(), donationId: null, catalogId: null, itemName: name, quality: 'Custom', qty, fmv, fmvStr: fmtDec(fmv), note: '' });
+  state.customOpen = false; state.customName = ''; state.customQty = '1'; state.customFmvStr = ''; state.guideQuery = '';
+  flash(`Added custom item "${name}" (${fmt(fmv)})`);
+};
+
+window.attachMockReceipt = (target) => {
+  const name = `receipt_${Math.floor(100 + Math.random() * 900)}.jpg`;
+  if (target === 'basket') state.basket.receipts.push(name);
+  render();
+};
+window.addTextReceipt = () => {
+  const v = state.newReceiptText.trim();
+  if (!v) return;
+  state.basket.receipts.push(v);
+  state.newReceiptText = '';
+  render();
+};
+
+window.closeModalKeepOrDiscard = () => {
+  if (state.basket.editingBatchId) {
+    // Cancelling an edit resets the draft edit basket cleanly
+    state.basket = { editingBatchId: null, originalRowIds: [], charityId: '', date: '2026-12-28', receipts: [], confirmDeleteBasket: false, items: [] };
+  }
+  state.modal = null;
+  render();
+};
+
+window.deleteEditingBasket = () => {
+  const ids = new Set(state.basket.originalRowIds);
+  state.donations = state.donations.filter(d => !ids.has(d.id));
+  state.basket = { editingBatchId: null, originalRowIds: [], charityId: '', date: '2026-12-28', receipts: [], confirmDeleteBasket: false, items: [] };
+  state.modal = null;
+  state.tab = 'donations';
+  flash(`Deleted drop-off (${ids.size} items removed)`);
+};
+
+window.completeCheckout = () => {
+  if (!state.basket.charityId) { flash('Pick a charity first.'); return; }
+  const b = state.basket;
+  const kept = b.items.filter(i => i.qty > 0);
+  const batchId = b.editingBatchId || ('batch-' + String(Date.now()).slice(-4));
+
+  if (b.editingBatchId) {
+    // Sync edited basket in place: keep same batchId, update existing, add new, remove dropped/0-qty rows!
+    const keptExistingIds = new Set(kept.map(i => i.donationId).filter(Boolean));
+    const removedIds = b.originalRowIds.filter(id => !keptExistingIds.has(id));
+    state.donations = state.donations.filter(d => !removedIds.includes(d.id));
+
+    for (const it of kept) {
+      if (it.donationId) {
+        const row = state.donations.find(d => d.id === it.donationId);
+        if (row) {
+          Object.assign(row, { batchId, charityId: b.charityId, date: b.date, itemName: it.itemName, catalogId: it.catalogId, quality: it.quality, qty: it.qty, fmv: it.fmv, receipts: [...b.receipts], note: it.note });
+        }
+      } else {
+        state.donations.unshift({
+          id: 'new-' + Date.now() + '-' + Math.random().toString(36).slice(2,5),
+          batchId, charityId: b.charityId, date: b.date, type: 'goods',
+          itemName: it.itemName, catalogId: it.catalogId, quality: it.quality, qty: it.qty, fmv: it.fmv, receipts: [...b.receipts], note: it.note,
+        });
+      }
+    }
+    state.expandedBaskets[batchId] = true;
+    flash(`Saved basket ${batchId} (${kept.length} kept${removedIds.length ? `, ${removedIds.length} removed` : ''})`);
+  } else {
+    const newRows = kept.map((it, i) => ({
+      id: 'new-' + Date.now() + '-' + i,
+      batchId, charityId: b.charityId, date: b.date, type: 'goods',
+      itemName: it.itemName, catalogId: it.catalogId, quality: it.quality, qty: it.qty, fmv: it.fmv, receipts: [...b.receipts], note: it.note,
+    }));
+    state.donations.unshift(...newRows);
+    state.expandedBaskets[batchId] = true;
+    flash(`Checked out ${newRows.length} item${newRows.length===1?'':'s'} under new ID ${batchId}`);
+  }
+
+  state.basket = { editingBatchId: null, originalRowIds: [], charityId: '', date: '2026-12-28', receipts: [], confirmDeleteBasket: false, items: [] };
+  state.modal = null;
+  state.tab = 'donations';
+  render();
+};
+
+// Individual Item Edit Handlers
+window.onEditItemName = (val) => {
+  state.draftItem.itemName = val; state.draftItem.catalogId = null; state.draftItem.quality = 'Custom'; state.itemTaOpen = true;
+  render();
+  const el = document.getElementById('editItemNameInput');
+  if (el) { el.focus(); el.setSelectionRange(val.length, val.length); }
+};
+window.pickEditItemCatalog = (catId) => {
+  const c = CATALOG.find(x => x.id === catId); if (!c) return;
+  state.draftItem.itemName = c.item; state.draftItem.catalogId = c.id; state.draftItem.quality = 'High'; state.draftItem.fmv = c.high; state.draftItem.fmvStr = fmtDec(c.high); state.itemTaOpen = false;
+  render();
+};
+window.setEditItemCond = (cond) => {
+  const c = CATALOG.find(x => x.id === state.draftItem.catalogId); if (!c) return;
+  state.draftItem.quality = cond; state.draftItem.fmv = cond === 'Medium' ? c.med : c.high; state.draftItem.fmvStr = fmtDec(state.draftItem.fmv);
+  render();
+};
+window.onEditItemQty = (val) => {
+  state.draftItem.qty = Math.max(1, parseInt(val, 10) || 1); render();
+  const el = document.getElementById('editItemQtyInput'); if (el) { el.focus(); el.value = val; }
+};
+window.onEditItemFmvInput = (raw) => {
+  const clean = window.sanitizeMoneyInput(raw);
+  state.draftItem.fmvStr = clean;
+  state.draftItem.fmv = Number(clean) || 0;
+  const c = state.draftItem.catalogId ? CATALOG.find(x => x.id === state.draftItem.catalogId) : null;
+  state.draftItem.quality = c && state.draftItem.fmv === c.high ? 'High' : c && state.draftItem.fmv === c.med ? 'Medium' : 'Custom';
+  render();
+  const el = document.getElementById('editItemFmvInput'); if (el) { el.focus(); el.setSelectionRange(clean.length, clean.length); }
+};
+window.onEditItemFmvBlur = (raw) => {
+  const formatted = window.blurMoneyFormat(raw) || '0.00';
+  state.draftItem.fmvStr = formatted; state.draftItem.fmv = Number(formatted) || 0; render();
+};
+window.onEditCashAmtInput = (raw) => {
+  const clean = window.sanitizeMoneyInput(raw);
+  state.draftItem.fmvStr = clean; state.draftItem.amount = Number(clean) || 0; render();
+  const el = document.getElementById('editCashAmtInput'); if (el) { el.focus(); el.setSelectionRange(clean.length, clean.length); }
+};
+window.onEditCashAmtBlur = (raw) => {
+  const formatted = window.blurMoneyFormat(raw) || '0.00';
+  state.draftItem.fmvStr = formatted; state.draftItem.amount = Number(formatted) || 0; render();
+};
+window.saveItemEdit = () => {
+  const idx = state.donations.findIndex(d => d.id === state.draftItem.id);
+  if (idx >= 0) state.donations[idx] = { ...state.draftItem };
+  state.modal = null; flash('Saved item changes');
+};
+window.deleteRow = (id) => { state.donations = state.donations.filter(d => d.id !== id); flash('Deleted item'); };
+
+window.startDonateForCharity = (cid) => {
+  const ch = charityById(cid);
+  if (ch?.defaultType === 'cash') { flash(`Opens slim Add Cash modal for ${ch.name}`); return; }
+  state.basket = { editingBatchId: null, originalRowIds: [], charityId: cid, date: '2026-12-28', receipts: [], confirmDeleteBasket: false, items: [] };
+  state.tab = 'guide';
+  flash(`Started new basket for ${ch.name}`);
+};
+
+// Right column quick actions
+window.jumpToGuide = () => { state.tab = 'guide'; state.modal = null; render(); };
+window.openSampleItemEdit = () => { state.tab = 'donations'; openEditItem('d1'); };
+window.startNewSameDayBasket = () => {
+  state.basket = {
+    editingBatchId: null, originalRowIds: [], charityId: 'c1', date: '2026-12-28',
+    receipts: ['goodwill_evening.pdf'], confirmDeleteBasket: false,
+    items: [{ key: 'cat:8:High', donationId: null, catalogId: 8, itemName: 'Table Lamp', quality: 'High', qty: 2, fmv: 16, fmvStr: '16.00', note: '' }],
+  };
+  state.tab = 'guide'; state.modal = { kind: 'checkout' }; render();
+};
+
+document.querySelectorAll('#viewSeg button').forEach(b => b.addEventListener('click', () => {
+  state.view = b.dataset.view;
+  document.querySelectorAll('#viewSeg button').forEach(x => x.classList.toggle('active', x.dataset.view === state.view));
+  render();
+}));
+document.querySelectorAll('#themeSeg button').forEach(b => b.addEventListener('click', () => {
+  state.theme = b.dataset.theme;
+  document.documentElement.classList.toggle('dark', state.theme === 'dark');
+  document.querySelectorAll('#themeSeg button').forEach(x => x.classList.toggle('active', x.dataset.theme === state.theme));
+}));
+
+render();
+</script>
+</body>
+</html>
