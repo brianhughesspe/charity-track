@@ -61,7 +61,8 @@ import { BasketCheckoutModal } from './components/BasketCheckoutModal';
 import { BasketSwitchModal } from './components/BasketSwitchModal';
 import { CharityModal } from './components/CharityModal';
 import { BulkUploadModal } from './components/BulkUploadModal';
-import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
+import { ConfirmDeleteModal, type DeleteBasketTarget } from './components/ConfirmDeleteModal';
+import { LogDonationModal } from './components/LogDonationModal';
 import { AdminPanel } from './components/AdminPanel';
 import { ReceiptViewerModal } from './components/ReceiptViewerModal';
 import { SpeedDialFab } from './components/SpeedDialFab';
@@ -139,7 +140,12 @@ export function App() {
   );
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkCharityId, setBulkCharityId] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<DonationRecord | null>(null);
+  const [logDonationOpen, setLogDonationOpen] = useState(false);
+  const [deleteModal, setDeleteModal] = useState<
+    | { kind: 'item'; donation: DonationRecord }
+    | { kind: 'basket'; target: DeleteBasketTarget }
+    | null
+  >(null);
   const [deleting, setDeleting] = useState(false);
   const [viewerTarget, setViewerTarget] = useState<{
     donation: DonationRecord;
@@ -239,7 +245,8 @@ export function App() {
     setBasketSwitchPrompt(null);
     setDonationModal(null);
     setCharityModalTarget(undefined);
-    setDeleteTarget(null);
+    setLogDonationOpen(false);
+    setDeleteModal(null);
     setDeleting(false);
     setViewerTarget(null);
     setBulkOpen(false);
@@ -776,16 +783,22 @@ export function App() {
     }
   };
 
+  const handleRequestDeleteItem = (d: DonationRecord) => {
+    if (deleting) return;
+    setDeleteModal({ kind: 'item', donation: d });
+  };
+
   const handleConfirmDelete = async () => {
-    if (!workspace || !deleteTarget) return;
-    const d = deleteTarget;
+    if (!workspace || deleteModal?.kind !== 'item') return;
+    const d = deleteModal.donation;
     if (d.donationId.startsWith('temp-')) {
       showToast('Still syncing this item—try again in a moment.');
-      setDeleteTarget(null);
+      setDeleteModal(null);
       return;
     }
     const epoch = sessionEpochRef.current;
     setDeleting(true);
+    setManualPendingWrites((c) => c + 1);
     setWorkspace((cur) => {
       if (!cur) return cur;
       const nextDonations = cur.donations.filter((x) => x.donationId !== d.donationId);
@@ -800,7 +813,7 @@ export function App() {
     try {
       await api.donationDelete(token, d.donationId);
       if (sessionEpochRef.current !== epoch) return;
-      setDeleteTarget(null);
+      setDeleteModal(null);
       showToast('Donation deleted.');
     } catch (err) {
       if (sessionEpochRef.current !== epoch) return;
@@ -817,7 +830,108 @@ export function App() {
       });
       showToast(err instanceof Error ? err.message : 'Failed to delete donation.');
     } finally {
-      if (sessionEpochRef.current === epoch) setDeleting(false);
+      if (sessionEpochRef.current === epoch) {
+        setDeleting(false);
+        setManualPendingWrites((c) => Math.max(0, c - 1));
+      }
+    }
+  };
+
+  const handleRequestDeleteBasket = (entry: GoodsBasketEntry) => {
+    if (deleting) return;
+    const fullRows = resolveUnfilteredBasketRows(yearDonations, entry);
+    if (fullRows.length === 0) return;
+    if (fullRows.some((r) => r.donationId.startsWith('temp-'))) {
+      showToast('Still syncing this drop-off—try again in a moment.');
+      return;
+    }
+    const charityName =
+      sortedCharities.find((c) => c.charityId === entry.charityId)?.name || 'Charity';
+    setDeleteModal({
+      kind: 'basket',
+      target: {
+        charityName,
+        donationDate: entry.donationDate,
+        rows: fullRows,
+        basketKey: entry.key,
+        batchId: entry.batchId,
+      },
+    });
+  };
+
+  const handleConfirmDeleteBasket = async () => {
+    if (!workspace || deleteModal?.kind !== 'basket') return;
+    const target = deleteModal.target;
+    const deleteIds = target.rows.map((r) => r.donationId);
+    const deleteSet = new Set(deleteIds);
+    const epoch = sessionEpochRef.current;
+
+    setDeleting(true);
+    setManualPendingWrites((c) => c + 1);
+    setWorkspace((cur) => {
+      if (!cur) return cur;
+      const nextDonations = cur.donations.filter((x) => !deleteSet.has(x.donationId));
+      const updated: CachedWorkspace = {
+        ...cur,
+        availableYears: computeAvailableYears(nextDonations),
+        donations: nextDonations,
+      };
+      clientCache.setWorkspace(updated);
+      return updated;
+    });
+
+    const clearMatchingOpenBasket = () => {
+      if (
+        (target.batchId && basket.editingBatchId === target.batchId) ||
+        basket.editingSourceKey === target.basketKey
+      ) {
+        setBasket(createEmptyBasket());
+        setCheckoutOpen(false);
+      }
+    };
+
+    const deletedAll: string[] = [];
+    try {
+      for (let i = 0; i < deleteIds.length; i += 50) {
+        const chunk = deleteIds.slice(i, i + 50);
+        const res = await api.donationSaveBatch(token, [], chunk);
+        deletedAll.push(...(res.deletedIds ?? chunk));
+      }
+      if (sessionEpochRef.current !== epoch) return;
+      clearMatchingOpenBasket();
+      setDeleteModal(null);
+      showToast('Drop-off deleted.');
+    } catch (err) {
+      if (sessionEpochRef.current !== epoch) return;
+      const deletedSet = new Set(deletedAll);
+      const rowsToRestore = target.rows.filter((r) => !deletedSet.has(r.donationId));
+      if (rowsToRestore.length > 0) {
+        setWorkspace((cur) => {
+          if (!cur) return cur;
+          const restored = mergeAndPruneDonations(cur.donations, rowsToRestore);
+          const updated: CachedWorkspace = {
+            ...cur,
+            availableYears: computeAvailableYears(restored),
+            donations: restored,
+          };
+          clientCache.setWorkspace(updated);
+          return updated;
+        });
+      }
+      if (deletedAll.length > 0) {
+        clearMatchingOpenBasket();
+        setDeleteModal(
+          rowsToRestore.length > 0
+            ? { kind: 'basket', target: { ...target, rows: rowsToRestore } }
+            : null
+        );
+      }
+      showToast(err instanceof Error ? err.message : 'Failed to delete drop-off.');
+    } finally {
+      if (sessionEpochRef.current === epoch) {
+        setDeleting(false);
+        setManualPendingWrites((c) => Math.max(0, c - 1));
+      }
     }
   };
 
@@ -1063,10 +1177,12 @@ export function App() {
             catalog={catalog}
             typeFilter={typeFilter}
             onTypeFilterChange={setTypeFilter}
+            onLogDonation={() => setLogDonationOpen(true)}
             onDonateCharity={handleDonateForCharity}
             onEditBasket={handleOpenEditBasket}
+            onDeleteBasket={handleRequestDeleteBasket}
             onEdit={handleEditDonation}
-            onDelete={(d) => setDeleteTarget(d)}
+            onDelete={handleRequestDeleteItem}
             onViewReceipt={(d, idx) => setViewerTarget({ donation: d, receiptIndex: idx })}
             onAddFirstGoods={() => setActiveTab('valuation')}
             onAddFirstCash={() => openAddCash()}
@@ -1317,12 +1433,36 @@ export function App() {
         />
       )}
 
-      {deleteTarget && (
+      {logDonationOpen && (
+        <LogDonationModal
+          onClose={() => setLogDonationOpen(false)}
+          onChooseGoods={() => {
+            setLogDonationOpen(false);
+            setActiveTab('valuation');
+          }}
+          onChooseCash={() => {
+            setLogDonationOpen(false);
+            openAddCash();
+          }}
+        />
+      )}
+
+      {deleteModal && (
         <ConfirmDeleteModal
-          donation={deleteTarget}
+          donation={deleteModal.kind === 'item' ? deleteModal.donation : null}
+          basketTarget={deleteModal.kind === 'basket' ? deleteModal.target : null}
           deleting={deleting}
-          onCancel={() => setDeleteTarget(null)}
-          onConfirm={handleConfirmDelete}
+          onCancel={() => {
+            if (deleting) return;
+            setDeleteModal(null);
+          }}
+          onConfirm={() => {
+            if (deleteModal.kind === 'basket') {
+              void handleConfirmDeleteBasket();
+            } else {
+              void handleConfirmDelete();
+            }
+          }}
         />
       )}
 
@@ -1365,7 +1505,7 @@ export function App() {
       )}
 
       {toast && (
-        <div class="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-5 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-24 z-[70] rounded-xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-2.5 text-xs font-medium shadow-lg border border-slate-700/60">
+        <div class="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-5 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-40 z-[70] rounded-xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-2.5 text-xs font-medium shadow-lg border border-slate-700/60">
           {toast}
         </div>
       )}

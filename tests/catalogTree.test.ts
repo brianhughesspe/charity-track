@@ -176,6 +176,96 @@ describe('searchCatalogItems', () => {
     const bedding = searchCatalogItems(withDisplay, 'bedding queen');
     expect(bedding.map((i) => i.rowIndex)).toEqual([12]);
   });
+
+  it('normalizes curly/straight apostrophes, missing apostrophes, plurals, hyphens, and whole-token synonyms without false substring hits', () => {
+    const catalog: CatalogItem[] = [
+      makeItem({
+        rowIndex: 30,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Shirts & Tops',
+        displayCategory: "Women's Clothing",
+        item: 'Blouse / Dress Shirt',
+      }),
+      makeItem({
+        rowIndex: 31,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Shirts & Tops',
+        displayCategory: "Women's Clothing",
+        item: 'T-Shirt',
+      }),
+      makeItem({
+        rowIndex: 32,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Pants & Shorts',
+        displayCategory: "Men's Clothing",
+        item: 'Jeans',
+      }),
+      makeItem({
+        rowIndex: 33,
+        category: 'Furniture & Home Decor',
+        sub1: 'Living & Dining Furniture',
+        displayCategory: 'Furniture & Decor',
+        item: 'Sofa / Loveseat',
+      }),
+      makeItem({
+        rowIndex: 34,
+        category: 'Computers & Office',
+        sub1: 'Computers & Tablets',
+        displayCategory: 'Computers & Office',
+        item: 'Laptop (Standard)',
+      }),
+      makeItem({
+        rowIndex: 35,
+        category: 'Clothing & Accessories',
+        sub1: "Boys'",
+        sub2: 'Outerwear',
+        displayCategory: "Boys' Clothing",
+        item: 'Winter Coat',
+      }),
+    ];
+
+    // Curly smart apostrophe from iOS/Android keyboard
+    expect(searchCatalogItems(catalog, 'women\u2019s shirt').map((i) => i.rowIndex)).toEqual([30, 31]);
+    // Missing apostrophe + plural
+    expect(searchCatalogItems(catalog, 'womens shirts').map((i) => i.rowIndex)).toEqual([30, 31]);
+    // Singular woman's
+    expect(searchCatalogItems(catalog, "woman's shirt").map((i) => i.rowIndex)).toEqual([30, 31]);
+    // Everyday synonym: ladies -> women
+    expect(searchCatalogItems(catalog, 'ladies blouse').map((i) => i.rowIndex)).toEqual([30]);
+    // Hyphenless tshirt
+    expect(searchCatalogItems(catalog, 'womens tshirt').map((i) => i.rowIndex)).toEqual([31]);
+    // Missing apostrophe mens jeans
+    expect(searchCatalogItems(catalog, 'mens jeans').map((i) => i.rowIndex)).toEqual([32]);
+    // Synonym couch -> sofa
+    expect(searchCatalogItems(catalog, 'couch').map((i) => i.rowIndex)).toEqual([33]);
+    // Synonym kids -> boys/girls/baby/toddler
+    expect(searchCatalogItems(catalog, 'kids coat').map((i) => i.rowIndex)).toEqual([35]);
+    // Whole-token synonym safety: "top" MUST NOT match "Laptop (Standard)"
+    expect(searchCatalogItems(catalog, 'top').map((i) => i.rowIndex)).not.toContain(34);
+
+    // Hyphenated queries against space-separated and joined items, singular/plural & short plurals, punctuation-only
+    const edgeCatalog: CatalogItem[] = [
+      makeItem({ rowIndex: 40, category: 'Clothing & Accessories', sub1: "Men's", displayCategory: "Men's Clothing", item: 'Long Sleeve Shirt' }),
+      makeItem({ rowIndex: 41, category: 'Furniture & Home Decor', displayCategory: 'Furniture & Decor', item: 'End Table' }),
+      makeItem({ rowIndex: 42, category: 'Luggage & Bags', displayCategory: 'Luggage & Bags', item: 'Backpack' }),
+      makeItem({ rowIndex: 43, category: 'Kitchen & Dining', displayCategory: 'Kitchen & Dining', item: 'Wine Glass' }),
+      makeItem({ rowIndex: 44, category: 'Electronics', displayCategory: 'Electronics', item: 'Flat-Screen TV (55"+)' }),
+      makeItem({ rowIndex: 45, category: 'Baby & Kids Gear', displayCategory: 'Baby Gear', item: 'Child Car Seat' }),
+      makeItem({ rowIndex: 46, category: 'Clothing & Accessories', sub1: 'Accessories', displayCategory: 'Clothing Accessories', item: 'Belt' }),
+    ];
+    expect(searchCatalogItems(edgeCatalog, 'long-sleeve').map((i) => i.rowIndex)).toEqual([40]);
+    expect(searchCatalogItems(edgeCatalog, 'end-table').map((i) => i.rowIndex)).toEqual([41]);
+    expect(searchCatalogItems(edgeCatalog, 'back-pack').map((i) => i.rowIndex)).toEqual([42]);
+    expect(searchCatalogItems(edgeCatalog, 'wine glasses').map((i) => i.rowIndex)).toEqual([43]);
+    expect(searchCatalogItems(edgeCatalog, 'tvs').map((i) => i.rowIndex)).toEqual([44]);
+    expect(searchCatalogItems(edgeCatalog, 'kids car seat').map((i) => i.rowIndex)).toEqual([45]);
+    expect(searchCatalogItems(edgeCatalog, 'accessory')[0]?.rowIndex).toBe(46);
+    expect(searchCatalogItems(edgeCatalog, '---')).toEqual([]);
+    expect(searchCatalogItems(edgeCatalog, '???')).toEqual([]);
+  });
 });
 
 describe('displayCategory helpers and matching', () => {

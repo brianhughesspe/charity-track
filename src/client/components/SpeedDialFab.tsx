@@ -29,6 +29,15 @@ export function SpeedDialFab({
     if (hidden) setOpen(false);
   }, [hidden]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
+
   if (hidden) return null;
 
   const run = (fn: () => void) => {
@@ -51,45 +60,65 @@ export function SpeedDialFab({
           <div class="flex flex-col items-end gap-2 mb-1">
             <button
               type="button"
-              onClick={() => run(onBulkAdd)}
-              class="flex items-center gap-2.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+              onClick={() => run(onAddCharity)}
+              class="flex items-center gap-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-right shadow-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition"
             >
-              <span>Bulk Add Donations</span>
-              <span class="w-7 h-7 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
-                <IconList class="w-3.5 h-3.5" />
+              <div>
+                <div class="text-xs font-bold text-slate-900 dark:text-slate-100">Add a Charity</div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400">
+                  Save a new organization
+                </div>
+              </div>
+              <span class="w-8 h-8 rounded-full bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 flex items-center justify-center shrink-0">
+                <IconCharities class="w-4 h-4" />
               </span>
             </button>
 
             <button
               type="button"
-              onClick={() => run(onAddCharity)}
-              class="flex items-center gap-2.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+              onClick={() => run(onBulkAdd)}
+              class="flex items-center gap-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-right shadow-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition"
             >
-              <span>Add Charity</span>
-              <span class="w-7 h-7 rounded-full bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 flex items-center justify-center">
-                <IconCharities class="w-3.5 h-3.5" />
+              <div>
+                <div class="text-xs font-bold text-slate-900 dark:text-slate-100">Paste a List</div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400">
+                  Add multiple items at once
+                </div>
+              </div>
+              <span class="w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                <IconList class="w-4 h-4" />
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => run(onAddCash)}
-              class="flex items-center gap-2.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+              class="flex items-center gap-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-right shadow-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition"
             >
-              <span>Add Cash Gift</span>
-              <span class="w-7 h-7 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
-                <IconDonations class="w-3.5 h-3.5" />
+              <div>
+                <div class="text-xs font-bold text-slate-900 dark:text-slate-100">Donate Cash</div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400">
+                  Check, card, or cash gift
+                </div>
+              </div>
+              <span class="w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                <IconDonations class="w-4 h-4" />
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => run(onAddGoods)}
-              class="flex items-center gap-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition"
+              class="flex items-center gap-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-right text-white shadow-lg transition"
             >
-              <span>Add Goods (Guide)</span>
-              <span class="w-7 h-7 rounded-full bg-white/20 text-white flex items-center justify-center">
-                <IconBasket class="w-3.5 h-3.5" />
+              <div>
+                <div class="text-xs font-bold text-white">Donate Items</div>
+                <div class="text-[11px] text-emerald-100">
+                  Clothes, furniture &amp; household goods
+                </div>
+              </div>
+              <span class="w-8 h-8 rounded-full bg-white/20 text-white flex items-center justify-center shrink-0">
+                <IconBasket class="w-4 h-4" />
               </span>
             </button>
           </div>
@@ -99,10 +128,20 @@ export function SpeedDialFab({
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          aria-label={open ? 'Close quick actions' : 'Quick actions'}
-          class="w-14 h-14 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/30 flex items-center justify-center transition-transform active:scale-95"
+          aria-label={open ? 'Close donate menu' : 'Donate'}
+          class="inline-flex items-center gap-2 h-12 px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-lg shadow-emerald-600/30 transition-transform active:scale-95"
         >
-          {open ? <IconClose class="w-6 h-6" /> : <IconPlus class="w-6 h-6" />}
+          {open ? (
+            <>
+              <IconClose class="w-5 h-5" />
+              <span>Close</span>
+            </>
+          ) : (
+            <>
+              <IconPlus class="w-5 h-5" />
+              <span>Donate</span>
+            </>
+          )}
         </button>
       </div>
     </>

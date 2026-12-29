@@ -272,13 +272,22 @@ export function formatBasketPreview(
     const qty = first.quantity ?? 1;
     return qty > 1 ? `${label} × ${qty}` : label;
   }
-  const names = items
-    .slice(0, 2)
-    .map((i) => labelFor(i))
+  const totalQty = items.reduce((sum, i) => sum + (i.quantity ?? 1), 0);
+  const shown = items.slice(0, 2);
+  const shownQty = shown.reduce((sum, i) => sum + (i.quantity ?? 1), 0);
+  const remainingQty = Math.max(0, totalQty - shownQty);
+  const names = shown
+    .map((i) => {
+      const label = labelFor(i);
+      if (!label) return '';
+      const qty = i.quantity ?? 1;
+      return qty > 1 ? `${label} × ${qty}` : label;
+    })
     .filter(Boolean)
     .join(', ');
-  const extra = items.length > 2 ? ` +${items.length - 2}` : '';
-  return `${items.length} items · ${names}${extra}`;
+  const detailParts = [names, remainingQty > 0 ? `+${remainingQty} more` : ''].filter(Boolean);
+  const prefix = `${totalQty} item${totalQty === 1 ? '' : 's'}`;
+  return detailParts.length > 0 ? `${prefix} · ${detailParts.join(', ')}` : prefix;
 }
 
 export function resolveUnfilteredBasketRows(

@@ -12,7 +12,7 @@ import {
 } from '../guideBasket';
 import { findTreeNodeByPath, formatCurrency } from '../state';
 import { ui } from '../ui';
-import { IconClose, IconPlus } from './Icons';
+import { IconArrowLeft, IconClose, IconPlus } from './Icons';
 import { Switch } from './Switch';
 
 interface CatalogExplorerProps {
@@ -57,15 +57,18 @@ export function CatalogExplorer({
   const searchResults = useMemo(() => {
     const q = query.trim();
     if (hideSearch || !q) return [];
-    return searchCatalogItems(visibleItems, q, 60);
+    return searchCatalogItems(visibleItems, q, 61);
   }, [visibleItems, query, hideSearch]);
+
+  const hasMoreSearchResults = searchResults.length > 60;
+  const displayedSearchResults = hasMoreSearchResults ? searchResults.slice(0, 60) : searchResults;
 
   const isSearching = !hideSearch && query.trim().length > 0;
   const hasExactMatch = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
-    return searchResults.some((i) => i.item.trim().toLowerCase() === q);
-  }, [searchResults, query]);
+    return displayedSearchResults.some((i) => i.item.trim().toLowerCase() === q);
+  }, [displayedSearchResults, query]);
 
   const renderTierControl = (item: CatalogItem, tier: 'High' | 'Medium') => {
     const qty = getGuideTierQuantity(basketItems, item.rowIndex, tier);
@@ -296,45 +299,81 @@ export function CatalogExplorer({
       )}
 
       {isSearching ? (
-        <div
-          class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider}${
-            compact ? ' max-h-[320px] overflow-y-auto overscroll-contain' : ' overflow-hidden'
-          }`}
-        >
-          {searchResults.length === 0 ? (
-            <div class="p-6 text-center space-y-2.5">
-              <div class="text-sm text-slate-500 dark:text-slate-400">
-                No valuation items match &ldquo;{query.trim()}&rdquo;.
+        <div class="space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                setCurrentPath([]);
+              }}
+              class={`${ui.btnSecondary} !py-1.5 !px-3 !text-xs`}
+            >
+              <IconArrowLeft class="w-3.5 h-3.5" />
+              <span>Back to all categories</span>
+            </button>
+            <span class={`text-xs font-medium ${ui.textMuted} tabular-nums`}>
+              {displayedSearchResults.length === 0
+                ? 'No matches'
+                : hasMoreSearchResults
+                  ? 'Showing top 60 matches'
+                  : `${displayedSearchResults.length} item${displayedSearchResults.length === 1 ? '' : 's'} found`}
+            </span>
+          </div>
+
+          <div
+            class={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${ui.divider}${
+              compact ? ' max-h-[320px] overflow-y-auto overscroll-contain' : ' overflow-hidden'
+            }`}
+          >
+            {displayedSearchResults.length === 0 ? (
+              <div class="p-6 text-center space-y-3">
+                <div class="text-sm text-slate-600 dark:text-slate-300">
+                  No Valuation Guide items match &ldquo;{query.trim()}&rdquo;.
+                </div>
+                <div class="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      setCurrentPath([]);
+                    }}
+                    class={`${ui.btnSecondary} !py-1.5 !px-3.5 !text-xs`}
+                  >
+                    <IconArrowLeft class="w-3.5 h-3.5" />
+                    <span>Browse all categories</span>
+                  </button>
+                  {onRequestCustomItem && (
+                    <button
+                      type="button"
+                      onClick={() => onRequestCustomItem(query.trim())}
+                      class={`${ui.btnPrimary} !py-1.5 !px-3.5 !text-xs`}
+                    >
+                      <IconPlus class="w-3.5 h-3.5" />
+                      <span>Add &ldquo;{query.trim()}&rdquo; as custom item</span>
+                    </button>
+                  )}
+                </div>
               </div>
-              {onRequestCustomItem && (
-                <button
-                  type="button"
-                  onClick={() => onRequestCustomItem(query.trim())}
-                  class={`${ui.btnPrimary} !py-1.5 !px-3.5 !text-xs`}
-                >
-                  <IconPlus class="w-3.5 h-3.5" />
-                  <span>Add &ldquo;{query.trim()}&rdquo; as custom item</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <>
-              {searchResults.map((item) => renderItemRow(item, true))}
-              {onRequestCustomItem && !hasExactMatch && (
-                <button
-                  type="button"
-                  onClick={() => onRequestCustomItem(query.trim())}
-                  class="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left bg-slate-50/80 dark:bg-slate-800/40 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/40 transition"
-                >
-                  <span class={`inline-flex items-center gap-1 text-xs font-semibold ${ui.textAccent}`}>
-                    <IconPlus class="w-3.5 h-3.5 shrink-0" />
-                    <span>Add &ldquo;{query.trim()}&rdquo; as custom item</span>
-                  </span>
-                  <span class={`text-xs ${ui.textMuted}`}>Set $ price</span>
-                </button>
-              )}
-            </>
-          )}
+            ) : (
+              <>
+                {displayedSearchResults.map((item) => renderItemRow(item, true))}
+                {onRequestCustomItem && !hasExactMatch && (
+                  <button
+                    type="button"
+                    onClick={() => onRequestCustomItem(query.trim())}
+                    class="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left bg-slate-50/80 dark:bg-slate-800/40 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/40 transition"
+                  >
+                    <span class={`inline-flex items-center gap-1 text-xs font-semibold ${ui.textAccent}`}>
+                      <IconPlus class="w-3.5 h-3.5 shrink-0" />
+                      <span>Add &ldquo;{query.trim()}&rdquo; as custom item</span>
+                    </span>
+                    <span class={`text-xs ${ui.textMuted}`}>Set $ price</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       ) : (
         <div class="space-y-3">

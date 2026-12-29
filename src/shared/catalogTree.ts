@@ -302,33 +302,253 @@ export function buildCatalogTree(items: CatalogItem[]): CatalogTreeNode {
   return root;
 }
 
-function scoreCatalogMatch(item: CatalogItem, queryLower: string, tokens: string[]): number {
-  const itemLower = item.item.toLowerCase();
-  if (itemLower === queryLower) {
-    return 5;
+const SEARCH_TOKEN_ALIASES: Record<string, string> = {
+  womens: 'women',
+  woman: 'women',
+  womans: 'women',
+  mens: 'men',
+  man: 'men',
+  mans: 'men',
+  boys: 'boy',
+  girls: 'girl',
+  babies: 'baby',
+  toddlers: 'toddler',
+  tshirts: 'tshirt',
+  tee: 'tshirt',
+  tees: 'tshirt',
+  ladies: 'lady',
+  tvs: 'tv',
+  cds: 'cd',
+};
+
+const SEARCH_KEEP_PLURAL = new Set([
+  'jeans',
+  'pants',
+  'shorts',
+  'headphones',
+  'earbuds',
+  'scissors',
+  'pliers',
+  'tweezers',
+  'leggings',
+  'pajamas',
+  'tights',
+  'boxers',
+  'briefs',
+  'suspenders',
+  'clothes',
+  'electronics',
+]);
+
+const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
+  lady: ['women'],
+  female: ['women'],
+  guy: ['men'],
+  male: ['men'],
+  kid: ['boy', 'girl', 'baby', 'toddler', 'kid', 'child', 'children'],
+  child: ['boy', 'girl', 'baby', 'toddler', 'kid', 'child', 'children'],
+  children: ['boy', 'girl', 'baby', 'toddler', 'kid', 'child', 'children'],
+  youth: ['boy', 'girl', 'kid', 'child', 'children'],
+  couch: ['sofa', 'couch'],
+  sofa: ['sofa', 'couch'],
+  tv: ['tv', 'television'],
+  television: ['tv', 'television'],
+  bike: ['bike', 'bicycle'],
+  bicycle: ['bike', 'bicycle'],
+  purse: ['purse', 'handbag'],
+  handbag: ['purse', 'handbag'],
+  sneaker: ['sneaker', 'athletic', 'shoe'],
+  sweater: ['sweater', 'cardigan', 'pullover'],
+  top: ['top', 'shirt', 'blouse'],
+  shirt: ['shirt', 'blouse', 'tshirt'],
+};
+
+function normalizeSearchQuotes(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u201A\u201B\u2032`]/g, "'")
+    .trim();
+}
+
+function normalizeSearchToken(rawToken: string): string {
+  let tok = rawToken.replace(/^'+|'+$/g, '');
+  if (tok.endsWith("'s")) {
+    tok = tok.slice(0, -2);
   }
-  if (itemLower.startsWith(queryLower)) {
-    return 4;
+  tok = tok.replace(/'/g, '');
+  if (SEARCH_TOKEN_ALIASES[tok]) {
+    return SEARCH_TOKEN_ALIASES[tok];
   }
-  if (itemLower.includes(queryLower)) {
-    return 3;
-  }
-  if (tokens.every((t) => itemLower.includes(t))) {
-    return 2;
-  }
-  const displayLower = (item.displayCategory || '').trim().toLowerCase();
-  if (displayLower) {
-    const combined = `${displayLower} ${itemLower}`;
-    if (tokens.every((t) => combined.includes(t))) {
-      return 1;
+  if (!SEARCH_KEEP_PLURAL.has(tok)) {
+    if (tok.length > 4 && tok.endsWith('ies')) {
+      tok = `${tok.slice(0, -3)}y`;
+    } else if (tok.length > 4 && /(?:sh|ch|x|z|ss)es$/.test(tok)) {
+      tok = tok.slice(0, -2);
+    } else if (
+      tok.length >= 4 &&
+      tok.endsWith('s') &&
+      !tok.endsWith('ss') &&
+      !tok.endsWith('us') &&
+      !tok.endsWith('is')
+    ) {
+      tok = tok.slice(0, -1);
     }
   }
-  return 0;
+  return SEARCH_TOKEN_ALIASES[tok] ?? tok;
+}
+
+function tokenizeHaystackText(raw: string): string[] {
+  const norm = normalizeSearchQuotes(raw);
+  if (!norm) return [];
+  const rawParts = norm.split(/[^a-z0-9'-]+/).filter(Boolean);
+  const tokens: string[] = [];
+  for (const part of rawParts) {
+    if (part.includes('-')) {
+      const joined = normalizeSearchToken(part.replace(/-/g, ''));
+      if (joined) tokens.push(joined);
+      for (const sub of part.split('-').filter(Boolean)) {
+        const t = normalizeSearchToken(sub);
+        if (t) tokens.push(t);
+      }
+    } else {
+      const t = normalizeSearchToken(part);
+      if (t) tokens.push(t);
+    }
+  }
+  return tokens;
+}
+
+/**
+ * Parses query into AND-ed terms where each hyphenated part (e.g. "long-sleeve", "back-pack")
+ * matches if EITHER its joined form (["longsleeve"]) OR all its split sub-tokens (["long", "sleeve"]) match.
+ */
+interface QueryTerm {
+  alternatives: string[][];
+}
+
+function parseQueryTerms(raw: string): QueryTerm[] {
+  const norm = normalizeSearchQuotes(raw);
+  if (!norm) return [];
+  const rawParts = norm.split(/[^a-z0-9'-]+/).filter(Boolean);
+  const terms: QueryTerm[] = [];
+  for (const part of rawParts) {
+    if (part.includes('-')) {
+      const alts: string[][] = [];
+      const joined = normalizeSearchToken(part.replace(/-/g, ''));
+      if (joined) alts.push([joined]);
+      const subs = part
+        .split('-')
+        .map((s) => normalizeSearchToken(s))
+        .filter(Boolean);
+      if (subs.length > 0 && !(subs.length === 1 && subs[0] === joined)) {
+        alts.push(subs);
+      }
+      if (alts.length > 0) terms.push({ alternatives: alts });
+    } else {
+      const t = normalizeSearchToken(part);
+      if (t) terms.push({ alternatives: [[t]] });
+    }
+  }
+  return terms;
+}
+
+function matchesSearchToken(
+  queryTok: string,
+  haystackTokens: string[],
+  haystackSet: Set<string>
+): 'direct' | 'synonym' | null {
+  for (const ht of haystackTokens) {
+    if (ht === queryTok || ht.startsWith(queryTok)) {
+      return 'direct';
+    }
+    if (queryTok.length >= 5 && ht.includes(queryTok)) {
+      return 'direct';
+    }
+  }
+  const syns = SEARCH_SYNONYMS[queryTok];
+  if (syns) {
+    for (const syn of syns) {
+      if (haystackSet.has(syn)) {
+        return 'synonym';
+      }
+    }
+  }
+  return null;
+}
+
+function matchQueryTerms(
+  terms: QueryTerm[],
+  haystackTokens: string[],
+  haystackSet: Set<string>
+): 'direct' | 'synonym' | null {
+  let usedSynonym = false;
+  for (const term of terms) {
+    let best: 'direct' | 'synonym' | null = null;
+    for (const alt of term.alternatives) {
+      let altOk = true;
+      let altSyn = false;
+      for (const tok of alt) {
+        const m = matchesSearchToken(tok, haystackTokens, haystackSet);
+        if (!m) {
+          altOk = false;
+          break;
+        }
+        if (m === 'synonym') altSyn = true;
+      }
+      if (altOk) {
+        if (!altSyn) {
+          best = 'direct';
+          break;
+        }
+        best = 'synonym';
+      }
+    }
+    if (!best) return null;
+    if (best === 'synonym') usedSynonym = true;
+  }
+  return usedSynonym ? 'synonym' : 'direct';
+}
+
+function scoreCatalogMatch(
+  item: CatalogItem,
+  queryNorm: string,
+  queryTerms: QueryTerm[],
+  usedSynonym: boolean
+): number {
+  const itemNorm = normalizeSearchQuotes(item.item);
+  if (itemNorm === queryNorm) {
+    return 6;
+  }
+  if (itemNorm.startsWith(queryNorm)) {
+    return 5;
+  }
+  if (itemNorm.includes(queryNorm)) {
+    return 4;
+  }
+  const itemTokens = tokenizeHaystackText(item.item);
+  const itemTokenSet = new Set(itemTokens);
+  const itemMatch = matchQueryTerms(queryTerms, itemTokens, itemTokenSet);
+  if (itemMatch === 'direct') {
+    return 3;
+  }
+  if (itemMatch === 'synonym') {
+    return 2;
+  }
+  const displayLabel = formatCatalogDisplayCategory(item);
+  if (displayLabel) {
+    const combinedTokens = tokenizeHaystackText(`${displayLabel} ${item.item}`);
+    const combinedSet = new Set(combinedTokens);
+    if (matchQueryTerms(queryTerms, combinedTokens, combinedSet) !== null) {
+      return usedSynonym ? 1 : 2;
+    }
+  }
+  return usedSynonym ? 0 : 1;
 }
 
 /**
  * Performs case-insensitive multi-token search across active catalog items,
- * ranking exact and startsWith item matches above substring and path matches.
+ * normalizing smart apostrophes, possessives, hyphens, light plurals, and common
+ * whole-token synonyms while ranking exact and direct item matches first.
  */
 export function searchCatalogItems(
   items: CatalogItem[],
@@ -339,12 +559,16 @@ export function searchCatalogItems(
     return [];
   }
   const activeItems = items.filter((item) => item.active !== false);
-  const trimmed = query.trim().toLowerCase();
+  const trimmed = normalizeSearchQuotes(query);
   if (!trimmed) {
     return activeItems.slice(0, limit);
   }
 
-  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  const queryTerms = parseQueryTerms(trimmed);
+  if (queryTerms.length === 0) {
+    return [];
+  }
+
   const scored: Array<{ item: CatalogItem; score: number }> = [];
 
   for (const item of activeItems) {
@@ -352,15 +576,17 @@ export function searchCatalogItems(
       Array.isArray(item.path) && item.path.length > 0
         ? item.path
         : [item.sub1, item.sub2, item.sub3];
-    const haystack = [item.item, item.displayCategory, item.category, ...pathParts]
+    const haystackText = [item.item, item.displayCategory, item.category, ...pathParts]
       .filter(Boolean)
-      .join(' ')
-      .toLowerCase();
+      .join(' ');
+    const haystackTokens = tokenizeHaystackText(haystackText);
+    const haystackSet = new Set(haystackTokens);
 
-    if (tokens.every((token) => haystack.includes(token))) {
+    const match = matchQueryTerms(queryTerms, haystackTokens, haystackSet);
+    if (match) {
       scored.push({
         item,
-        score: scoreCatalogMatch(item, trimmed, tokens),
+        score: scoreCatalogMatch(item, trimmed, queryTerms, match === 'synonym'),
       });
     }
   }
