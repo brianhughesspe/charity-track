@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DonationWriteQueue } from '../src/client/writeQueue';
+import { BatchWriteError, DonationWriteQueue } from '../src/client/writeQueue';
 import type { DonationInput, DonationRecord } from '../src/shared/types';
 
 function makeRecord(id: string, input: DonationInput): DonationRecord {
@@ -31,13 +31,16 @@ describe('DonationWriteQueue', () => {
     let maxConcurrent = 0;
     const batchSizes: number[] = [];
 
-    const queue = new DonationWriteQueue(async (inputs) => {
+    const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
       activeCalls++;
       maxConcurrent = Math.max(maxConcurrent, activeCalls);
       batchSizes.push(inputs.length);
       await new Promise((r) => setTimeout(r, 25));
       activeCalls--;
-      return inputs.map((inp, idx) => makeRecord(`id-${batchSizes.length}-${idx}`, inp));
+      return {
+        saved: inputs.map((inp, idx) => makeRecord(`id-${batchSizes.length}-${idx}`, inp)),
+        deletedIds: deleteIds,
+      };
     }, 10);
 
     const sample = (n: number): DonationInput => ({
@@ -78,5 +81,97 @@ describe('DonationWriteQueue', () => {
       paymentType: 'Cash',
     });
     await expect(p1).rejects.toThrow(/CONFLICT/);
+  });
+
+  it('serializes mixed enqueue and enqueueBatch (saves + deletes) strictly FIFO with maxConcurrent = 1', async () => {
+    let activeCalls = 0;
+    let maxConcurrent = 0;
+    const callLog: string[] = [];
+    const pendingCounts: number[] = [];
+
+    const queue = new DonationWriteQueue(
+      async (inputs, deleteIds) => {
+        activeCalls++;
+        maxConcurrent = Math.max(maxConcurrent, activeCalls);
+        callLog.push(`save:${inputs.length},del:${deleteIds.length}`);
+        await new Promise((r) => setTimeout(r, 15));
+        activeCalls--;
+        return {
+          saved: inputs.map((inp, idx) => makeRecord(`s-${callLog.length}-${idx}`, inp)),
+          deletedIds: deleteIds,
+        };
+      },
+      5,
+      (count) => pendingCounts.push(count)
+    );
+
+    const pSave = queue.enqueue({
+      charityId: 'c1',
+      donationDate: '2026-12-29',
+      type: 'cash',
+      amount: 25,
+      paymentType: 'Cash',
+    });
+    const pDelete = queue.enqueueBatch({ deleteIds: ['d1', 'd2'] });
+    const pBasket = queue.enqueueBatch({
+      inputs: [
+        { charityId: 'c1', donationDate: '2026-12-29', type: 'goods', itemName: 'Shirt', quality: 'High', quantity: 2, unitFmv: 10 },
+      ],
+      deleteIds: ['d3'],
+    });
+
+    const [savedSingle, delRes, basketRes] = await Promise.all([pSave, pDelete, pBasket]);
+    expect(maxConcurrent).toBe(1);
+    expect(callLog).toEqual(['save:1,del:0', 'save:0,del:2', 'save:1,del:1']);
+    expect(savedSingle.donationId).toBe('s-1-0');
+    expect(delRes.deletedIds).toEqual(['d1', 'd2']);
+    expect(basketRes.saved).toHaveLength(1);
+    expect(basketRes.deletedIds).toEqual(['d3']);
+    expect(pendingCounts[pendingCounts.length - 1]).toBe(0);
+  });
+
+  it('chunks batches > 50 and reports savedSoFar/deletedSoFar in BatchWriteError on partial chunk failure', async () => {
+    let callIdx = 0;
+    const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
+      callIdx++;
+      if (callIdx === 2) {
+        throw new Error('Network dropped on chunk 2');
+      }
+      return {
+        saved: inputs.map((inp, i) => makeRecord(`ok-${callIdx}-${i}`, inp)),
+        deletedIds: deleteIds,
+      };
+    }, 5);
+
+    const deleteIds = Array.from({ length: 75 }, (_, i) => `del-${i}`);
+    let caught: unknown;
+    try {
+      await queue.enqueueBatch({ deleteIds });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(BatchWriteError);
+    const bwe = caught as BatchWriteError;
+    expect(bwe.message).toMatch(/Network dropped on chunk 2/);
+    expect(bwe.deletedSoFar).toHaveLength(50);
+    expect(bwe.savedSoFar).toEqual([]);
+  });
+
+  it('clears queued not-yet-flushed jobs on clear() without executing them', async () => {
+    let executed = 0;
+    const queue = new DonationWriteQueue(async (inputs, deleteIds) => {
+      executed++;
+      return {
+        saved: inputs.map((inp, i) => makeRecord(`id-${i}`, inp)),
+        deletedIds: deleteIds,
+      };
+    }, 50);
+
+    const p1 = queue.enqueueBatch({ deleteIds: ['d1'] });
+    queue.clear();
+    await expect(p1).rejects.toThrow(/cleared/i);
+    await new Promise((r) => setTimeout(r, 70));
+    expect(executed).toBe(0);
+    expect(queue.pendingCount).toBe(0);
   });
 });

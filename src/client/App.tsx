@@ -40,7 +40,7 @@ import {
 } from './guideBasket';
 import { applyTheme, getStoredTheme, type ThemeMode } from './theme';
 import { ui } from './ui';
-import { DonationWriteQueue } from './writeQueue';
+import { BatchWriteError, DonationWriteQueue } from './writeQueue';
 import {
   computeClientSummary,
   createInitialDonationForm,
@@ -129,6 +129,7 @@ export function App() {
   const [manualPendingWrites, setManualPendingWrites] = useState<number>(0);
   const pendingWrites = queuePendingWrites + manualPendingWrites;
   const pendingCharityIdsRef = useRef<Map<string, Promise<CharityRecord>>>(new Map());
+  const pendingMutationIdsRef = useRef<Set<string>>(new Set());
   const sessionEpochRef = useRef<number>(0);
 
   const [basket, setBasket] = useState<BasketState>(() => createEmptyBasket());
@@ -150,7 +151,6 @@ export function App() {
     | { kind: 'basket'; target: DeleteBasketTarget }
     | null
   >(null);
-  const [deleting, setDeleting] = useState(false);
   const [viewerTarget, setViewerTarget] = useState<{
     donation: DonationRecord;
     receiptIndex: number;
@@ -182,15 +182,23 @@ export function App() {
   const writeQueue = useMemo(
     () =>
       new DonationWriteQueue(
-        async (inputs) => {
-          const res = await api.donationSaveBatch(token, inputs);
-          return res.saved;
-        },
+        (inputs, deleteIds) => api.donationSaveBatch(token, inputs, deleteIds),
         50,
         (count) => setQueuePendingWrites(count)
       ),
     [token]
   );
+
+  // Warn before closing/refreshing the tab while background writes are still syncing
+  useEffect(() => {
+    if (pendingWrites <= 0 || typeof window === 'undefined') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [pendingWrites]);
 
   useEffect(() => {
     if (!initialOAuthQuery.code || !initialOAuthQuery.state) return;
@@ -241,7 +249,11 @@ export function App() {
 
   const resetSessionUiState = () => {
     sessionEpochRef.current += 1;
+    writeQueue.clear();
     pendingCharityIdsRef.current.clear();
+    pendingMutationIdsRef.current.clear();
+    setQueuePendingWrites(0);
+    setManualPendingWrites(0);
     setCatalog([]);
     setCatalogHash('');
     setBasket(createEmptyBasket());
@@ -252,7 +264,6 @@ export function App() {
     setCharityModalTarget(undefined);
     setLogDonationOpen(false);
     setDeleteModal(null);
-    setDeleting(false);
     setViewerTarget(null);
     setBulkOpen(false);
     setBulkCharityId('');
@@ -369,6 +380,10 @@ export function App() {
   };
 
   const handleExportPdf = async () => {
+    if (pendingWrites > 0) {
+      showToast('Waiting for recent changes to finish syncing—try Export again in a moment.');
+      return;
+    }
     setExportingPdf(true);
     try {
       const pdf = await api.receiptGeneratePdf(token, taxYear);
@@ -459,9 +474,95 @@ export function App() {
     setActiveTab('valuation');
   };
 
+  const isDonationLocked = (donationId: string): boolean =>
+    donationId.startsWith('temp-') || pendingMutationIdsRef.current.has(donationId);
+
+  const lockDonationIds = (ids: string[]) => {
+    for (const id of ids) {
+      if (id && !id.startsWith('temp-')) pendingMutationIdsRef.current.add(id);
+    }
+  };
+
+  const unlockDonationIds = (ids: string[]) => {
+    for (const id of ids) {
+      pendingMutationIdsRef.current.delete(id);
+    }
+  };
+
+  const updateWorkspaceDonations = (updater: (donations: DonationRecord[]) => DonationRecord[]) => {
+    setWorkspace((cur) => {
+      if (!cur) return cur;
+      const nextDonations = updater(cur.donations);
+      const updated: CachedWorkspace = {
+        ...cur,
+        availableYears: computeAvailableYears(nextDonations),
+        donations: nextDonations,
+      };
+      clientCache.setWorkspace(updated);
+      return updated;
+    });
+  };
+
+  const buildOptimisticDonationRecord = (
+    uid: string,
+    payload: DonationInput,
+    existing: DonationRecord | undefined,
+    indexSeed = 0
+  ): { record: DonationRecord; tempId: string; isNew: boolean } => {
+    const validated = validateDonationInput(payload);
+    if (!validated.valid) {
+      throw new Error(validated.errors.join(' '));
+    }
+    const isNew = !payload.donationId;
+    const tempId =
+      payload.donationId ||
+      `temp-${Date.now()}-${indexSeed}-${Math.random().toString(36).slice(2, 7)}`;
+    const s = validated.sanitized;
+    const record: DonationRecord = {
+      donationId: tempId,
+      userId: uid,
+      taxYear: validated.taxYear,
+      charityId: s.charityId,
+      donationDate: s.donationDate,
+      type: s.type,
+      itemName: s.type === 'goods' ? String(s.itemName || '') : '',
+      category: s.type === 'goods' ? String(s.category || '') : '',
+      quality: s.type === 'goods' ? (s.quality ?? 'High') : '',
+      quantity: s.type === 'goods' ? Number(s.quantity) : null,
+      unitFmv: s.type === 'goods' ? Number(s.unitFmv) : null,
+      paymentType: s.type === 'cash' ? (s.paymentType ?? 'Cash') : '',
+      receiptRef: String(s.receiptRef || ''),
+      totalValue: validated.totalValue,
+      notes: String(s.notes || ''),
+      sourceKey: existing?.sourceKey ?? '',
+      batchId: s.batchId !== undefined ? s.batchId : existing?.batchId || '',
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    return { record, tempId, isNew };
+  };
+
+  const resolvePendingCharityInputs = async (
+    inputs: DonationInput[],
+    epoch: number
+  ): Promise<DonationInput[] | null> => {
+    const resolved: DonationInput[] = [];
+    for (const inp of inputs) {
+      const pendingCharity = pendingCharityIdsRef.current.get(inp.charityId);
+      if (pendingCharity) {
+        const realCharity = await pendingCharity;
+        if (sessionEpochRef.current !== epoch) return null;
+        resolved.push({ ...inp, charityId: realCharity.charityId });
+      } else {
+        resolved.push(inp);
+      }
+    }
+    return resolved;
+  };
+
   const loadRowsIntoBasketEdit = (rows: DonationRecord[], entryKey: string) => {
     if (rows.length === 0) return;
-    if (rows.some((r) => r.donationId.startsWith('temp-'))) {
+    if (rows.some((r) => isDonationLocked(r.donationId))) {
       showToast('Still syncing items in this drop-off—try again in a moment.');
       return;
     }
@@ -505,7 +606,7 @@ export function App() {
   };
 
   const handleEditDonation = (d: DonationRecord) => {
-    if (d.donationId.startsWith('temp-')) {
+    if (isDonationLocked(d.donationId)) {
       showToast('Still syncing this item—try again in a moment.');
       return;
     }
@@ -555,106 +656,186 @@ export function App() {
 
   const handleSubmitDonation = async (payload: DonationInput, keepOpen: boolean) => {
     if (!workspace) return;
-    const validated = validateDonationInput(payload);
-    if (!validated.valid) {
-      throw new Error(validated.errors.join(' '));
+    if (payload.donationId && isDonationLocked(payload.donationId)) {
+      showToast('Still syncing this item—try again in a moment.');
+      return;
     }
 
     const uid = workspace.me.user.userId;
-    const tempId =
-      payload.donationId || `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const s = validated.sanitized;
     const existingDonation = payload.donationId
       ? workspace.donations.find((d) => d.donationId === payload.donationId)
       : undefined;
+    const { record: optimisticRecord, tempId, isNew } = buildOptimisticDonationRecord(
+      uid,
+      payload,
+      existingDonation
+    );
 
-    const optimisticRecord: DonationRecord = {
-      donationId: tempId,
-      userId: uid,
-      taxYear: validated.taxYear,
-      charityId: s.charityId,
-      donationDate: s.donationDate,
-      type: s.type,
-      itemName: s.type === 'goods' ? String(s.itemName || '') : '',
-      category: s.type === 'goods' ? String(s.category || '') : '',
-      quality: s.type === 'goods' ? (s.quality ?? 'High') : '',
-      quantity: s.type === 'goods' ? Number(s.quantity) : null,
-      unitFmv: s.type === 'goods' ? Number(s.unitFmv) : null,
-      paymentType: s.type === 'cash' ? (s.paymentType ?? 'Cash') : '',
-      receiptRef: String(s.receiptRef || ''),
-      totalValue: validated.totalValue,
-      notes: String(s.notes || ''),
-      sourceKey: existingDonation?.sourceKey ?? '',
-      batchId: s.batchId !== undefined ? s.batchId : existingDonation?.batchId || '',
-      createdAt: existingDonation?.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    setWorkspace((cur) => {
-      if (!cur) return cur;
-      const nextDonations = mergeAndPruneDonations(cur.donations, [optimisticRecord]);
-      const updated: CachedWorkspace = {
-        ...cur,
-        availableYears: computeAvailableYears(nextDonations),
-        donations: nextDonations,
-      };
-      clientCache.setWorkspace(updated);
-      return updated;
-    });
+    const lockedIds = !isNew ? [tempId] : [];
+    lockDonationIds(lockedIds);
+    updateWorkspaceDonations((cur) => mergeAndPruneDonations(cur, [optimisticRecord]));
 
     if (!keepOpen) setDonationModal(null);
+    showToast('Donation saved.');
 
     const epoch = sessionEpochRef.current;
-    try {
-      let resolvedPayload = payload;
-      const pendingCharity = pendingCharityIdsRef.current.get(payload.charityId);
-      if (pendingCharity) {
-        const realCharity = await pendingCharity;
+    const needsCharityResolution = pendingCharityIdsRef.current.has(payload.charityId);
+    if (needsCharityResolution) setManualPendingWrites((c) => c + 1);
+
+    void (async () => {
+      try {
+        const resolved = await resolvePendingCharityInputs([payload], epoch);
+        if (needsCharityResolution && sessionEpochRef.current === epoch) {
+          setManualPendingWrites((c) => Math.max(0, c - 1));
+        }
+        if (!resolved) return;
+        const saved = await writeQueue.enqueue(resolved[0]);
         if (sessionEpochRef.current !== epoch) return;
-        resolvedPayload = { ...payload, charityId: realCharity.charityId };
-      }
-      const saved = await writeQueue.enqueue(resolvedPayload);
-      if (sessionEpochRef.current !== epoch) return;
-      setWorkspace((cur) => {
-        if (!cur) return cur;
-        const reconciled = mergeAndPruneDonations(
-          cur.donations,
-          [saved],
-          tempId !== saved.donationId ? [tempId] : []
+        updateWorkspaceDonations((cur) =>
+          mergeAndPruneDonations(cur, [saved], tempId !== saved.donationId ? [tempId] : [])
         );
-        const updated: CachedWorkspace = {
-          ...cur,
-          availableYears: computeAvailableYears(reconciled),
-          donations: reconciled,
-        };
-        clientCache.setWorkspace(updated);
-        return updated;
-      });
-      showToast('Donation saved.');
-    } catch (err) {
-      if (sessionEpochRef.current !== epoch) return;
-      setWorkspace((cur) => {
-        if (!cur) return cur;
-        const canRestoreExisting =
-          existingDonation && !existingDonation.donationId.startsWith('temp-');
-        const rolledBackDonations = canRestoreExisting
-          ? mergeAndPruneDonations(cur.donations, [existingDonation])
-          : mergeAndPruneDonations(cur.donations, [], [tempId]);
-        const rolledBack: CachedWorkspace = {
-          ...cur,
-          availableYears: computeAvailableYears(rolledBackDonations),
-          donations: rolledBackDonations,
-        };
-        clientCache.setWorkspace(rolledBack);
-        return rolledBack;
-      });
-      const msg = err instanceof Error ? err.message : 'Failed to save donation.';
-      showToast(msg);
-      if (msg.includes('CONFLICT')) {
-        void refreshAll(token, catalogHash);
+      } catch (err) {
+        if (needsCharityResolution && sessionEpochRef.current === epoch) {
+          setManualPendingWrites((c) => Math.max(0, c - 1));
+        }
+        if (sessionEpochRef.current !== epoch) return;
+        updateWorkspaceDonations((cur) => {
+          const canRestoreExisting =
+            existingDonation && !existingDonation.donationId.startsWith('temp-');
+          return canRestoreExisting
+            ? mergeAndPruneDonations(cur, [existingDonation])
+            : mergeAndPruneDonations(cur, [], [tempId]);
+        });
+        const msg = err instanceof Error ? err.message : 'Failed to save donation.';
+        showToast(msg);
+        if (msg.includes('CONFLICT')) {
+          void refreshAll(token, catalogHash);
+        }
+      } finally {
+        if (sessionEpochRef.current === epoch) {
+          unlockDonationIds(lockedIds);
+        }
       }
-      if (keepOpen) throw err;
+    })();
+  };
+
+  /**
+   * Unified optimistic batch runner for basket syncs, bulk uploads, and single/basket deletes.
+   * Validates synchronously, applies optimistic workspace updates & closes UI immediately,
+   * locks affected real donationIds, and flushes serially through DonationWriteQueue with
+   * partial-chunk-safe rollback on error.
+   */
+  const runOptimisticDonationBatch = (opts: {
+    inputs: DonationInput[];
+    deleteIds: string[];
+    onOptimisticApplied: () => void;
+    successToast: string;
+    failurePrefix: string;
+  }) => {
+    if (!workspace) return;
+    if (opts.inputs.length === 0 && opts.deleteIds.length === 0) return;
+
+    const uid = workspace.me.user.userId;
+    const existingById = new Map<string, DonationRecord>();
+    for (const d of workspace.donations) {
+      existingById.set(d.donationId, d);
     }
+
+    const optimisticRecords: DonationRecord[] = [];
+    const tempIds: string[] = [];
+    const lockedRealIds = new Set<string>();
+    const preEditSnapshots = new Map<string, DonationRecord>();
+
+    for (let i = 0; i < opts.inputs.length; i++) {
+      const inp = opts.inputs[i];
+      const existing = inp.donationId ? existingById.get(inp.donationId) : undefined;
+      const built = buildOptimisticDonationRecord(uid, inp, existing, i);
+      optimisticRecords.push(built.record);
+      if (built.isNew) {
+        tempIds.push(built.tempId);
+      } else {
+        lockedRealIds.add(built.tempId);
+        if (existing) preEditSnapshots.set(existing.donationId, existing);
+      }
+    }
+
+    for (const id of opts.deleteIds) {
+      lockedRealIds.add(id);
+      const existing = existingById.get(id);
+      if (existing) preEditSnapshots.set(id, existing);
+    }
+
+    const lockedArr = Array.from(lockedRealIds);
+    lockDonationIds(lockedArr);
+    updateWorkspaceDonations((cur) =>
+      mergeAndPruneDonations(cur, optimisticRecords, opts.deleteIds)
+    );
+    opts.onOptimisticApplied();
+    showToast(opts.successToast);
+
+    const epoch = sessionEpochRef.current;
+    const hasPendingCharity = opts.inputs.some((inp) =>
+      pendingCharityIdsRef.current.has(inp.charityId)
+    );
+    if (hasPendingCharity) setManualPendingWrites((c) => c + 1);
+
+    void (async () => {
+      let charityLockReleased = !hasPendingCharity;
+      const releaseCharityLock = () => {
+        if (!charityLockReleased && sessionEpochRef.current === epoch) {
+          charityLockReleased = true;
+          setManualPendingWrites((c) => Math.max(0, c - 1));
+        }
+      };
+
+      try {
+        const resolvedInputs = await resolvePendingCharityInputs(opts.inputs, epoch);
+        releaseCharityLock();
+        if (!resolvedInputs) return;
+
+        const res = await writeQueue.enqueueBatch({
+          inputs: resolvedInputs,
+          deleteIds: opts.deleteIds,
+        });
+        if (sessionEpochRef.current !== epoch) return;
+
+        updateWorkspaceDonations((cur) =>
+          mergeAndPruneDonations(cur, res.saved, [...tempIds, ...res.deletedIds])
+        );
+      } catch (err) {
+        releaseCharityLock();
+        if (sessionEpochRef.current !== epoch) return;
+
+        const savedSoFar = err instanceof BatchWriteError ? err.savedSoFar : [];
+        const deletedSoFar = err instanceof BatchWriteError ? err.deletedSoFar : [];
+        const committedIds = new Set<string>([
+          ...savedSoFar.map((r) => r.donationId),
+          ...deletedSoFar,
+        ]);
+        const rowsToRestore = Array.from(preEditSnapshots.values()).filter(
+          (r) => !committedIds.has(r.donationId)
+        );
+
+        updateWorkspaceDonations((cur) =>
+          mergeAndPruneDonations(cur, [...savedSoFar, ...rowsToRestore], [
+            ...tempIds,
+            ...deletedSoFar,
+          ])
+        );
+
+        const msg = err instanceof Error ? err.message : opts.failurePrefix;
+        if (msg.includes('CONFLICT')) {
+          showToast('Updated elsewhere. Reloaded latest data—please reopen to edit.');
+          void refreshAll(token, catalogHash);
+        } else {
+          showToast(`${opts.failurePrefix}: ${msg}`);
+        }
+      } finally {
+        if (sessionEpochRef.current === epoch) {
+          unlockDonationIds(lockedArr);
+        }
+      }
+    })();
   };
 
   const handleSyncBasket = async (
@@ -665,193 +846,74 @@ export function App() {
     if (!workspace) return;
     if (inputs.length === 0 && deleteIds.length === 0) return;
 
-    const epoch = sessionEpochRef.current;
     const wasEditing = basket.editingBatchId !== null;
-    const savedAll: DonationRecord[] = [];
-    const deletedAll: string[] = [];
-    setManualPendingWrites((c) => c + 1);
-    try {
-      const resolvedInputs: DonationInput[] = [];
-      for (const inp of inputs) {
-        const pendingCharity = pendingCharityIdsRef.current.get(inp.charityId);
-        if (pendingCharity) {
-          const realCharity = await pendingCharity;
-          if (sessionEpochRef.current !== epoch) return;
-          resolvedInputs.push({ ...inp, charityId: realCharity.charityId });
-        } else {
-          resolvedInputs.push(inp);
-        }
-      }
+    const toastMsg =
+      inputs.length === 0 && deleteIds.length > 0
+        ? `Deleted drop-off (${deleteIds.length} item${deleteIds.length === 1 ? '' : 's'}).`
+        : wasEditing
+          ? `Saved drop-off (${inputs.length} item${inputs.length === 1 ? '' : 's'}${
+              deleteIds.length > 0 ? `, ${deleteIds.length} removed` : ''
+            }).`
+          : `Saved ${inputs.length} donation${inputs.length === 1 ? '' : 's'}.`;
 
-      if (resolvedInputs.length <= 50 && deleteIds.length <= 50) {
-        const res = await api.donationSaveBatch(token, resolvedInputs, deleteIds);
-        savedAll.push(...res.saved);
-        deletedAll.push(...(res.deletedIds ?? deleteIds));
-      } else {
-        for (let i = 0; i < resolvedInputs.length; i += 50) {
-          const res = await api.donationSaveBatch(token, resolvedInputs.slice(i, i + 50), []);
-          savedAll.push(...res.saved);
-        }
-        for (let i = 0; i < deleteIds.length; i += 50) {
-          const chunk = deleteIds.slice(i, i + 50);
-          const res = await api.donationSaveBatch(token, [], chunk);
-          deletedAll.push(...(res.deletedIds ?? chunk));
-        }
-      }
-
-      if (sessionEpochRef.current !== epoch) return;
-      setBasket(createEmptyBasket());
-      setBasketPendingReceiptText('');
-      setCheckoutOpen(false);
-      setActiveTab('donations');
-
-      if (savedAll.length === 0 && deletedAll.length > 0) {
-        showToast(`Deleted drop-off (${deletedAll.length} item${deletedAll.length === 1 ? '' : 's'}).`);
-      } else if (wasEditing) {
-        showToast(
-          `Saved drop-off (${savedAll.length} item${savedAll.length === 1 ? '' : 's'}${
-            deletedAll.length > 0 ? `, ${deletedAll.length} removed` : ''
-          }).`
-        );
-      } else {
-        showToast(`Saved ${savedAll.length} donation${savedAll.length === 1 ? '' : 's'}.`);
-      }
-    } catch (err) {
-      if (sessionEpochRef.current !== epoch) return;
-      const msg = err instanceof Error ? err.message : 'Failed to save basket.';
-      if (msg.includes('CONFLICT')) {
+    runOptimisticDonationBatch({
+      inputs,
+      deleteIds,
+      onOptimisticApplied: () => {
         setBasket(createEmptyBasket());
         setBasketPendingReceiptText('');
         setCheckoutOpen(false);
-        showToast('This drop-off was updated elsewhere. Reloaded latest data—please reopen to edit.');
-        void refreshAll(token, catalogHash);
-        return;
-      }
-      throw err;
-    } finally {
-      if (sessionEpochRef.current === epoch) {
-        setManualPendingWrites((c) => Math.max(0, c - 1));
-        if (savedAll.length > 0 || deletedAll.length > 0) {
-          setWorkspace((cur) => {
-            if (!cur) return cur;
-            const merged = mergeAndPruneDonations(cur.donations, savedAll, deletedAll);
-            const updated: CachedWorkspace = {
-              ...cur,
-              availableYears: computeAvailableYears(merged),
-              donations: merged,
-            };
-            clientCache.setWorkspace(updated);
-            return updated;
-          });
-        }
-      }
-    }
+        setActiveTab('donations');
+      },
+      successToast: toastMsg,
+      failurePrefix: 'Failed to save drop-off',
+    });
   };
 
   const handleSaveBulk = async (inputs: DonationInput[]) => {
     if (!workspace || inputs.length === 0) return;
-    const epoch = sessionEpochRef.current;
-    const savedAll: DonationRecord[] = [];
-    setManualPendingWrites((c) => c + 1);
-    try {
-      const resolvedInputs: DonationInput[] = [];
-      for (const inp of inputs) {
-        const pendingCharity = pendingCharityIdsRef.current.get(inp.charityId);
-        if (pendingCharity) {
-          const realCharity = await pendingCharity;
-          if (sessionEpochRef.current !== epoch) return;
-          resolvedInputs.push({ ...inp, charityId: realCharity.charityId });
-        } else {
-          resolvedInputs.push(inp);
-        }
-      }
-      for (let i = 0; i < resolvedInputs.length; i += 50) {
-        const chunk = resolvedInputs.slice(i, i + 50);
-        const res = await api.donationSaveBatch(token, chunk, []);
-        savedAll.push(...res.saved);
-      }
-    } finally {
-      if (sessionEpochRef.current === epoch) {
-        setManualPendingWrites((c) => Math.max(0, c - 1));
-        if (savedAll.length > 0) {
-          setWorkspace((cur) => {
-            if (!cur) return cur;
-            const merged = mergeAndPruneDonations(cur.donations, savedAll, []);
-            const updated: CachedWorkspace = {
-              ...cur,
-              availableYears: computeAvailableYears(merged),
-              donations: merged,
-            };
-            clientCache.setWorkspace(updated);
-            return updated;
-          });
-        }
-      }
-    }
-    if (sessionEpochRef.current === epoch) {
-      showToast(`Added ${savedAll.length} donations.`);
-    }
+    runOptimisticDonationBatch({
+      inputs,
+      deleteIds: [],
+      onOptimisticApplied: () => {
+        setActiveTab('donations');
+      },
+      successToast: `Added ${inputs.length} donation${inputs.length === 1 ? '' : 's'}.`,
+      failurePrefix: 'Failed to save bulk donations',
+    });
   };
 
   const handleRequestDeleteItem = (d: DonationRecord) => {
-    if (deleting) return;
+    if (isDonationLocked(d.donationId)) {
+      showToast('Still syncing this item—try again in a moment.');
+      return;
+    }
     setDeleteModal({ kind: 'item', donation: d });
   };
 
-  const handleConfirmDelete = async () => {
+  const handleConfirmDelete = () => {
     if (!workspace || deleteModal?.kind !== 'item') return;
     const d = deleteModal.donation;
-    if (d.donationId.startsWith('temp-')) {
+    if (isDonationLocked(d.donationId)) {
       showToast('Still syncing this item—try again in a moment.');
       setDeleteModal(null);
       return;
     }
-    const epoch = sessionEpochRef.current;
-    setDeleting(true);
-    setManualPendingWrites((c) => c + 1);
-    setWorkspace((cur) => {
-      if (!cur) return cur;
-      const nextDonations = cur.donations.filter((x) => x.donationId !== d.donationId);
-      const updated: CachedWorkspace = {
-        ...cur,
-        availableYears: computeAvailableYears(nextDonations),
-        donations: nextDonations,
-      };
-      clientCache.setWorkspace(updated);
-      return updated;
+    runOptimisticDonationBatch({
+      inputs: [],
+      deleteIds: [d.donationId],
+      onOptimisticApplied: () => {
+        setDeleteModal(null);
+      },
+      successToast: 'Donation deleted.',
+      failurePrefix: 'Failed to delete donation',
     });
-    try {
-      await api.donationDelete(token, d.donationId);
-      if (sessionEpochRef.current !== epoch) return;
-      setDeleteModal(null);
-      showToast('Donation deleted.');
-    } catch (err) {
-      if (sessionEpochRef.current !== epoch) return;
-      setWorkspace((cur) => {
-        if (!cur) return cur;
-        const restored = mergeAndPruneDonations(cur.donations, [d]);
-        const updated: CachedWorkspace = {
-          ...cur,
-          availableYears: computeAvailableYears(restored),
-          donations: restored,
-        };
-        clientCache.setWorkspace(updated);
-        return updated;
-      });
-      showToast(err instanceof Error ? err.message : 'Failed to delete donation.');
-    } finally {
-      if (sessionEpochRef.current === epoch) {
-        setDeleting(false);
-        setManualPendingWrites((c) => Math.max(0, c - 1));
-      }
-    }
   };
 
   const handleRequestDeleteBasket = (entry: GoodsBasketEntry) => {
-    if (deleting) return;
     const fullRows = resolveUnfilteredBasketRows(yearDonations, entry);
     if (fullRows.length === 0) return;
-    if (fullRows.some((r) => r.donationId.startsWith('temp-'))) {
+    if (fullRows.some((r) => isDonationLocked(r.donationId))) {
       showToast('Still syncing this drop-off—try again in a moment.');
       return;
     }
@@ -869,81 +931,32 @@ export function App() {
     });
   };
 
-  const handleConfirmDeleteBasket = async () => {
+  const handleConfirmDeleteBasket = () => {
     if (!workspace || deleteModal?.kind !== 'basket') return;
     const target = deleteModal.target;
-    const deleteIds = target.rows.map((r) => r.donationId);
-    const deleteSet = new Set(deleteIds);
-    const epoch = sessionEpochRef.current;
-
-    setDeleting(true);
-    setManualPendingWrites((c) => c + 1);
-    setWorkspace((cur) => {
-      if (!cur) return cur;
-      const nextDonations = cur.donations.filter((x) => !deleteSet.has(x.donationId));
-      const updated: CachedWorkspace = {
-        ...cur,
-        availableYears: computeAvailableYears(nextDonations),
-        donations: nextDonations,
-      };
-      clientCache.setWorkspace(updated);
-      return updated;
-    });
-
-    const clearMatchingOpenBasket = () => {
-      if (
-        (target.batchId && basket.editingBatchId === target.batchId) ||
-        basket.editingSourceKey === target.basketKey
-      ) {
-        setBasket(createEmptyBasket());
-        setBasketPendingReceiptText('');
-        setCheckoutOpen(false);
-      }
-    };
-
-    const deletedAll: string[] = [];
-    try {
-      for (let i = 0; i < deleteIds.length; i += 50) {
-        const chunk = deleteIds.slice(i, i + 50);
-        const res = await api.donationSaveBatch(token, [], chunk);
-        deletedAll.push(...(res.deletedIds ?? chunk));
-      }
-      if (sessionEpochRef.current !== epoch) return;
-      clearMatchingOpenBasket();
+    if (target.rows.some((r) => isDonationLocked(r.donationId))) {
+      showToast('Still syncing this drop-off—try again in a moment.');
       setDeleteModal(null);
-      showToast('Drop-off deleted.');
-    } catch (err) {
-      if (sessionEpochRef.current !== epoch) return;
-      const deletedSet = new Set(deletedAll);
-      const rowsToRestore = target.rows.filter((r) => !deletedSet.has(r.donationId));
-      if (rowsToRestore.length > 0) {
-        setWorkspace((cur) => {
-          if (!cur) return cur;
-          const restored = mergeAndPruneDonations(cur.donations, rowsToRestore);
-          const updated: CachedWorkspace = {
-            ...cur,
-            availableYears: computeAvailableYears(restored),
-            donations: restored,
-          };
-          clientCache.setWorkspace(updated);
-          return updated;
-        });
-      }
-      if (deletedAll.length > 0) {
-        clearMatchingOpenBasket();
-        setDeleteModal(
-          rowsToRestore.length > 0
-            ? { kind: 'basket', target: { ...target, rows: rowsToRestore } }
-            : null
-        );
-      }
-      showToast(err instanceof Error ? err.message : 'Failed to delete drop-off.');
-    } finally {
-      if (sessionEpochRef.current === epoch) {
-        setDeleting(false);
-        setManualPendingWrites((c) => Math.max(0, c - 1));
-      }
+      return;
     }
+    const deleteIds = target.rows.map((r) => r.donationId);
+    runOptimisticDonationBatch({
+      inputs: [],
+      deleteIds,
+      onOptimisticApplied: () => {
+        if (
+          (target.batchId && basket.editingBatchId === target.batchId) ||
+          basket.editingSourceKey === target.basketKey
+        ) {
+          setBasket(createEmptyBasket());
+          setBasketPendingReceiptText('');
+          setCheckoutOpen(false);
+        }
+        setDeleteModal(null);
+      },
+      successToast: 'Drop-off deleted.',
+      failurePrefix: 'Failed to delete drop-off',
+    });
   };
 
   const handleSubmitCharity = (payload: CharityInput) => {
@@ -1522,16 +1535,13 @@ export function App() {
         <ConfirmDeleteModal
           donation={deleteModal.kind === 'item' ? deleteModal.donation : null}
           basketTarget={deleteModal.kind === 'basket' ? deleteModal.target : null}
-          deleting={deleting}
-          onCancel={() => {
-            if (deleting) return;
-            setDeleteModal(null);
-          }}
+          deleting={false}
+          onCancel={() => setDeleteModal(null)}
           onConfirm={() => {
             if (deleteModal.kind === 'basket') {
-              void handleConfirmDeleteBasket();
+              handleConfirmDeleteBasket();
             } else {
-              void handleConfirmDelete();
+              handleConfirmDelete();
             }
           }}
         />
