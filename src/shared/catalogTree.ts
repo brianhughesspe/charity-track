@@ -340,7 +340,7 @@ const SEARCH_KEEP_PLURAL = new Set([
   'electronics',
 ]);
 
-const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
+export const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
   lady: ['women'],
   female: ['women'],
   guy: ['men'],
@@ -349,6 +349,8 @@ const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
   child: ['boy', 'girl', 'baby', 'toddler', 'kid', 'child', 'children'],
   children: ['boy', 'girl', 'baby', 'toddler', 'kid', 'child', 'children'],
   youth: ['boy', 'girl', 'kid', 'child', 'children'],
+  infant: ['baby', 'infant', 'toddler'],
+  baby: ['baby', 'infant'],
   couch: ['sofa', 'couch'],
   sofa: ['sofa', 'couch'],
   tv: ['tv', 'television'],
@@ -358,19 +360,32 @@ const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
   purse: ['purse', 'handbag'],
   handbag: ['purse', 'handbag'],
   sneaker: ['sneaker', 'athletic', 'shoe'],
+  shoe: ['shoe', 'sneaker'],
   sweater: ['sweater', 'cardigan', 'pullover'],
+  cardigan: ['cardigan', 'sweater'],
+  pullover: ['pullover', 'sweater', 'sweatshirt'],
+  hoodie: ['hoodie', 'sweatshirt'],
+  sweatshirt: ['sweatshirt', 'hoodie', 'pullover'],
+  coat: ['coat', 'jacket'],
+  jacket: ['jacket', 'coat'],
+  pants: ['pants', 'trouser', 'slack'],
+  pant: ['pants', 'trouser', 'slack'],
+  slack: ['pants', 'trouser', 'slack'],
+  trouser: ['pants', 'trouser', 'slack'],
   top: ['top', 'shirt', 'blouse'],
-  shirt: ['shirt', 'blouse', 'tshirt'],
+  shirt: ['shirt', 'blouse', 'tshirt', 'top'],
+  blouse: ['blouse', 'shirt', 'top'],
+  tshirt: ['tshirt', 'shirt', 'top'],
 };
 
-function normalizeSearchQuotes(raw: string): string {
+export function normalizeSearchQuotes(raw: string): string {
   return raw
     .toLowerCase()
     .replace(/[\u2018\u2019\u201A\u201B\u2032`]/g, "'")
     .trim();
 }
 
-function normalizeSearchToken(rawToken: string): string {
+export function normalizeSearchToken(rawToken: string): string {
   let tok = rawToken.replace(/^'+|'+$/g, '');
   if (tok.endsWith("'s")) {
     tok = tok.slice(0, -2);
@@ -397,7 +412,7 @@ function normalizeSearchToken(rawToken: string): string {
   return SEARCH_TOKEN_ALIASES[tok] ?? tok;
 }
 
-function tokenizeHaystackText(raw: string): string[] {
+export function tokenizeHaystackText(raw: string): string[] {
   const norm = normalizeSearchQuotes(raw);
   if (!norm) return [];
   const rawParts = norm.split(/[^a-z0-9'-]+/).filter(Boolean);
@@ -419,18 +434,47 @@ function tokenizeHaystackText(raw: string): string[] {
 }
 
 /**
- * Parses query into AND-ed terms where each hyphenated part (e.g. "long-sleeve", "back-pack")
- * matches if EITHER its joined form (["longsleeve"]) OR all its split sub-tokens (["long", "sleeve"]) match.
+ * Produces canonical normalized tokens for precision/length scoring without double-counting
+ * hyphenated forms (e.g., "T-Shirt" -> ["tshirt"], "Flat-Screen TV" -> ["flat", "screen", "tv"]).
  */
-interface QueryTerm {
-  alternatives: string[][];
-}
-
-function parseQueryTerms(raw: string): QueryTerm[] {
+export function tokenizeCanonicalSearchTokens(raw: string): string[] {
   const norm = normalizeSearchQuotes(raw);
   if (!norm) return [];
   const rawParts = norm.split(/[^a-z0-9'-]+/).filter(Boolean);
-  const terms: QueryTerm[] = [];
+  const tokens: string[] = [];
+  for (const part of rawParts) {
+    if (part.includes('-')) {
+      const joinedRaw = part.replace(/-/g, '').replace(/'/g, '');
+      const joined = normalizeSearchToken(joinedRaw);
+      if (joined && (SEARCH_TOKEN_ALIASES[joinedRaw] || joined === 'tshirt')) {
+        tokens.push(joined);
+      } else {
+        for (const sub of part.split('-').filter(Boolean)) {
+          const t = normalizeSearchToken(sub);
+          if (t) tokens.push(t);
+        }
+      }
+    } else {
+      const t = normalizeSearchToken(part);
+      if (t) tokens.push(t);
+    }
+  }
+  return tokens;
+}
+
+/**
+ * Parses query into AND-ed terms where each hyphenated part (e.g. "long-sleeve", "back-pack")
+ * matches if EITHER its joined form (["longsleeve"]) OR all its split sub-tokens (["long", "sleeve"]) match.
+ */
+export interface CatalogQueryTerm {
+  alternatives: string[][];
+}
+
+export function parseQueryTerms(raw: string): CatalogQueryTerm[] {
+  const norm = normalizeSearchQuotes(raw);
+  if (!norm) return [];
+  const rawParts = norm.split(/[^a-z0-9'-]+/).filter(Boolean);
+  const terms: CatalogQueryTerm[] = [];
   for (const part of rawParts) {
     if (part.includes('-')) {
       const alts: string[][] = [];
@@ -477,7 +521,7 @@ function matchesSearchToken(
 }
 
 function matchQueryTerms(
-  terms: QueryTerm[],
+  terms: CatalogQueryTerm[],
   haystackTokens: string[],
   haystackSet: Set<string>
 ): 'direct' | 'synonym' | null {
@@ -509,40 +553,66 @@ function matchQueryTerms(
   return usedSynonym ? 'synonym' : 'direct';
 }
 
+function hasDirectItemTokenHit(
+  terms: CatalogQueryTerm[],
+  itemTokens: string[],
+  itemTokenSet: Set<string>
+): boolean {
+  for (const term of terms) {
+    for (const alt of term.alternatives) {
+      if (
+        alt.length > 0 &&
+        alt.every((tok) => matchesSearchToken(tok, itemTokens, itemTokenSet) === 'direct')
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function scoreCatalogMatch(
   item: CatalogItem,
   queryNorm: string,
-  queryTerms: QueryTerm[],
+  queryTerms: CatalogQueryTerm[],
   usedSynonym: boolean
 ): number {
   const itemNorm = normalizeSearchQuotes(item.item);
   if (itemNorm === queryNorm) {
-    return 6;
+    return 10;
   }
   if (itemNorm.startsWith(queryNorm)) {
-    return 5;
+    return 9;
   }
   if (itemNorm.includes(queryNorm)) {
-    return 4;
+    return 8;
   }
   const itemTokens = tokenizeHaystackText(item.item);
   const itemTokenSet = new Set(itemTokens);
   const itemMatch = matchQueryTerms(queryTerms, itemTokens, itemTokenSet);
   if (itemMatch === 'direct') {
-    return 3;
+    return 7;
   }
   if (itemMatch === 'synonym') {
-    return 2;
+    return 6;
   }
+  const directItemHit = hasDirectItemTokenHit(queryTerms, itemTokens, itemTokenSet);
   const displayLabel = formatCatalogDisplayCategory(item);
   if (displayLabel) {
     const combinedTokens = tokenizeHaystackText(`${displayLabel} ${item.item}`);
     const combinedSet = new Set(combinedTokens);
-    if (matchQueryTerms(queryTerms, combinedTokens, combinedSet) !== null) {
-      return usedSynonym ? 1 : 2;
+    const combinedMatch = matchQueryTerms(queryTerms, combinedTokens, combinedSet);
+    if (combinedMatch === 'direct') {
+      return 5;
+    }
+    if (combinedMatch === 'synonym') {
+      return directItemHit ? 4 : 3;
     }
   }
-  return usedSynonym ? 0 : 1;
+  if (!usedSynonym) {
+    return 2;
+  }
+  return directItemHit ? 1 : 0;
 }
 
 /**

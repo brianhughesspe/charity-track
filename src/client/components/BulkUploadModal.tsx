@@ -6,15 +6,16 @@ import type {
   GoodsQuality,
 } from '../../shared/types';
 import { matchBulkListToCatalog, type BulkMatchedRow } from '../../shared/bulkMatcher';
-import { formatCatalogDisplayCategory } from '../../shared/catalogTree';
+import { formatCatalogDisplayCategory, searchCatalogItems } from '../../shared/catalogTree';
 import { round2 } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
 import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
 import { deriveQualityForCatalogFmv, generateClientBatchId } from '../guideBasket';
 import { formatCurrency, todayIsoDate } from '../state';
 import { ui } from '../ui';
+import { CatalogExplorer } from './CatalogExplorer';
 import { CurrencyInput } from './CurrencyInput';
-import { IconClose, IconTrash } from './Icons';
+import { IconClose, IconSearch, IconTrash } from './Icons';
 
 interface BulkUploadModalProps {
   charities: CharityRecord[];
@@ -55,8 +56,30 @@ export function BulkUploadModal({
   const [rows, setRows] = useState<BulkMatchedRow[]>([]);
   const [fmvDrafts, setFmvDrafts] = useState<Record<string, string>>({});
   const [step, setStep] = useState<'input' | 'review'>('input');
+  const [searchingRowId, setSearchingRowId] = useState<string | null>(null);
+  const [rowSearchQuery, setRowSearchQuery] = useState('');
+  const [rowShowCategories, setRowShowCategories] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const openRowSearch = (row: BulkMatchedRow) => {
+    setSearchingRowId(row.id);
+    setRowSearchQuery(row.itemQuery);
+    setRowShowCategories(false);
+  };
+
+  const closeRowSearch = () => {
+    setSearchingRowId(null);
+    setRowSearchQuery('');
+    setRowShowCategories(false);
+  };
+
+  const rowSearchMatches = useMemo(() => {
+    if (!searchingRowId) return [];
+    const q = rowSearchQuery.trim();
+    if (!q) return [];
+    return searchCatalogItems(catalog, q, 15);
+  }, [searchingRowId, rowSearchQuery, catalog]);
 
   const handleFileUpload = (e: Event) => {
     const input = e.target as HTMLInputElement;
@@ -98,11 +121,42 @@ export function BulkUploadModal({
       initialDrafts[r.id] = r.unitFmv > 0 ? formatCurrencyValue(r.unitFmv) : '';
     }
     setFmvDrafts(initialDrafts);
+    closeRowSearch();
     setStep('review');
   };
 
   const updateRow = (id: string, patch: Partial<BulkMatchedRow>) => {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  };
+
+  const pickCatalogItemForRow = (row: BulkMatchedRow, picked: CatalogItem) => {
+    const q: GoodsQuality =
+      row.quality === 'Medium'
+        ? 'Medium'
+        : row.quality === 'High'
+          ? 'High'
+          : defaultQuality;
+    const nextFmv = q === 'Medium' ? picked.effectiveMedium : picked.effectiveHigh;
+    const alreadyInCandidates = row.candidates.some((c) => c.item.rowIndex === picked.rowIndex);
+    const nextCandidates = alreadyInCandidates
+      ? row.candidates
+      : [{ item: picked, score: 1.0 }, ...row.candidates];
+    updateRow(row.id, {
+      selectedItem: picked,
+      candidates: nextCandidates,
+      confidence: 'matched',
+      quality: q,
+      itemName: picked.item,
+      category: formatCatalogDisplayCategory(picked),
+      unitFmv: nextFmv,
+    });
+    setFmvDrafts((prev) => ({
+      ...prev,
+      [row.id]: formatCurrencyValue(nextFmv),
+    }));
+    if (searchingRowId === row.id) {
+      closeRowSearch();
+    }
   };
 
   const includedRows = useMemo(() => rows.filter((r) => r.included), [rows]);
@@ -276,7 +330,10 @@ export function BulkUploadModal({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setStep('input')}
+                  onClick={() => {
+                    closeRowSearch();
+                    setStep('input');
+                  }}
                   class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
                 >
                   ← Edit Raw List
@@ -284,151 +341,295 @@ export function BulkUploadModal({
               </div>
 
               <div class="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800">
-                {rows.map((r) => (
-                  <div
-                    key={r.id}
-                    class={`p-3 space-y-2 ${!r.included ? 'opacity-45' : ''}`}
-                  >
-                    <div class="flex items-start justify-between gap-2">
-                      <div class="min-w-0">
-                        <div class="flex flex-wrap items-center gap-1.5">
-                          <span class="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                            {r.rawLine}
-                          </span>
-                          <span
-                            class={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
-                              r.confidence === 'matched'
-                                ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+                {rows.map((r) => {
+                  const isSearching = searchingRowId === r.id;
+                  const hasBestGuess =
+                    r.candidates.length > 0 &&
+                    (r.candidates[0].score >= 0.4 ||
+                      r.selectedItem?.rowIndex === r.candidates[0].item.rowIndex);
+                  const bestCandidate = hasBestGuess ? r.candidates[0] : null;
+                  const otherCandidates = hasBestGuess ? r.candidates.slice(1) : r.candidates;
+                  const useMediumPrice =
+                    r.quality === 'Medium' ||
+                    (r.quality === 'Custom' && defaultQuality === 'Medium');
+                  const optionPrice = (item: CatalogItem) =>
+                    useMediumPrice ? item.effectiveMedium : item.effectiveHigh;
+                  const currentSelectVal = r.selectedItem
+                    ? String(r.selectedItem.rowIndex)
+                    : 'custom';
+
+                  return (
+                    <div
+                      key={r.id}
+                      class={`p-3 space-y-2 ${!r.included ? 'opacity-45' : ''}`}
+                    >
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {r.rawLine}
+                            </span>
+                            <span
+                              class={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
+                                r.confidence === 'matched'
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+                                  : r.confidence === 'review'
+                                    ? 'bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {r.confidence === 'matched'
+                                ? 'Matched'
                                 : r.confidence === 'review'
-                                  ? 'bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300'
-                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                            }`}
+                                  ? 'Needs Review'
+                                  : 'Custom'}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (r.included && isSearching) closeRowSearch();
+                            updateRow(r.id, { included: !r.included });
+                          }}
+                          aria-label={r.included ? 'Exclude row' : 'Include row'}
+                          class={ui.btnGhostDanger}
+                        >
+                          <IconTrash />
+                          <span>{r.included ? 'Remove' : 'Restore'}</span>
+                        </button>
+                      </div>
+
+                      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                        <div class="sm:col-span-6 flex items-center gap-1.5 min-w-0">
+                          <select
+                            aria-label="Matched catalog item"
+                            value={currentSelectVal}
+                            onChange={(e) => {
+                              const selectEl = e.target as HTMLSelectElement;
+                              const val = selectEl.value;
+                              if (val === '__search__') {
+                                selectEl.value = currentSelectVal;
+                                openRowSearch(r);
+                                return;
+                              }
+                              if (val === 'custom') {
+                                if (isSearching) closeRowSearch();
+                                updateRow(r.id, {
+                                  selectedItem: null,
+                                  confidence: 'custom',
+                                  quality: 'Custom',
+                                  itemName: r.itemQuery,
+                                  category: '',
+                                });
+                              } else {
+                                const picked = r.candidates.find(
+                                  (c) => String(c.item.rowIndex) === val
+                                )?.item;
+                                if (picked) {
+                                  pickCatalogItemForRow(r, picked);
+                                }
+                              }
+                            }}
+                            class={`${ui.select} flex-1 min-w-0 !py-1.5 !text-xs`}
                           >
-                            {r.confidence === 'matched'
-                              ? 'Matched'
-                              : r.confidence === 'review'
-                                ? 'Needs Review'
-                                : 'Custom'}
-                          </span>
+                            {bestCandidate && (
+                              <optgroup label="Best guess">
+                                <option
+                                  key={bestCandidate.item.rowIndex}
+                                  value={String(bestCandidate.item.rowIndex)}
+                                >
+                                  {bestCandidate.item.item} —{' '}
+                                  {formatCatalogDisplayCategory(bestCandidate.item)} ($
+                                  {optionPrice(bestCandidate.item).toFixed(2)})
+                                </option>
+                              </optgroup>
+                            )}
+                            {otherCandidates.length > 0 && (
+                              <optgroup label="Other guesses">
+                                {otherCandidates.map((c) => (
+                                  <option key={c.item.rowIndex} value={String(c.item.rowIndex)}>
+                                    {c.item.item} — {formatCatalogDisplayCategory(c.item)} ($
+                                    {optionPrice(c.item).toFixed(2)})
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            <option value="__search__">Search Valuation Guide…</option>
+                            <option value="custom">Custom: {r.itemQuery}</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => (isSearching ? closeRowSearch() : openRowSearch(r))}
+                            aria-expanded={isSearching}
+                            class={`${ui.btnSecondary} !py-1.5 !px-2.5 !text-xs shrink-0 whitespace-nowrap`}
+                          >
+                            <IconSearch class="w-3.5 h-3.5" />
+                            <span>{isSearching ? 'Close' : 'Search Guide'}</span>
+                          </button>
+                        </div>
+
+                        <div class="grid grid-cols-[64px_1fr_98px] sm:grid-cols-3 sm:col-span-6 gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            max={10000}
+                            step={1}
+                            aria-label="Quantity"
+                            value={r.quantity || ''}
+                            onInput={(e) =>
+                              updateRow(r.id, { quantity: Number((e.target as HTMLInputElement).value) || 0 })
+                            }
+                            class={`${ui.input} !py-1.5 !px-2 !text-xs tabular-nums`}
+                          />
+                          <select
+                            aria-label="Condition"
+                            value={r.quality}
+                            onChange={(e) => {
+                              const q = (e.target as HTMLSelectElement).value as GoodsQuality;
+                              const nextFmv =
+                                r.selectedItem && q === 'High'
+                                  ? r.selectedItem.effectiveHigh
+                                  : r.selectedItem && q === 'Medium'
+                                    ? r.selectedItem.effectiveMedium
+                                    : r.unitFmv;
+                              updateRow(r.id, { quality: q, unitFmv: nextFmv });
+                              setFmvDrafts((prev) => ({
+                                ...prev,
+                                [r.id]: nextFmv > 0 ? formatCurrencyValue(nextFmv) : '',
+                              }));
+                            }}
+                            class={`${ui.select} !py-1.5 !pl-2 !pr-8 !text-xs`}
+                          >
+                            <option value="High">High</option>
+                            <option value="Medium">Med</option>
+                            <option value="Custom">Custom</option>
+                          </select>
+                          <CurrencyInput
+                            ariaLabel="Unit FMV"
+                            value={fmvDrafts[r.id] ?? (r.unitFmv > 0 ? formatCurrencyValue(r.unitFmv) : '')}
+                            onValueChange={(next) => {
+                              setFmvDrafts((prev) => ({ ...prev, [r.id]: next }));
+                              const parsed = parseCurrencyDraft(next);
+                              updateRow(r.id, {
+                                unitFmv: parsed ?? 0,
+                                quality:
+                                  parsed !== null
+                                    ? deriveQualityForCatalogFmv(r.selectedItem, parsed)
+                                    : 'Custom',
+                              });
+                            }}
+                            class="!py-1.5 !pr-2 !text-xs"
+                          />
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => updateRow(r.id, { included: !r.included })}
-                        aria-label={r.included ? 'Exclude row' : 'Include row'}
-                        class={ui.btnGhostDanger}
-                      >
-                        <IconTrash />
-                        <span>{r.included ? 'Remove' : 'Restore'}</span>
-                      </button>
-                    </div>
 
-                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                      <div class="sm:col-span-6">
-                        <select
-                          aria-label="Matched catalog item"
-                          value={r.selectedItem ? String(r.selectedItem.rowIndex) : 'custom'}
-                          onChange={(e) => {
-                            const val = (e.target as HTMLSelectElement).value;
-                            if (val === 'custom') {
-                              updateRow(r.id, {
-                                selectedItem: null,
-                                confidence: 'custom',
-                                quality: 'Custom',
-                                itemName: r.itemQuery,
-                                category: '',
-                              });
-                            } else {
-                              const picked = r.candidates.find(
-                                (c) => String(c.item.rowIndex) === val
-                              )?.item;
-                              if (picked) {
-                                const q = r.quality === 'Medium' ? 'Medium' : 'High';
-                                const nextFmv =
-                                  q === 'Medium' ? picked.effectiveMedium : picked.effectiveHigh;
-                                updateRow(r.id, {
-                                  selectedItem: picked,
-                                  confidence: 'matched',
-                                  quality: q,
-                                  itemName: picked.item,
-                                  category: formatCatalogDisplayCategory(picked),
-                                  unitFmv: nextFmv,
-                                });
-                                setFmvDrafts((prev) => ({
-                                  ...prev,
-                                  [r.id]: formatCurrencyValue(nextFmv),
-                                }));
+                      {isSearching && (
+                        <div class={`${ui.surfaceSubtle} p-3 space-y-2.5`}>
+                          <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                              Search Valuation Guide
+                            </span>
+                            <div class="flex items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => setRowShowCategories((v) => !v)}
+                                class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                              >
+                                {rowShowCategories ? 'Hide categories' : 'Browse categories'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={closeRowSearch}
+                                class="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                              >
+                                Close
+                              </button>
+                            </div>
+                          </div>
+
+                          <div class="relative">
+                            <input
+                              type="text"
+                              aria-label="Search Valuation Guide for this item"
+                              value={rowSearchQuery}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') closeRowSearch();
+                              }}
+                              onInput={(e) =>
+                                setRowSearchQuery((e.target as HTMLInputElement).value)
                               }
-                            }
-                          }}
-                          class={`${ui.select} w-full !py-1.5 !text-xs`}
-                        >
-                          {r.candidates.map((c) => (
-                            <option key={c.item.rowIndex} value={String(c.item.rowIndex)}>
-                              {c.item.item} — {formatCatalogDisplayCategory(c.item)} ($
-                              {c.item.effectiveHigh.toFixed(2)})
-                            </option>
-                          ))}
-                          <option value="custom">Custom: {r.itemQuery}</option>
-                        </select>
-                      </div>
+                              placeholder="Type an item name (e.g. women's shirt, sofa, toaster)…"
+                              class={`${ui.input} !py-1.5 !text-xs pr-8`}
+                            />
+                            {rowSearchQuery && (
+                              <button
+                                type="button"
+                                aria-label="Clear guide search"
+                                onClick={() => setRowSearchQuery('')}
+                                class="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1"
+                              >
+                                <IconClose class="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
 
-                      <div class="grid grid-cols-[64px_1fr_98px] sm:grid-cols-3 sm:col-span-6 gap-2">
-                        <input
-                          type="number"
-                          min={1}
-                          max={10000}
-                          step={1}
-                          aria-label="Quantity"
-                          value={r.quantity || ''}
-                          onInput={(e) =>
-                            updateRow(r.id, { quantity: Number((e.target as HTMLInputElement).value) || 0 })
-                          }
-                          class={`${ui.input} !py-1.5 !px-2 !text-xs tabular-nums`}
-                        />
-                        <select
-                          aria-label="Condition"
-                          value={r.quality}
-                          onChange={(e) => {
-                            const q = (e.target as HTMLSelectElement).value as GoodsQuality;
-                            const nextFmv =
-                              r.selectedItem && q === 'High'
-                                ? r.selectedItem.effectiveHigh
-                                : r.selectedItem && q === 'Medium'
-                                  ? r.selectedItem.effectiveMedium
-                                  : r.unitFmv;
-                            updateRow(r.id, { quality: q, unitFmv: nextFmv });
-                            setFmvDrafts((prev) => ({
-                              ...prev,
-                              [r.id]: nextFmv > 0 ? formatCurrencyValue(nextFmv) : '',
-                            }));
-                          }}
-                          class={`${ui.select} !py-1.5 !pl-2 !pr-8 !text-xs`}
-                        >
-                          <option value="High">High</option>
-                          <option value="Medium">Med</option>
-                          <option value="Custom">Custom</option>
-                        </select>
-                        <CurrencyInput
-                          ariaLabel="Unit FMV"
-                          value={fmvDrafts[r.id] ?? (r.unitFmv > 0 ? formatCurrencyValue(r.unitFmv) : '')}
-                          onValueChange={(next) => {
-                            setFmvDrafts((prev) => ({ ...prev, [r.id]: next }));
-                            const parsed = parseCurrencyDraft(next);
-                            updateRow(r.id, {
-                              unitFmv: parsed ?? 0,
-                              quality:
-                                parsed !== null
-                                  ? deriveQualityForCatalogFmv(r.selectedItem, parsed)
-                                  : 'Custom',
-                            });
-                          }}
-                          class="!py-1.5 !pr-2 !text-xs"
-                        />
-                      </div>
+                          {rowSearchQuery.trim() && (
+                            rowSearchMatches.length > 0 ? (
+                              <div
+                                class={`rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 ${ui.divider} max-h-56 overflow-y-auto overscroll-contain`}
+                              >
+                                {rowSearchMatches.map((item) => (
+                                  <button
+                                    key={item.rowIndex}
+                                    type="button"
+                                    onClick={() => pickCatalogItemForRow(r, item)}
+                                    class="w-full text-left flex items-center justify-between gap-3 px-3 py-2 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/40 transition"
+                                  >
+                                    <div class="min-w-0">
+                                      <div class="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                        {item.item}
+                                      </div>
+                                      <div class={`text-[11px] ${ui.textMuted} truncate`}>
+                                        {formatCatalogDisplayCategory(item)}
+                                      </div>
+                                    </div>
+                                    <div class="text-right tabular-nums shrink-0">
+                                      <div class={`text-xs font-semibold ${ui.textAccent}`}>
+                                        Hi {formatCurrency(item.effectiveHigh)}
+                                      </div>
+                                      <div class={`text-[11px] ${ui.textMuted}`}>
+                                        Med {formatCurrency(item.effectiveMedium)}
+                                      </div>
+                                    </div>
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <p class={`text-xs ${ui.textMuted}`}>
+                                No Valuation Guide items matched “{rowSearchQuery.trim()}”. Try a
+                                simpler word or tap Browse categories above.
+                              </p>
+                            )
+                          )}
+
+                          {rowShowCategories && (
+                            <div class="pt-1">
+                              <CatalogExplorer
+                                items={catalog}
+                                mode="picker"
+                                actionLabel="Select"
+                                compact
+                                hideSearch
+                                onSelectItem={(item) => pickCatalogItemForRow(r, item)}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

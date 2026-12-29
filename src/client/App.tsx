@@ -1186,6 +1186,7 @@ export function App() {
             onViewReceipt={(d, idx) => setViewerTarget({ donation: d, receiptIndex: idx })}
             onAddFirstGoods={() => setActiveTab('valuation')}
             onAddFirstCash={() => openAddCash()}
+            onAddFirstBulk={() => setBulkOpen(true)}
             onCopyToast={showToast}
           />
         )}

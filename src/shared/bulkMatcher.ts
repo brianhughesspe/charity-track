@@ -1,5 +1,14 @@
 import type { CatalogItem, GoodsQuality } from './types';
-import { formatCatalogDisplayCategory } from './catalogTree';
+import {
+  formatCatalogDisplayCategory,
+  normalizeSearchQuotes,
+  parseQueryTerms,
+  SEARCH_SYNONYMS,
+  searchCatalogItems,
+  tokenizeCanonicalSearchTokens,
+  tokenizeHaystackText,
+  type CatalogQueryTerm,
+} from './catalogTree';
 
 export interface ParsedBulkLine {
   rawLine: string;
@@ -29,26 +38,74 @@ export interface BulkMatchedRow {
 }
 
 const STOP_WORDS = new Set(['a', 'an', 'the', 'of', 'and', 'for', 'with', 'in', 'to', 'pair', 'set']);
+const SYNONYM_MATCH_WEIGHT = 0.88;
+const CANDIDATE_MIN_SCORE = 0.18;
+const MAX_CANDIDATES = 8;
+const SEARCH_BACKFILL_SCORE = 0.32;
 
-function singularize(word: string): string {
-  if (word.length <= 3) return word;
-  if (word.endsWith('ies')) return `${word.slice(0, -3)}y`;
-  if (word.endsWith('ches') || word.endsWith('shes') || word.endsWith('xes') || word.endsWith('ses')) {
-    return word.slice(0, -2);
+function filterQueryTerms(raw: string): CatalogQueryTerm[] {
+  const parsed = parseQueryTerms(raw);
+  const out: CatalogQueryTerm[] = [];
+  const seenKeys = new Set<string>();
+  for (const term of parsed) {
+    const filteredAlts = term.alternatives
+      .map((alt) => alt.filter((tok) => tok.length > 0 && !STOP_WORDS.has(tok)))
+      .filter((alt) => alt.length > 0);
+    if (filteredAlts.length === 0) continue;
+    const key = filteredAlts.map((a) => a.join('+')).join('|');
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    out.push({ alternatives: filteredAlts });
   }
-  if (word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
-  return word;
+  return out;
 }
 
-function tokenize(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/['’]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length > 0 && !STOP_WORDS.has(w))
-    .map(singularize);
+function matchSingleToken(
+  queryTok: string,
+  tokenSet: Set<string>
+): { weight: number; matched: string } | null {
+  if (tokenSet.has(queryTok)) {
+    return { weight: 1.0, matched: queryTok };
+  }
+  const syns = SEARCH_SYNONYMS[queryTok];
+  if (syns) {
+    for (const syn of syns) {
+      if (tokenSet.has(syn)) {
+        return { weight: SYNONYM_MATCH_WEIGHT, matched: syn };
+      }
+    }
+  }
+  return null;
+}
+
+function matchTermAgainstSet(
+  term: CatalogQueryTerm,
+  tokenSet: Set<string>
+): { weight: number; matched: Array<{ token: string; weight: number }> } {
+  let bestWeight = 0;
+  let bestMatched: Array<{ token: string; weight: number }> = [];
+
+  for (const alt of term.alternatives) {
+    let weightSum = 0;
+    const matched: Array<{ token: string; weight: number }> = [];
+    for (const tok of alt) {
+      const hit = matchSingleToken(tok, tokenSet);
+      if (hit) {
+        weightSum += hit.weight;
+        matched.push({ token: hit.matched, weight: hit.weight });
+      }
+    }
+    const avgWeight = alt.length > 0 ? weightSum / alt.length : 0;
+    if (
+      avgWeight > bestWeight ||
+      (avgWeight === bestWeight && matched.length > bestMatched.length)
+    ) {
+      bestWeight = avgWeight;
+      bestMatched = matched;
+    }
+  }
+
+  return { weight: bestWeight, matched: bestMatched };
 }
 
 /**
@@ -180,54 +237,111 @@ export function matchBulkListToCatalog(
 ): BulkMatchedRow[] {
   const activeCatalog = catalog.filter((c) => c.active !== false);
   const indexed = activeCatalog.map((item) => {
-    const itemNorm = item.item.toLowerCase().trim();
-    const itemTokens = new Set(tokenize(item.item));
-    const fullTokens = new Set(
-      tokenize(`${item.displayCategory || ''} ${item.path.join(' ')} ${item.item}`)
+    const itemNorm = normalizeSearchQuotes(item.item);
+    const canonicalItemSet = new Set(
+      tokenizeCanonicalSearchTokens(item.item).filter((t) => !STOP_WORDS.has(t))
     );
-    return { item, itemNorm, itemTokens, fullTokens };
+    const itemTokenSet = new Set(
+      tokenizeHaystackText(item.item).filter((t) => !STOP_WORDS.has(t))
+    );
+    const pathParts =
+      Array.isArray(item.path) && item.path.length > 0
+        ? item.path
+        : [item.sub1, item.sub2, item.sub3];
+    const fullTokenSet = new Set(
+      tokenizeHaystackText(
+        [item.displayCategory, item.category, ...pathParts, item.item]
+          .filter(Boolean)
+          .join(' ')
+      ).filter((t) => !STOP_WORDS.has(t))
+    );
+    return { item, itemNorm, canonicalItemSet, itemTokenSet, fullTokenSet };
   });
 
   const parsed = parseBulkLines(rawText);
 
   return parsed.map((line, idx) => {
-    const qLower = line.itemQuery.toLowerCase().trim();
-    const qTokens = tokenize(line.itemQuery);
-    const qSet = new Set(qTokens);
+    const qNorm = normalizeSearchQuotes(line.itemQuery);
+    const queryTerms = filterQueryTerms(line.itemQuery);
 
     const scored: BulkMatchCandidate[] = [];
     for (const entry of indexed) {
       let score = 0;
-      if (entry.itemNorm === qLower) {
+      if (entry.itemNorm === qNorm && qNorm.length > 0) {
         score = 1.0;
-      } else if (qTokens.length > 0) {
-        let itemHits = 0;
-        let fullHits = 0;
-        for (const t of qSet) {
-          if (entry.itemTokens.has(t)) itemHits++;
-          if (entry.fullTokens.has(t)) fullHits++;
-        }
-        if (fullHits === 0) continue;
+      } else if (queryTerms.length > 0) {
+        let fullWeightSum = 0;
+        let itemTermWeightSum = 0;
+        const matchedCanonicalWeights = new Map<string, number>();
 
-        const recallFull = fullHits / qSet.size;
+        for (const term of queryTerms) {
+          const fullHit = matchTermAgainstSet(term, entry.fullTokenSet);
+          if (fullHit.weight <= 0) continue;
+          fullWeightSum += fullHit.weight;
+
+          const itemHit = matchTermAgainstSet(term, entry.itemTokenSet);
+          if (itemHit.weight > 0) {
+            let hitCanonical = false;
+            for (const m of itemHit.matched) {
+              if (entry.canonicalItemSet.has(m.token)) {
+                hitCanonical = true;
+                const prev = matchedCanonicalWeights.get(m.token) ?? 0;
+                if (m.weight > prev) matchedCanonicalWeights.set(m.token, m.weight);
+              }
+            }
+            itemTermWeightSum += hitCanonical ? itemHit.weight : itemHit.weight * 0.7;
+          }
+        }
+
+        if (fullWeightSum <= 0) continue;
+
+        const recallFull = fullWeightSum / queryTerms.length;
+        let canonicalWeightSum = 0;
+        for (const w of matchedCanonicalWeights.values()) canonicalWeightSum += w;
         const precisionItem =
-          entry.itemTokens.size > 0 ? itemHits / entry.itemTokens.size : 0;
-        const unionSize = new Set([...qSet, ...entry.itemTokens]).size;
-        const jaccardItem = unionSize > 0 ? itemHits / unionSize : 0;
+          entry.canonicalItemSet.size > 0
+            ? Math.min(1, canonicalWeightSum / entry.canonicalItemSet.size)
+            : 0;
+        const unionSize = Math.max(
+          1,
+          queryTerms.length + entry.canonicalItemSet.size - matchedCanonicalWeights.size
+        );
+        const jaccardItem = Math.min(1, itemTermWeightSum / unionSize);
 
         score = recallFull * 0.55 + jaccardItem * 0.3 + precisionItem * 0.15;
-        if (entry.itemNorm.includes(qLower) || qLower.includes(entry.itemNorm)) {
+        if (
+          qNorm.length >= 3 &&
+          entry.itemNorm.length >= 3 &&
+          (entry.itemNorm.includes(qNorm) || qNorm.includes(entry.itemNorm))
+        ) {
           score = Math.min(0.95, score + 0.15);
         }
       }
 
-      if (score >= 0.35) {
+      if (score >= CANDIDATE_MIN_SCORE) {
         scored.push({ item: entry.item, score });
       }
     }
 
-    scored.sort((a, b) => b.score - a.score || a.item.item.localeCompare(b.item.item));
-    const top = scored.slice(0, 6);
+    scored.sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.item.item.localeCompare(b.item.item, undefined, { sensitivity: 'base' })
+    );
+    const top = scored.slice(0, MAX_CANDIDATES);
+
+    if (top.length < MAX_CANDIDATES && qNorm.length > 0) {
+      const seen = new Set(top.map((c) => c.item.rowIndex));
+      const fallbackHits = searchCatalogItems(activeCatalog, line.itemQuery, MAX_CANDIDATES);
+      for (const hit of fallbackHits) {
+        if (top.length >= MAX_CANDIDATES) break;
+        if (!seen.has(hit.rowIndex)) {
+          seen.add(hit.rowIndex);
+          top.push({ item: hit, score: SEARCH_BACKFILL_SCORE });
+        }
+      }
+    }
+
     const best = top[0] ?? null;
     const quality = line.qualityOverride ?? defaultQuality;
 

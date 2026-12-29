@@ -29,6 +29,7 @@ interface DonationsTabProps {
   onViewReceipt: (donation: DonationRecord, receiptIndex: number) => void;
   onAddFirstGoods: () => void;
   onAddFirstCash: () => void;
+  onAddFirstBulk: () => void;
   onCopyToast: (msg: string) => void;
 }
 
@@ -47,6 +48,7 @@ export function DonationsTab({
   onViewReceipt,
   onAddFirstGoods,
   onAddFirstCash,
+  onAddFirstBulk,
   onCopyToast,
 }: DonationsTabProps) {
   const [selectedCharityIds, setSelectedCharityIds] = useState<string[]>([]);
@@ -419,7 +421,7 @@ export function DonationsTab({
           <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
             {donations.length > 0 && hasActiveFilters
               ? 'Try clearing your filters, or log a new donation.'
-              : 'Tap Log Donation above to donate items from the Valuation Guide or record a cash gift.'}
+              : 'Tap Log Donation above or choose an option below to add items, record a cash gift, or paste a list.'}
           </p>
           <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
             {donations.length > 0 && hasActiveFilters ? (
@@ -440,6 +442,9 @@ export function DonationsTab({
                 </button>
                 <button type="button" onClick={onAddFirstCash} class={ui.btnSecondary}>
                   Donate Cash
+                </button>
+                <button type="button" onClick={onAddFirstBulk} class={ui.btnSecondary}>
+                  Paste a List
                 </button>
               </>
             )}

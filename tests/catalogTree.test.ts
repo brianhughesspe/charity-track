@@ -233,10 +233,10 @@ describe('searchCatalogItems', () => {
     expect(searchCatalogItems(catalog, 'womens shirts').map((i) => i.rowIndex)).toEqual([30, 31]);
     // Singular woman's
     expect(searchCatalogItems(catalog, "woman's shirt").map((i) => i.rowIndex)).toEqual([30, 31]);
-    // Everyday synonym: ladies -> women
-    expect(searchCatalogItems(catalog, 'ladies blouse').map((i) => i.rowIndex)).toEqual([30]);
-    // Hyphenless tshirt
-    expect(searchCatalogItems(catalog, 'womens tshirt').map((i) => i.rowIndex)).toEqual([31]);
+    // Everyday synonym: ladies -> women (direct Blouse ranks ahead of synonym T-Shirt)
+    expect(searchCatalogItems(catalog, 'ladies blouse').map((i) => i.rowIndex)).toEqual([30, 31]);
+    // Hyphenless tshirt (direct T-Shirt ranks ahead of synonym Dress Shirt)
+    expect(searchCatalogItems(catalog, 'womens tshirt').map((i) => i.rowIndex)).toEqual([31, 30]);
     // Missing apostrophe mens jeans
     expect(searchCatalogItems(catalog, 'mens jeans').map((i) => i.rowIndex)).toEqual([32]);
     // Synonym couch -> sofa
@@ -265,6 +265,72 @@ describe('searchCatalogItems', () => {
     expect(searchCatalogItems(edgeCatalog, 'accessory')[0]?.rowIndex).toBe(46);
     expect(searchCatalogItems(edgeCatalog, '---')).toEqual([]);
     expect(searchCatalogItems(edgeCatalog, '???')).toEqual([]);
+  });
+
+  it('supports bidirectional everyday clothing and household synonyms (e.g., blouse <-> shirt)', () => {
+    const catalog: CatalogItem[] = [
+      makeItem({
+        rowIndex: 50,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Shirts & Tops',
+        displayCategory: "Women's Clothing",
+        item: 'Dress Shirt',
+      }),
+      makeItem({
+        rowIndex: 51,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Outerwear',
+        displayCategory: "Women's Clothing",
+        item: 'Winter Coat',
+      }),
+      makeItem({
+        rowIndex: 52,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Pants & Shorts',
+        displayCategory: "Men's Clothing",
+        item: 'Dress Pants',
+      }),
+      makeItem({
+        rowIndex: 53,
+        category: 'Clothing & Accessories',
+        sub1: "Boys'",
+        sub2: 'Sweaters & Sweatshirts',
+        displayCategory: "Boys' Clothing",
+        item: 'Sweatshirt',
+      }),
+      makeItem({
+        rowIndex: 54,
+        category: 'Clothing & Accessories',
+        sub1: 'Baby & Toddler',
+        sub2: 'Sleepwear',
+        displayCategory: 'Baby & Toddler Clothing',
+        item: 'Baby Sleeper',
+      }),
+    ];
+
+    expect(searchCatalogItems(catalog, "women's blouses").map((i) => i.rowIndex)).toEqual([50]);
+    expect(searchCatalogItems(catalog, 'womens jacket').map((i) => i.rowIndex)).toEqual([51]);
+    expect(searchCatalogItems(catalog, 'mens slacks').map((i) => i.rowIndex)).toEqual([52]);
+    expect(searchCatalogItems(catalog, 'mens trousers').map((i) => i.rowIndex)).toEqual([52]);
+    expect(searchCatalogItems(catalog, 'kids hoodie').map((i) => i.rowIndex)).toEqual([53]);
+    expect(searchCatalogItems(catalog, 'infant sleeper').map((i) => i.rowIndex)).toEqual([54]);
+
+    // Direct item token beats synonym even when alphabetically later ("Silk Blouse" beats "Dress Shirt")
+    const withDirectBlouse = [
+      ...catalog,
+      makeItem({
+        rowIndex: 55,
+        category: 'Clothing & Accessories',
+        sub1: "Women's",
+        sub2: 'Shirts & Tops',
+        displayCategory: "Women's Clothing",
+        item: 'Silk Blouse',
+      }),
+    ];
+    expect(searchCatalogItems(withDirectBlouse, 'ladies blouse').map((i) => i.rowIndex)).toEqual([55, 50]);
   });
 });
 
