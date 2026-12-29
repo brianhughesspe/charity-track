@@ -149,6 +149,35 @@ describe('validateDonationInput', () => {
       expect(res.totalValue).toBe(3.02);
     }
   });
+
+  it('sanitizes formula prefixes on every line of multi-receipt receiptRef and rejects > 10 receipts', () => {
+    const multi = validateDonationInput({
+      ...validGoods,
+      receiptRef: 'drive:abc|p1.jpg\n=HYPERLINK("http://evil")\n+second.pdf\ndrive:abc|p1.jpg',
+    });
+    expect(multi.valid).toBe(true);
+    if (multi.valid) {
+      expect(multi.sanitized.receiptRef).toBe(
+        'drive:abc|p1.jpg\n\'=HYPERLINK("http://evil")\n\'+second.pdf'
+      );
+    }
+
+    const eleven = Array.from({ length: 11 }, (_, i) => `r${i + 1}.pdf`).join('\n');
+    const tooMany = validateDonationInput({ ...validGoods, receiptRef: eleven });
+    expect(tooMany.valid).toBe(false);
+  });
+
+  it('accepts valid batchId and rejects malformed or >64-char batchId', () => {
+    const ok = validateDonationInput({ ...validGoods, batchId: '  batch_2026-abc123  ' });
+    expect(ok.valid).toBe(true);
+    if (ok.valid) {
+      expect(ok.sanitized.batchId).toBe('batch_2026-abc123');
+    }
+
+    expect(validateDonationInput({ ...validGoods, batchId: '' }).valid).toBe(true);
+    expect(validateDonationInput({ ...validGoods, batchId: 'bad id with spaces' }).valid).toBe(false);
+    expect(validateDonationInput({ ...validGoods, batchId: 'a'.repeat(65) }).valid).toBe(false);
+  });
 });
 
 describe('validateCharityInput', () => {

@@ -6,9 +6,11 @@ import type {
   PaymentType,
 } from './types';
 import { formatEin } from './ein';
+import { MAX_RECEIPTS_PER_DONATION } from './receiptRef';
 
 const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const BATCH_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const VALID_QUALITIES: ReadonlySet<string> = new Set<GoodsQuality>(['High', 'Medium', 'Custom']);
 const VALID_PAYMENT_TYPES: ReadonlySet<string> = new Set<PaymentType>([
   'Cash',
@@ -112,8 +114,36 @@ export function validateDonationInput(
 
   const itemName = sanitizeSheetCell(input.itemName ?? '');
   const category = sanitizeSheetCell(input.category ?? '');
-  const receiptRef = sanitizeSheetCell(input.receiptRef ?? '');
   const notes = sanitizeSheetCell(input.notes ?? '');
+
+  // Multi-receipt: sanitize each non-empty line independently, deduplicate, and enforce cap
+  const rawReceiptLines = String(input.receiptRef ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const uniqueSanitizedReceipts: string[] = [];
+  const seenReceipts = new Set<string>();
+  for (const line of rawReceiptLines) {
+    const clean = sanitizeSheetCell(line);
+    if (clean && !seenReceipts.has(clean)) {
+      seenReceipts.add(clean);
+      uniqueSanitizedReceipts.push(clean);
+    }
+  }
+  if (uniqueSanitizedReceipts.length > MAX_RECEIPTS_PER_DONATION) {
+    errors.push(`At most ${MAX_RECEIPTS_PER_DONATION} receipts may be attached to one donation.`);
+  }
+  const receiptRef = uniqueSanitizedReceipts.join('\n');
+
+  let sanitizedBatchId: string | undefined;
+  if (input.batchId !== undefined) {
+    const trimmedBatch = typeof input.batchId === 'string' ? input.batchId.trim() : '';
+    if (trimmedBatch !== '' && !BATCH_ID_RE.test(trimmedBatch)) {
+      errors.push('Batch ID must be 1–64 letters, digits, hyphens, or underscores.');
+    } else {
+      sanitizedBatchId = trimmedBatch;
+    }
+  }
 
   let totalValue = 0;
   let sanitizedQuantity: number | null = null;
@@ -186,6 +216,7 @@ export function validateDonationInput(
     receiptRef,
     amount: sanitizedAmount,
     notes,
+    ...(sanitizedBatchId !== undefined ? { batchId: sanitizedBatchId } : {}),
     ...(typeof input.isCustomItem === 'boolean' ? { isCustomItem: input.isCustomItem } : {}),
   };
 

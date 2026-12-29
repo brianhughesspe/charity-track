@@ -7,6 +7,7 @@ export interface ParsedReceiptRef {
 
 export const DRIVE_RECEIPT_PREFIX = 'drive:';
 export const MAX_RECEIPT_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_RECEIPTS_PER_DONATION = 10;
 export const ALLOWED_RECEIPT_MIMES = [
   'application/pdf',
   'image/jpeg',
@@ -22,8 +23,7 @@ export function formatDriveReceiptRef(fileId: string, filename: string): string 
   return `${DRIVE_RECEIPT_PREFIX}${fileId.trim()}|${cleanName || 'receipt'}`;
 }
 
-export function parseReceiptRef(raw: string | undefined | null): ParsedReceiptRef {
-  const trimmed = String(raw || '').trim();
+function parseSingleReceiptRef(trimmed: string): ParsedReceiptRef {
   if (!trimmed) {
     return { kind: 'none', raw: '', label: '' };
   }
@@ -40,6 +40,45 @@ export function parseReceiptRef(raw: string | undefined | null): ParsedReceiptRe
     return { kind: 'url', raw: trimmed, label: 'Receipt Link' };
   }
   return { kind: 'text', raw: trimmed, label: trimmed };
+}
+
+export function parseReceiptRefs(raw: string | undefined | null): ParsedReceiptRef[] {
+  const str = String(raw || '');
+  if (!str.trim()) return [];
+  const lines = str.split(/\r?\n/);
+  const seen = new Set<string>();
+  const out: ParsedReceiptRef[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    const parsed = parseSingleReceiptRef(trimmed);
+    if (parsed.kind !== 'none') out.push(parsed);
+  }
+  return out;
+}
+
+export function formatReceiptRefs(refs: string[]): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const r of refs) {
+    const parts = String(r || '').split(/\r?\n/);
+    for (const part of parts) {
+      const trimmed = part.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
+      if (out.length >= MAX_RECEIPTS_PER_DONATION) {
+        return out.join('\n');
+      }
+    }
+  }
+  return out.join('\n');
+}
+
+export function parseReceiptRef(raw: string | undefined | null): ParsedReceiptRef {
+  const refs = parseReceiptRefs(raw);
+  return refs[0] ?? { kind: 'none', raw: '', label: '' };
 }
 
 export function extractDriveFileIdFromUrl(url: string): string | null {

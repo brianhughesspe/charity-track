@@ -145,4 +145,72 @@ describe('pdfTemplate', () => {
     expect(html).toMatch(/\$250/);
     expect(html).toMatch(/written acknowledgment/i);
   });
+
+  it('renders comma-separated labels for multi-receipt cash and goods donations', () => {
+    const charities: CharityRecord[] = [
+      {
+        charityId: 'c1',
+        userId: 'u1',
+        name: 'Goodwill',
+        address: '',
+        ein: '',
+        defaultType: 'both',
+        archived: false,
+        createdAt: '',
+      },
+    ];
+    const donations: DonationRecord[] = [
+      {
+        donationId: 'd1',
+        userId: 'u1',
+        taxYear: 2026,
+        charityId: 'c1',
+        donationDate: '2026-05-01',
+        type: 'goods',
+        itemName: 'Shirt',
+        category: 'Clothing',
+        quality: 'High',
+        quantity: 2,
+        unitFmv: 12,
+        paymentType: '',
+        receiptRef: 'drive:f1|page1.jpg\ndrive:f2|page2.jpg',
+        totalValue: 24,
+        notes: '',
+        sourceKey: '',
+        batchId: 'b-1',
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        donationId: 'd2',
+        userId: 'u1',
+        taxYear: 2026,
+        charityId: 'c1',
+        donationDate: '2026-05-02',
+        type: 'cash',
+        itemName: '',
+        category: '',
+        quality: '',
+        quantity: null,
+        unitFmv: null,
+        paymentType: 'Card',
+        receiptRef: 'drive:f3|cash_a.pdf\ncash_b.pdf',
+        totalValue: 100,
+        notes: '',
+        sourceKey: '',
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+    const html = buildAnnualReceiptHtml({
+      taxYear: 2026,
+      donorName: 'Brian',
+      donorEmail: 'brian@example.com',
+      generatedDate: '2026-12-28',
+      charities,
+      donations,
+    });
+    expect(html).toContain('page1.jpg, page2.jpg');
+    expect(html).toContain('cash_a.pdf, cash_b.pdf');
+  });
 });

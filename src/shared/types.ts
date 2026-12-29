@@ -63,6 +63,7 @@ export interface DonationRecord {
   totalValue: number;
   notes: string;
   sourceKey: string;
+  batchId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -81,12 +82,14 @@ export interface DonationInput {
   receiptRef?: string;
   amount?: number | string | null; // Cash amount
   notes?: string;
+  batchId?: string;
   isCustomItem?: boolean;
   expectedUpdatedAt?: string;
 }
 
 export interface DonationBatchSaveResult {
   saved: DonationRecord[];
+  deletedIds?: string[];
 }
 
 export interface CatalogItem {
@@ -128,6 +131,16 @@ export interface CatalogSuggestion {
   status: SuggestionStatus;
   submittedBy: string;
   createdAt: string;
+}
+
+export interface PromoteSuggestionPayload {
+  category?: string;
+  sub1?: string;
+  sub2?: string;
+  sub3?: string;
+  itemName?: string;
+  highValue?: number;
+  mediumValue?: number;
 }
 
 export interface IrsCharitySummary {

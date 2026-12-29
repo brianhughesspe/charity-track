@@ -3,7 +3,10 @@ import crypto from 'node:crypto';
 import {
   extractDriveFileIdFromUrl,
   formatDriveReceiptRef,
+  formatReceiptRefs,
+  MAX_RECEIPTS_PER_DONATION,
   parseReceiptRef,
+  parseReceiptRefs,
   toDriveEmbedUrl,
 } from '../src/shared/receiptRef';
 import {
@@ -133,6 +136,36 @@ describe('receiptRef helpers', () => {
       extractDriveFileIdFromUrl('https://evil.drive.google.com/file/d/xyz987/view')
     ).toBeNull();
     expect(parseReceiptRef('20260217_DAFGiving360.pdf').kind).toBe('text');
+  });
+
+  it('parseReceiptRefs splits newline-delimited refs, trims blanks, deduplicates, and keeps single-ref compatibility', () => {
+    const r1 = formatDriveReceiptRef('id1', 'page1.jpg');
+    const r2 = formatDriveReceiptRef('id2', 'page2.jpg');
+    expect(parseReceiptRefs('')).toEqual([]);
+    expect(parseReceiptRefs(r1)).toEqual([
+      { kind: 'drive', raw: r1, fileId: 'id1', label: 'page1.jpg' },
+    ]);
+    expect(parseReceiptRefs(`  ${r1}\r\n\n${r2}\n${r1}  `)).toEqual([
+      { kind: 'drive', raw: r1, fileId: 'id1', label: 'page1.jpg' },
+      { kind: 'drive', raw: r2, fileId: 'id2', label: 'page2.jpg' },
+    ]);
+    // parseReceiptRef returns first non-empty ref for multi-line input
+    expect(parseReceiptRef(`\n${r1}\n${r2}`)).toEqual({
+      kind: 'drive',
+      raw: r1,
+      fileId: 'id1',
+      label: 'page1.jpg',
+    });
+  });
+
+  it('formatReceiptRefs trims, deduplicates, and caps at MAX_RECEIPTS_PER_DONATION (10)', () => {
+    expect(MAX_RECEIPTS_PER_DONATION).toBe(10);
+    const many = Array.from({ length: 14 }, (_, i) => `receipt_${i + 1}.pdf`);
+    const formatted = formatReceiptRefs(['', '  receipt_1.pdf  ', ...many]);
+    const lines = formatted.split('\n');
+    expect(lines).toHaveLength(10);
+    expect(lines[0]).toBe('receipt_1.pdf');
+    expect(lines[9]).toBe('receipt_10.pdf');
   });
 });
 

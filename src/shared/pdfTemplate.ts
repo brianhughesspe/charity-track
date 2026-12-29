@@ -1,5 +1,5 @@
 import type { CharityRecord, DonationRecord } from './types';
-import { parseReceiptRef } from './receiptRef';
+import { parseReceiptRefs } from './receiptRef';
 
 export function escapeHtml(s: string): string {
   return String(s)
@@ -106,7 +106,7 @@ export function buildAnnualReceiptHtml(input: {
             <tr style="border-bottom:1px solid #e2e8f0;">
               <td style="padding:5px 6px;">${escapeHtml(d.donationDate)}</td>
               <td style="padding:5px 6px;">${escapeHtml(d.paymentType || 'Other')}</td>
-              <td style="padding:5px 6px;">${escapeHtml(parseReceiptRef(d.receiptRef).label || '—')}</td>
+              <td style="padding:5px 6px;">${escapeHtml(parseReceiptRefs(d.receiptRef).map((r) => r.label).join(', ') || '—')}</td>
               <td style="padding:5px 6px;">${escapeHtml(d.notes || '')}</td>
               <td style="padding:5px 6px;text-align:right;font-weight:600;">${formatMoney(d.totalValue)}</td>
             </tr>`,
@@ -144,7 +144,7 @@ export function buildAnnualReceiptHtml(input: {
                 (d) => `
             <tr style="border-bottom:1px solid #e2e8f0;">
               <td style="padding:5px 6px;">${escapeHtml(d.donationDate)}</td>
-              <td style="padding:5px 6px;">${escapeHtml(d.itemName)}${d.receiptRef ? ` <span style="color:#64748b;font-size:10px;">(Receipt: ${escapeHtml(parseReceiptRef(d.receiptRef).label)})</span>` : ''}</td>
+              <td style="padding:5px 6px;">${escapeHtml(d.itemName)}${d.receiptRef ? ` <span style="color:#64748b;font-size:10px;">(Receipt: ${escapeHtml(parseReceiptRefs(d.receiptRef).map((r) => r.label).join(', '))})</span>` : ''}</td>
               <td style="padding:5px 6px;">${escapeHtml(d.category || 'General')}</td>
               <td style="padding:5px 6px;">${escapeHtml(d.quality || 'Custom')}</td>
               <td style="padding:5px 6px;text-align:right;">${d.quantity ?? 1}</td>
