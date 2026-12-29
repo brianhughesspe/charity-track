@@ -93,4 +93,22 @@ describe('ensureSchema', () => {
     const users = readTableRows(ss.getSheetByName(TAB_NAMES.USERS)!);
     expect(users).toHaveLength(1);
   });
+
+  it('non-destructively appends missing trailing batch_id header to an existing 18-column Donations sheet', () => {
+    const ss = new FakeSpreadsheet();
+    const legacyHeaders = TABLE_HEADERS[TAB_NAMES.DONATIONS].slice(0, 18);
+    const donations = ss.insertSheet(TAB_NAMES.DONATIONS);
+    donations.appendRow(legacyHeaders);
+    donations.appendRow([
+      'd-legacy', 'u1', 2026, 'c1', '2026-02-17', 'goods', 'Shirt', 'Clothing',
+      'High', 2, 12, '', 'r.pdf', 24, '', '', '2026-02-17T00:00:00Z', '2026-02-17T00:00:00Z',
+    ]);
+
+    ensureSchema(ss, 'brian.hughesspe@gmail.com', '2026-12-28T00:00:00Z');
+
+    expect(donations.rows[0]).toEqual(TABLE_HEADERS[TAB_NAMES.DONATIONS]);
+    expect(donations.rows[0][18]).toBe('batch_id');
+    expect(donations.rows[1][0]).toBe('d-legacy');
+    expect(donations.rows[1][6]).toBe('Shirt');
+  });
 });

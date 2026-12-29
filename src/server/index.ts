@@ -2,6 +2,7 @@ import type {
   CharityInput,
   CpiPreviewItem,
   DonationInput,
+  PromoteSuggestionPayload,
   ReceiptFileUploadInput,
 } from '../shared/types';
 import { buildOAuthLoginUrl, handleOAuthCallback } from './auth';
@@ -123,8 +124,12 @@ const RPC_DISPATCH: Record<string, (...args: unknown[]) => unknown> = {
   catalogGetItems: (token) => catalogGetItems(String(token || '')),
   donationsGetYear: (token, year) => donationsGetYear(String(token || ''), Number(year)),
   donationSave: (token, input) => donationSave(String(token || ''), input as DonationInput),
-  donationSaveBatch: (token, inputs) =>
-    donationSaveBatch(String(token || ''), inputs as DonationInput[]),
+  donationSaveBatch: (token, inputs, deleteIds) =>
+    donationSaveBatch(
+      String(token || ''),
+      inputs as DonationInput[],
+      Array.isArray(deleteIds) ? (deleteIds as string[]) : []
+    ),
   donationDelete: (token, id) => donationDelete(String(token || ''), String(id || '')),
   charitySave: (token, input) => charitySave(String(token || ''), input as CharityInput),
   charityArchive: (token, id, archived) =>
@@ -135,8 +140,12 @@ const RPC_DISPATCH: Record<string, (...args: unknown[]) => unknown> = {
   receiptGeneratePdf: (token, year) => receiptGeneratePdf(String(token || ''), Number(year)),
   receiptUpload: (token, input) =>
     receiptUpload(String(token || ''), input as ReceiptFileUploadInput),
-  receiptGetFile: (token, donationId) =>
-    receiptGetFile(String(token || ''), String(donationId || '')),
+  receiptGetFile: (token, donationId, receiptIndex) =>
+    receiptGetFile(
+      String(token || ''),
+      String(donationId || ''),
+      receiptIndex === undefined || receiptIndex === null ? 0 : Number(receiptIndex)
+    ),
   adminSetSignupsEnabled: (token, enabled) =>
     adminSetSignupsEnabled(String(token || ''), Boolean(enabled)),
   adminListSuggestions: (token) => adminListSuggestions(String(token || '')),
@@ -215,8 +224,12 @@ export function donationSave(token: string, input: DonationInput) {
   return handleDonationSave(token, input);
 }
 
-export function donationSaveBatch(token: string, inputs: DonationInput[]) {
-  return handleDonationSaveBatch(token, inputs);
+export function donationSaveBatch(
+  token: string,
+  inputs: DonationInput[],
+  deleteIds?: string[]
+) {
+  return handleDonationSaveBatch(token, inputs, deleteIds ?? []);
 }
 
 export function donationDelete(token: string, donationId: string) {
@@ -247,8 +260,8 @@ export function receiptUpload(token: string, input: ReceiptFileUploadInput) {
   return handleReceiptUpload(token, input);
 }
 
-export function receiptGetFile(token: string, donationId: string) {
-  return handleReceiptGetFile(token, donationId);
+export function receiptGetFile(token: string, donationId: string, receiptIndex = 0) {
+  return handleReceiptGetFile(token, donationId, receiptIndex);
 }
 
 export function adminSetSignupsEnabled(token: string, enabled: boolean) {
@@ -263,13 +276,7 @@ export function adminResolveSuggestion(
   token: string,
   suggestionId: string,
   action: 'promote' | 'dismiss',
-  payload?: {
-    category?: string;
-    sub1?: string;
-    itemName?: string;
-    highValue?: number;
-    mediumValue?: number;
-  } | null
+  payload?: PromoteSuggestionPayload | null
 ) {
   return handleAdminResolveSuggestion(token, suggestionId, action, payload ?? undefined);
 }

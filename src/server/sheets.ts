@@ -72,6 +72,7 @@ export const TABLE_HEADERS: Record<string, string[]> = {
     'source_key',
     'created_at',
     'updated_at',
+    'batch_id',
   ],
   [TAB_NAMES.SUGGESTIONS]: [
     'suggestion_id',
@@ -139,6 +140,12 @@ export function ensureSchema(
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     } else if (sheet.getLastRow() === 0) {
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    } else {
+      const existingCols = sheet.getLastColumn();
+      if (existingCols < headers.length) {
+        const missing = headers.slice(existingCols);
+        sheet.getRange(1, existingCols + 1, 1, missing.length).setValues([missing]);
+      }
     }
   }
 

@@ -17,6 +17,7 @@ import type {
   IrsLookupResponse,
   PaymentType,
   PdfReceiptResult,
+  PromoteSuggestionPayload,
   ReceiptFileDownloadResult,
   ReceiptFileUploadInput,
   ReceiptFileUploadResult,
@@ -24,6 +25,7 @@ import type {
   YearDonationsResponse,
   YearSummary,
 } from '../shared/types';
+import { parseReceiptRefs } from '../shared/receiptRef';
 import {
   round2,
   sanitizeSheetCell,
@@ -154,6 +156,7 @@ function rowToDonation(row: unknown[]): DonationRecord {
     totalValue: Number(row[13] ?? 0),
     notes: String(row[14] ?? ''),
     sourceKey: String(row[15] ?? ''),
+    batchId: String(row[18] ?? '').trim(),
     createdAt: String(row[16] ?? ''),
     updatedAt: String(row[17] ?? ''),
   };
@@ -179,7 +182,57 @@ function donationToRow(d: DonationRecord): unknown[] {
     d.sourceKey,
     d.createdAt,
     d.updatedAt,
+    d.batchId || '',
   ];
+}
+
+function collectRemovedDriveRefs(
+  oldReceiptRef: string,
+  newReceiptRef: string
+): Array<{ raw: string; fileId: string }> {
+  const newFileIds = new Set(
+    parseReceiptRefs(newReceiptRef)
+      .filter((r) => r.kind === 'drive' && r.fileId)
+      .map((r) => r.fileId!)
+  );
+  const removed: Array<{ raw: string; fileId: string }> = [];
+  for (const oldRef of parseReceiptRefs(oldReceiptRef)) {
+    if (oldRef.kind === 'drive' && oldRef.fileId && !newFileIds.has(oldRef.fileId)) {
+      removed.push({ raw: oldRef.raw, fileId: oldRef.fileId });
+    }
+  }
+  return removed;
+}
+
+function isDriveFileReferencedInRows(
+  rows: unknown[][],
+  userId: string,
+  fileId: string
+): boolean {
+  for (const row of rows) {
+    if (String(row[1] ?? '') !== userId) continue;
+    const refs = parseReceiptRefs(String(row[12] ?? ''));
+    if (refs.some((r) => r.kind === 'drive' && r.fileId === fileId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function trashUnreferencedDriveRefs(
+  candidates: Array<{ raw: string; fileId: string }>,
+  remainingRows: unknown[][],
+  userId: string,
+  drive?: DriveServiceLike
+): void {
+  const seen = new Set<string>();
+  for (const ref of candidates) {
+    if (seen.has(ref.fileId)) continue;
+    seen.add(ref.fileId);
+    if (!isDriveFileReferencedInRows(remainingRows, userId, ref.fileId)) {
+      trashDriveReceiptBestEffort(ref.raw, userId, drive);
+    }
+  }
 }
 
 function rowToSuggestion(row: unknown[]): CatalogSuggestion {
@@ -444,12 +497,14 @@ export function handleDonationSave(
           receiptRef: String(s.receiptRef || ''),
           totalValue: validated.totalValue,
           notes: String(s.notes || ''),
+          batchId: s.batchId !== undefined ? s.batchId : existing.batchId || '',
           updatedAt: nowIso,
         };
-        updateTableRow(donationsSheet, idx + 2, donationToRow(updated));
-        if (existing.receiptRef && existing.receiptRef !== updated.receiptRef) {
-          trashDriveReceiptBestEffort(existing.receiptRef, user.userId, deps.drive);
-        }
+        const updatedRow = donationToRow(updated);
+        updateTableRow(donationsSheet, idx + 2, updatedRow);
+        existingRows[idx] = updatedRow;
+        const removedRefs = collectRemovedDriveRefs(existing.receiptRef, updated.receiptRef);
+        trashUnreferencedDriveRefs(removedRefs, existingRows, user.userId, deps.drive);
         return updated;
       }
 
@@ -470,6 +525,7 @@ export function handleDonationSave(
         totalValue: validated.totalValue,
         notes: String(s.notes || ''),
         sourceKey: '',
+        batchId: s.batchId || '',
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -497,23 +553,39 @@ export function handleDonationSave(
 export function handleDonationSaveBatch(
   token: string,
   inputs: DonationInput[],
+  deleteIds: string[] = [],
   deps: ApiDeps = {}
 ): DonationBatchSaveResult {
   const user = requireSession(token, deps);
-  if (!Array.isArray(inputs) || inputs.length === 0) {
-    return { saved: [] };
+  const safeInputs = Array.isArray(inputs) ? inputs : [];
+  const safeDeleteIds = Array.isArray(deleteIds)
+    ? Array.from(new Set(deleteIds.map((id) => String(id || '').trim()).filter(Boolean)))
+    : [];
+
+  if (safeInputs.length === 0 && safeDeleteIds.length === 0) {
+    return { saved: [], deletedIds: [] };
   }
-  if (inputs.length > 50) {
+  if (safeInputs.length > 50) {
     throw new Error('VALIDATION_ERROR: Batch save is limited to 50 donations at a time.');
   }
+  if (safeDeleteIds.length > 50) {
+    throw new Error('VALIDATION_ERROR: Batch delete is limited to 50 donations at a time.');
+  }
 
-  const validatedList = inputs.map((inp, idx) => {
+  const validatedList = safeInputs.map((inp, idx) => {
     const res = validateDonationInput(inp);
     if (!res.valid) {
       throw new Error(`VALIDATION_ERROR: Item ${idx + 1}: ${res.errors.join(' ')}`);
     }
     return { raw: inp, ...res };
   });
+
+  const deleteIdSet = new Set(safeDeleteIds);
+  for (const item of validatedList) {
+    if (item.sanitized.donationId && deleteIdSet.has(item.sanitized.donationId)) {
+      throw new Error('VALIDATION_ERROR: A donation cannot be both updated and deleted in the same batch.');
+    }
+  }
 
   const ss = deps.ss ?? getActiveSpreadsheet();
   const cfg = getAppConfig(deps.props, deps.getServiceUrl, deps.getLock);
@@ -544,29 +616,48 @@ export function handleDonationSaveBatch(
         existingIndexById.set(String(existingRows[i][0] ?? ''), i);
       }
 
+      // Pre-validate ALL update and delete targets before mutating any sheet row (atomicity)
+      for (const item of validatedList) {
+        const s = item.sanitized;
+        if (!s.donationId) continue;
+        const idx = existingIndexById.get(s.donationId);
+        if (idx === undefined) throw new Error('NOT_FOUND: Donation not found.');
+        const existing = rowToDonation(existingRows[idx]);
+        if (existing.userId !== user.userId) {
+          throw new Error('FORBIDDEN: You cannot edit another user’s donation.');
+        }
+        if (
+          item.raw.expectedUpdatedAt &&
+          existing.updatedAt &&
+          existing.updatedAt !== item.raw.expectedUpdatedAt
+        ) {
+          throw new Error(
+            'CONFLICT: This donation was updated elsewhere. Refresh to see the latest version.'
+          );
+        }
+      }
+
+      const deleteIndices: number[] = [];
+      for (const delId of safeDeleteIds) {
+        const idx = existingIndexById.get(delId);
+        if (idx === undefined) throw new Error('NOT_FOUND: Donation not found.');
+        const existing = rowToDonation(existingRows[idx]);
+        if (existing.userId !== user.userId) {
+          throw new Error('FORBIDDEN: You cannot delete another user’s donation.');
+        }
+        deleteIndices.push(idx);
+      }
+
       const saved: DonationRecord[] = [];
       const rowsToAppend: unknown[][] = [];
       const customSuggestions: Array<{ name: string; category: string; fmv: number }> = [];
-      const receiptsToTrash: string[] = [];
+      const receiptsToCheck: Array<{ raw: string; fileId: string }> = [];
 
       for (const item of validatedList) {
         const s = item.sanitized;
         if (s.donationId) {
-          const idx = existingIndexById.get(s.donationId);
-          if (idx === undefined) throw new Error('NOT_FOUND: Donation not found.');
+          const idx = existingIndexById.get(s.donationId)!;
           const existing = rowToDonation(existingRows[idx]);
-          if (existing.userId !== user.userId) {
-            throw new Error('FORBIDDEN: You cannot edit another user’s donation.');
-          }
-          if (
-            item.raw.expectedUpdatedAt &&
-            existing.updatedAt &&
-            existing.updatedAt !== item.raw.expectedUpdatedAt
-          ) {
-            throw new Error(
-              'CONFLICT: This donation was updated elsewhere. Refresh to see the latest version.'
-            );
-          }
           const updated: DonationRecord = {
             ...existing,
             taxYear: item.taxYear,
@@ -582,13 +673,13 @@ export function handleDonationSaveBatch(
             receiptRef: String(s.receiptRef || ''),
             totalValue: item.totalValue,
             notes: String(s.notes || ''),
+            batchId: s.batchId !== undefined ? s.batchId : existing.batchId || '',
             updatedAt: nowIso,
           };
-          updateTableRow(donationsSheet, idx + 2, donationToRow(updated));
-          existingRows[idx] = donationToRow(updated);
-          if (existing.receiptRef && existing.receiptRef !== updated.receiptRef) {
-            receiptsToTrash.push(existing.receiptRef);
-          }
+          const updatedRow = donationToRow(updated);
+          updateTableRow(donationsSheet, idx + 2, updatedRow);
+          existingRows[idx] = updatedRow;
+          receiptsToCheck.push(...collectRemovedDriveRefs(existing.receiptRef, updated.receiptRef));
           saved.push(updated);
         } else {
           const created: DonationRecord = {
@@ -608,6 +699,7 @@ export function handleDonationSaveBatch(
             totalValue: item.totalValue,
             notes: String(s.notes || ''),
             sourceKey: '',
+            batchId: s.batchId || '',
             createdAt: nowIso,
             updatedAt: nowIso,
           };
@@ -631,14 +723,23 @@ export function handleDonationSaveBatch(
           .setValues(rowsToAppend);
       }
 
+      // Delete rows in descending sheet row order so indices never shift
+      deleteIndices.sort((a, b) => b - a);
+      for (const idx of deleteIndices) {
+        const deleted = rowToDonation(existingRows[idx]);
+        receiptsToCheck.push(...collectRemovedDriveRefs(deleted.receiptRef, ''));
+        deleteTableRow(donationsSheet, idx + 2);
+        existingRows.splice(idx, 1);
+      }
+
       for (const cs of customSuggestions) {
         recordCustomItemSuggestion(ss, cs.name, cs.category, cs.fmv, user.userId, nowIso);
       }
-      for (const oldRef of receiptsToTrash) {
-        trashDriveReceiptBestEffort(oldRef, user.userId, deps.drive);
-      }
 
-      return { saved };
+      const remainingRows = [...existingRows, ...rowsToAppend];
+      trashUnreferencedDriveRefs(receiptsToCheck, remainingRows, user.userId, deps.drive);
+
+      return { saved, deletedIds: safeDeleteIds };
     },
     10000,
     deps.getLock
@@ -711,9 +812,9 @@ export function handleDonationDelete(
         throw new Error('FORBIDDEN: You cannot delete another user’s donation.');
       }
       deleteTableRow(sheet, idx + 2);
-      if (existing.receiptRef) {
-        trashDriveReceiptBestEffort(existing.receiptRef, user.userId, deps.drive);
-      }
+      rows.splice(idx, 1);
+      const removedRefs = collectRemovedDriveRefs(existing.receiptRef, '');
+      trashUnreferencedDriveRefs(removedRefs, rows, user.userId, deps.drive);
       return { deleted: true };
     },
     10000,
@@ -864,6 +965,7 @@ export function handleReceiptUpload(
 export function handleReceiptGetFile(
   token: string,
   donationId: string,
+  receiptIndex = 0,
   deps: ApiDeps = {}
 ): ReceiptFileDownloadResult {
   const user = requireSession(token, deps);
@@ -877,7 +979,12 @@ export function handleReceiptGetFile(
   if (donation.userId !== user.userId) {
     throw new Error('FORBIDDEN: You cannot view another user’s receipt.');
   }
-  return downloadReceiptFromDrive(donation.receiptRef, user, deps.drive);
+  const refs = parseReceiptRefs(donation.receiptRef);
+  const idx = Number.isInteger(receiptIndex) ? receiptIndex : 0;
+  if (idx < 0 || idx >= refs.length) {
+    throw new Error('NOT_FOUND: Receipt not found on this donation.');
+  }
+  return downloadReceiptFromDrive(refs[idx].raw, user, deps.drive);
 }
 
 export function handleAdminSetSignupsEnabled(
@@ -907,13 +1014,7 @@ export function handleAdminResolveSuggestion(
   token: string,
   suggestionId: string,
   action: 'promote' | 'dismiss',
-  payload?: {
-    category?: string;
-    sub1?: string;
-    itemName?: string;
-    highValue?: number;
-    mediumValue?: number;
-  } | null,
+  payload?: PromoteSuggestionPayload | null,
   deps: ApiDeps = {}
 ): { status: SuggestionStatus } {
   requireAdmin(token, deps);
@@ -947,7 +1048,12 @@ export function handleAdminResolveSuggestion(
         }
 
         const category = sanitizeSheetCell(payload?.category || existing.suggestedCategory || 'General');
-        const sub1 = sanitizeSheetCell(payload?.sub1 || category);
+        const rawSub1 = sanitizeSheetCell(payload?.sub1 || '');
+        const rawSub2 = sanitizeSheetCell(payload?.sub2 || '');
+        const rawSub3 = sanitizeSheetCell(payload?.sub3 || '');
+        const sub1 = rawSub1 || category;
+        const sub2 = rawSub2 || sub1;
+        const sub3 = rawSub3 || sub2;
         const itemName = sanitizeSheetCell(payload?.itemName || existing.itemName);
         const rawHigh = Number(payload?.highValue ?? existing.suggestedHigh);
         const rawMedium = Number(payload?.mediumValue ?? existing.suggestedMedium);
@@ -960,8 +1066,8 @@ export function handleAdminResolveSuggestion(
         appendTableRow(vgSheet, [
           category,
           sub1,
-          sub1,
-          sub1,
+          sub2,
+          sub3,
           itemName,
           '',
           '',

@@ -21,6 +21,7 @@ import {
   handleCharitySave,
   handleDonationDelete,
   handleDonationSave,
+  handleDonationSaveBatch,
   handleReceiptGetFile,
   handleReceiptUpload,
   type ApiDeps,
@@ -255,13 +256,13 @@ describe('Drive receipt upload, scoping, and cleanup', () => {
     expect(goods.receiptRef).toBe(uploaded.receiptRef);
 
     // Owner can view/download their own uploaded receipt
-    const downloaded = handleReceiptGetFile(adminToken, goods.donationId, deps);
+    const downloaded = handleReceiptGetFile(adminToken, goods.donationId, 0, deps);
     expect(downloaded.filename).toBe('dropoff_slip.jpg');
     expect(downloaded.mimeType).toBe('image/jpeg');
     expect(Buffer.from(downloaded.base64Data, 'base64').toString('utf8')).toBe('fake-jpeg-bytes');
 
     // User B is blocked from viewing Admin's donation receipt
-    expect(() => handleReceiptGetFile(userBToken, goods.donationId, deps)).toThrow(/FORBIDDEN/);
+    expect(() => handleReceiptGetFile(userBToken, goods.donationId, 0, deps)).toThrow(/FORBIDDEN/);
 
     // User B forging Admin's drive:<fileId> on their own donation is STILL blocked by folder ownership check
     const forgedDriveDonation = handleDonationSave(
@@ -276,7 +277,7 @@ describe('Drive receipt upload, scoping, and cleanup', () => {
       },
       deps
     );
-    expect(() => handleReceiptGetFile(userBToken, forgedDriveDonation.donationId, deps)).toThrow(
+    expect(() => handleReceiptGetFile(userBToken, forgedDriveDonation.donationId, 0, deps)).toThrow(
       /FORBIDDEN/
     );
 
@@ -306,7 +307,7 @@ describe('Drive receipt upload, scoping, and cleanup', () => {
       },
       deps
     );
-    expect(() => handleReceiptGetFile(userBToken, userBUrlDonation.donationId, deps)).toThrow(
+    expect(() => handleReceiptGetFile(userBToken, userBUrlDonation.donationId, 0, deps)).toThrow(
       /FORBIDDEN/
     );
 
@@ -323,7 +324,7 @@ describe('Drive receipt upload, scoping, and cleanup', () => {
       },
       deps
     );
-    const streamed = handleReceiptGetFile(adminToken, adminUrlDonation.donationId, deps);
+    const streamed = handleReceiptGetFile(adminToken, adminUrlDonation.donationId, 0, deps);
     expect(streamed.filename).toBe('2026_charity_receipt.pdf');
     expect(streamed.mimeType).toBe('application/pdf');
     expect(Buffer.from(streamed.base64Data, 'base64').toString('utf8')).toBe('%PDF-1.7-test');
@@ -334,5 +335,92 @@ describe('Drive receipt upload, scoping, and cleanup', () => {
     expect(() =>
       downloadReceiptFromDrive('plain.pdf', { userId: adminUid, role: 'admin' }, drive)
     ).toThrow(/NOT_FOUND/);
+  });
+
+  it('streams indexed multi-receipts and refcount-guards shared Drive receipts across delete, save, and batch save', () => {
+    const ss = new FakeSpreadsheet();
+    const drive = new FakeDrive();
+    const props: PropertyStore = {
+      getProperty: (k) => (k === 'SESSION_SECRET' ? 'test-secret-32-chars-minimum-1234' : null),
+      setProperty: () => {},
+    };
+    const cache: CacheLike = { get: () => null, put: () => {}, remove: () => {} };
+    ensureSchema(ss, 'brian.hughesspe@gmail.com', '2026-01-01T00:00:00Z');
+    const adminUid = String(ss.getSheetByName(TAB_NAMES.USERS)!.rows[1][0]);
+    const hmac = (data: string, secret: string) =>
+      new Uint8Array(crypto.createHmac('sha256', secret).update(data).digest());
+    const nowMs = Date.parse('2026-12-28T17:00:00Z');
+    const adminToken = signSessionToken(
+      { uid: adminUid, email: 'brian.hughesspe@gmail.com', name: 'Brian', role: 'admin', tv: 1, exp: nowMs + 86400_000 },
+      'test-secret-32-chars-minimum-1234',
+      hmac
+    );
+    const deps: ApiDeps = {
+      ss, props, cache, hmac, drive,
+      nowMs: () => nowMs,
+      getLock: () => ({ waitLock: () => {}, releaseLock: () => {} }),
+    };
+
+    const charity = handleCharitySave(adminToken, { name: 'Goodwill' }, deps);
+    const r1 = handleReceiptUpload(
+      adminToken,
+      { filename: 'slip_p1.jpg', mimeType: 'image/jpeg', base64Data: Buffer.from('page1').toString('base64') },
+      deps
+    );
+    const r2 = handleReceiptUpload(
+      adminToken,
+      { filename: 'slip_p2.jpg', mimeType: 'image/jpeg', base64Data: Buffer.from('page2').toString('base64') },
+      deps
+    );
+    const combinedRef = `${r1.receiptRef}\n${r2.receiptRef}`;
+
+    const batch = handleDonationSaveBatch(
+      adminToken,
+      [
+        { charityId: charity.charityId, donationDate: '2026-06-10', type: 'goods', itemName: 'Shirt', quality: 'High', quantity: 2, unitFmv: 12, receiptRef: combinedRef, batchId: 'b1' },
+        { charityId: charity.charityId, donationDate: '2026-06-10', type: 'goods', itemName: 'Table', quality: 'Medium', quantity: 1, unitFmv: 25, receiptRef: combinedRef, batchId: 'b1' },
+      ],
+      [],
+      deps
+    );
+
+    // Indexed streaming works for both receipts and rejects out-of-range index
+    const first = handleReceiptGetFile(adminToken, batch.saved[0].donationId, 0, deps);
+    const second = handleReceiptGetFile(adminToken, batch.saved[0].donationId, 1, deps);
+    expect(first.filename).toBe('slip_p1.jpg');
+    expect(second.filename).toBe('slip_p2.jpg');
+    expect(() => handleReceiptGetFile(adminToken, batch.saved[0].donationId, 2, deps)).toThrow(/NOT_FOUND/);
+
+    // Deleting 1 of 2 sibling rows must NOT trash either shared receipt
+    handleDonationDelete(adminToken, batch.saved[0].donationId, deps);
+    expect(drive.files.get(r1.fileId)?.trashed).toBe(false);
+    expect(drive.files.get(r2.fileId)?.trashed).toBe(false);
+
+    // Removing ONLY r2 from the remaining row via batch save trashes r2 but keeps r1
+    handleDonationSaveBatch(
+      adminToken,
+      [
+        {
+          donationId: batch.saved[1].donationId,
+          charityId: charity.charityId,
+          donationDate: '2026-06-10',
+          type: 'goods',
+          itemName: 'Table',
+          quality: 'Medium',
+          quantity: 1,
+          unitFmv: 25,
+          receiptRef: r1.receiptRef,
+          batchId: 'b1',
+        },
+      ],
+      [],
+      deps
+    );
+    expect(drive.files.get(r1.fileId)?.trashed).toBe(false);
+    expect(drive.files.get(r2.fileId)?.trashed).toBe(true);
+
+    // Deleting the last remaining row via batch deleteIds trashes r1
+    handleDonationSaveBatch(adminToken, [], [batch.saved[1].donationId], deps);
+    expect(drive.files.get(r1.fileId)?.trashed).toBe(true);
   });
 });

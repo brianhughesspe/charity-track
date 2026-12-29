@@ -13,6 +13,7 @@ import type {
   IrsCharityDetail,
   IrsLookupResponse,
   PdfReceiptResult,
+  PromoteSuggestionPayload,
   ReceiptFileDownloadResult,
   ReceiptFileUploadInput,
   ReceiptFileUploadResult,
@@ -177,8 +178,8 @@ export const api = {
     runRpc<YearDonationsResponse>('donationsGetYear', token, taxYear),
   donationSave: (token: string, input: DonationInput) =>
     runRpc<DonationRecord>('donationSave', token, input),
-  donationSaveBatch: (token: string, inputs: DonationInput[]) =>
-    runRpc<DonationBatchSaveResult>('donationSaveBatch', token, inputs),
+  donationSaveBatch: (token: string, inputs: DonationInput[], deleteIds: string[] = []) =>
+    runRpc<DonationBatchSaveResult>('donationSaveBatch', token, inputs, deleteIds),
   donationDelete: (token: string, donationId: string) =>
     runRpc<{ deleted: boolean }>('donationDelete', token, donationId),
   charitySave: (token: string, input: CharityInput) =>
@@ -197,8 +198,8 @@ export const api = {
     runRpc<PdfReceiptResult>('receiptGeneratePdf', token, taxYear),
   receiptUpload: (token: string, input: ReceiptFileUploadInput) =>
     runRpc<ReceiptFileUploadResult>('receiptUpload', token, input),
-  receiptGetFile: (token: string, donationId: string) =>
-    runRpc<ReceiptFileDownloadResult>('receiptGetFile', token, donationId),
+  receiptGetFile: (token: string, donationId: string, receiptIndex = 0) =>
+    runRpc<ReceiptFileDownloadResult>('receiptGetFile', token, donationId, receiptIndex),
   adminSetSignupsEnabled: (token: string, enabled: boolean) =>
     runRpc<{ allowSignups: boolean }>('adminSetSignupsEnabled', token, enabled),
   adminListSuggestions: (token: string) =>
@@ -207,13 +208,7 @@ export const api = {
     token: string,
     suggestionId: string,
     action: 'promote' | 'dismiss',
-    payload?: {
-      category?: string;
-      sub1?: string;
-      itemName?: string;
-      highValue?: number;
-      mediumValue?: number;
-    }
+    payload?: PromoteSuggestionPayload
   ) =>
     runRpc<{ status: SuggestionStatus }>(
       'adminResolveSuggestion',

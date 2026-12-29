@@ -249,6 +249,7 @@ describe('CharityTrack API handlers', () => {
           paymentType: 'Cash',
         },
       ],
+      [],
       deps
     );
     expect(batch.saved).toHaveLength(2);
@@ -311,5 +312,140 @@ describe('CharityTrack API handlers', () => {
     );
     expect(formatDateYmd('2026-02-17')).toBe('2026-02-17');
     expect(formatDateYmd('2026-02-17T06:00:00.000Z')).toBe('2026-02-17');
+  });
+
+  it('persists batchId, reads 18-col legacy rows as empty batchId, and performs atomic update + append + descending deleteIds', () => {
+    const { deps, ss, adminToken, userBToken } = setupTwoUsers();
+    const charity = handleCharitySave(adminToken, { name: 'Goodwill' }, deps);
+    const userBCharity = handleCharitySave(userBToken, { name: 'Other Goodwill' }, deps);
+    const userBDon = handleDonationSave(
+      userBToken,
+      { charityId: userBCharity.charityId, donationDate: '2026-08-01', type: 'cash', amount: 50, paymentType: 'Cash' },
+      deps
+    );
+
+    // Insert a legacy 18-column row (no Col 19)
+    const dSheet = ss.getSheetByName(TAB_NAMES.DONATIONS)!;
+    const adminUid = String(ss.getSheetByName(TAB_NAMES.USERS)!.rows[1][0]);
+    dSheet.appendRow([
+      'legacy-1', adminUid, 2026, charity.charityId, '2026-01-10', 'goods', 'Book', 'Books',
+      'High', 1, 3, '', '', 3, '', '', '2026-01-10T00:00:00Z', '2026-01-10T00:00:00Z',
+    ]);
+
+    const created = handleDonationSaveBatch(
+      adminToken,
+      [
+        { charityId: charity.charityId, donationDate: '2026-08-10', type: 'goods', itemName: 'Shirt', quality: 'High', quantity: 2, unitFmv: 12, batchId: 'b-trip-1' },
+        { charityId: charity.charityId, donationDate: '2026-08-10', type: 'goods', itemName: 'Jeans', quality: 'Medium', quantity: 1, unitFmv: 8, batchId: 'b-trip-1' },
+        { charityId: charity.charityId, donationDate: '2026-08-10', type: 'goods', itemName: 'Lamp', quality: 'High', quantity: 1, unitFmv: 16, batchId: 'b-trip-1' },
+      ],
+      [],
+      deps
+    );
+    expect(created.saved.map((d) => d.batchId)).toEqual(['b-trip-1', 'b-trip-1', 'b-trip-1']);
+
+    // Attempting to delete User B's donation must abort without mutating any row
+    expect(() =>
+      handleDonationSaveBatch(
+        adminToken,
+        [
+          {
+            donationId: created.saved[0].donationId,
+            charityId: charity.charityId,
+            donationDate: '2026-08-10',
+            type: 'goods',
+            itemName: 'Shirt',
+            quality: 'High',
+            quantity: 99,
+            unitFmv: 12,
+            batchId: 'b-trip-1',
+          },
+        ],
+        [userBDon.donationId],
+        deps
+      )
+    ).toThrow(/FORBIDDEN/);
+
+    // Atomic edit row 0, append row 3, delete rows 1 & 2 (descending order safe)
+    const synced = handleDonationSaveBatch(
+      adminToken,
+      [
+        {
+          donationId: created.saved[0].donationId,
+          expectedUpdatedAt: created.saved[0].updatedAt,
+          charityId: charity.charityId,
+          donationDate: '2026-08-11',
+          type: 'goods',
+          itemName: 'Shirt',
+          quality: 'High',
+          quantity: 4,
+          unitFmv: 12,
+          batchId: 'b-trip-1',
+        },
+        {
+          charityId: charity.charityId,
+          donationDate: '2026-08-11',
+          type: 'goods',
+          itemName: 'Coat',
+          quality: 'High',
+          quantity: 1,
+          unitFmv: 40,
+          batchId: 'b-trip-1',
+        },
+      ],
+      [created.saved[1].donationId, created.saved[2].donationId],
+      deps
+    );
+    expect(synced.saved).toHaveLength(2);
+    expect(synced.deletedIds).toEqual([created.saved[1].donationId, created.saved[2].donationId]);
+
+    const year = handleDonationsGetYear(adminToken, 2026, deps);
+    const legacy = year.donations.find((d) => d.donationId === 'legacy-1');
+    expect(legacy?.batchId).toBe('');
+    const tripRows = year.donations.filter((d) => d.batchId === 'b-trip-1');
+    expect(tripRows.map((d) => d.itemName).sort()).toEqual(['Coat', 'Shirt']);
+    expect(tripRows.find((d) => d.itemName === 'Shirt')?.quantity).toBe(4);
+  });
+
+  it('writes category, sub1, sub2, and sub3 when promoting custom suggestions', () => {
+    const { deps, ss, adminToken } = setupTwoUsers();
+    const charity = handleCharitySave(adminToken, { name: 'Goodwill' }, deps);
+    handleDonationSave(
+      adminToken,
+      {
+        charityId: charity.charityId,
+        donationDate: '2026-09-01',
+        type: 'goods',
+        itemName: 'Standing Desk Converter',
+        quality: 'Custom',
+        quantity: 1,
+        unitFmv: 60,
+        isCustomItem: true,
+      },
+      deps
+    );
+    const pending = handleAdminListSuggestions(adminToken, deps);
+    expect(pending).toHaveLength(1);
+
+    handleAdminResolveSuggestion(
+      adminToken,
+      pending[0].suggestionId,
+      'promote',
+      {
+        category: 'Furniture',
+        sub1: 'Office',
+        sub2: 'Desks',
+        sub3: '',
+        itemName: 'Standing Desk Converter',
+        highValue: 65,
+        mediumValue: 40,
+      },
+      deps
+    );
+    const vg = ss.getSheetByName(TAB_NAMES.VALUATION_GUIDE)!;
+    const row = vg.rows[vg.rows.length - 1];
+    expect(row.slice(0, 5)).toEqual(['Furniture', 'Office', 'Desks', 'Desks', 'Standing Desk Converter']);
+    expect(row[9]).toBe(65);
+    expect(row[10]).toBe(40);
   });
 });
