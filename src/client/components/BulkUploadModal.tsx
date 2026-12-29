@@ -15,6 +15,8 @@ import { round2 } from '../../shared/validation';
 import { useScrollLock } from '../hooks';
 import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
 import {
+  appendBulkRowsToBasket,
+  createEmptyBasket,
   deriveQualityForCatalogFmv,
   generateClientBatchId,
   previewBulkRowsForBasket,
@@ -190,23 +192,27 @@ export function BulkUploadModal({
 
   const includedRows = useMemo(() => rows.filter((r) => r.included), [rows]);
   const mergePreview = useMemo(
-    () => (basketContext ? previewBulkRowsForBasket(basketContext.existingItems, includedRows) : null),
+    () => previewBulkRowsForBasket(basketContext ? basketContext.existingItems : [], includedRows),
     [basketContext, includedRows]
   );
   const mergeSummary = useMemo(() => {
-    if (!mergePreview) return null;
     let newLines = 0;
+    let combinedRows = 0;
+    let validRows = 0;
     const updatedLineIds = new Set<string>();
     for (const r of includedRows) {
       const p = mergePreview[r.id];
       if (!p) continue;
+      validRows++;
       if (p.kind === 'update') {
         updatedLineIds.add(p.targetLineId);
-      } else if (!p.mergedWithEarlierBulkRow) {
+      } else if (p.mergedWithEarlierBulkRow) {
+        combinedRows++;
+      } else {
         newLines++;
       }
     }
-    return { newLines, updatedLines: updatedLineIds.size };
+    return { newLines, updatedLines: updatedLineIds.size, combinedRows, validRows };
   }, [mergePreview, includedRows]);
   const batchTotal = useMemo(
     () =>
@@ -247,47 +253,50 @@ export function BulkUploadModal({
       return;
     }
 
-    if (isBasketMode && onApplyToBasket) {
-      if (mergePreview) {
-        const overflowRow = includedRows.find(
-          (r) => (mergePreview[r.id]?.unclampedNextQty ?? 0) > 10000
-        );
-        if (overflowRow) {
-          const combined = mergePreview[overflowRow.id]?.unclampedNextQty ?? 0;
-          setError(
-            `Check "${overflowRow.itemName || overflowRow.rawLine}": combined quantity (${combined.toLocaleString()}) exceeds the 10,000 per-line limit.`
-          );
-          return;
-        }
-      }
-      onApplyToBasket(
-        includedRows.map((r) => ({
-          id: r.id,
-          selectedItem: r.selectedItem,
-          itemName: r.itemName.trim(),
-          category: r.category,
-          quality: r.quality,
-          quantity: r.quantity,
-          unitFmv: r.unitFmv,
-        }))
+    const overflowRow = includedRows.find(
+      (r) => (mergePreview[r.id]?.unclampedNextQty ?? 0) > 10000
+    );
+    if (overflowRow) {
+      const combined = mergePreview[overflowRow.id]?.unclampedNextQty ?? 0;
+      setError(
+        `Check "${overflowRow.itemName || overflowRow.rawLine}": combined quantity (${combined.toLocaleString()}) exceeds the 10,000 per-line limit.`
       );
+      return;
+    }
+
+    const bulkInputs: BulkBasketRowInput[] = includedRows.map((r) => ({
+      id: r.id,
+      selectedItem: r.selectedItem,
+      itemName: r.itemName.trim(),
+      category: r.category,
+      quality: r.quality,
+      quantity: r.quantity,
+      unitFmv: r.unitFmv,
+    }));
+
+    if (isBasketMode && onApplyToBasket) {
+      onApplyToBasket(bulkInputs);
       return;
     }
 
     setSaving(true);
     try {
       const batchId = generateClientBatchId();
-      const payload: DonationInput[] = includedRows.map((r) => ({
+      const combinedItems = appendBulkRowsToBasket(
+        createEmptyBasket(donationDate),
+        bulkInputs
+      ).basket.items;
+      const payload: DonationInput[] = combinedItems.map((it) => ({
         charityId,
         donationDate,
         type: 'goods',
-        itemName: r.itemName.trim(),
-        category: r.category,
-        quality: r.quality,
-        quantity: r.quantity,
-        unitFmv: r.unitFmv,
+        itemName: it.itemName,
+        category: it.category,
+        quality: it.quality,
+        quantity: it.quantity,
+        unitFmv: it.unitFmv,
         batchId,
-        isCustomItem: !r.selectedItem,
+        isCustomItem: it.isCustomItem,
       }));
       await onSaveBulk(payload);
       onClose();
@@ -486,24 +495,29 @@ export function BulkUploadModal({
                                   ? 'Needs Review'
                                   : 'Custom'}
                             </span>
-                            {isBasketMode && r.included && mergePreview?.[r.id] && (() => {
+                            {r.included && mergePreview[r.id] && (() => {
                               const plan = mergePreview[r.id];
+                              const overflows = plan.unclampedNextQty > 10000;
+                              const badgeCls = overflows
+                                ? 'text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800 tabular-nums'
+                                : 'text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 tabular-nums';
                               if (plan.kind === 'update') {
                                 return (
-                                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 tabular-nums">
+                                  <span class={badgeCls}>
                                     {plan.restoredFromZero
-                                      ? `Restores qty (${plan.previousQty} → ${plan.nextQty})`
-                                      : `Updates qty (${plan.previousQty} → ${plan.nextQty})`}
+                                      ? `Restores qty (${plan.previousQty} → ${plan.unclampedNextQty})`
+                                      : `Updates qty (${plan.previousQty} → ${plan.unclampedNextQty})`}
                                   </span>
                                 );
                               }
                               if (plan.mergedWithEarlierBulkRow) {
                                 return (
-                                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 tabular-nums">
-                                    Combines ({plan.previousQty} → {plan.nextQty})
+                                  <span class={badgeCls}>
+                                    Combines ({plan.previousQty} → {plan.unclampedNextQty})
                                   </span>
                                 );
                               }
+                              if (!isBasketMode) return null;
                               return (
                                 <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                                   New line
@@ -783,13 +797,19 @@ export function BulkUploadModal({
                   <span class={ui.textMuted}>{isBasketMode ? 'Adding: ' : 'Batch Total: '}</span>
                   <strong class={`${ui.textAccent} tabular-nums`}>{formatCurrency(batchTotal)}</strong>
                 </div>
-                {isBasketMode && mergeSummary && includedRows.length > 0 && (
+                {isBasketMode && includedRows.length > 0 && (
                   <div class={`text-[11px] ${ui.textMuted}`}>
                     {mergeSummary.newLines > 0 &&
                       `${mergeSummary.newLines} new line${mergeSummary.newLines === 1 ? '' : 's'}`}
                     {mergeSummary.newLines > 0 && mergeSummary.updatedLines > 0 && ' · '}
                     {mergeSummary.updatedLines > 0 &&
                       `${mergeSummary.updatedLines} existing updated`}
+                  </div>
+                )}
+                {!isBasketMode && mergeSummary.combinedRows > 0 && mergeSummary.validRows === includedRows.length && (
+                  <div class={`text-[11px] ${ui.textMuted}`}>
+                    {mergeSummary.validRows} rows → {mergeSummary.newLines} combined line
+                    {mergeSummary.newLines === 1 ? '' : 's'}
                   </div>
                 )}
               </div>
@@ -807,7 +827,14 @@ export function BulkUploadModal({
                     ? 'Saving…'
                     : isBasketMode
                       ? `Add ${includedRows.length} Item${includedRows.length === 1 ? '' : 's'} to Basket`
-                      : `Save ${includedRows.length} Item${includedRows.length === 1 ? '' : 's'}`}
+                      : (() => {
+                          const saveCount =
+                            mergeSummary.combinedRows > 0 &&
+                            mergeSummary.validRows === includedRows.length
+                              ? mergeSummary.newLines
+                              : includedRows.length;
+                          return `Save ${saveCount} Item${saveCount === 1 ? '' : 's'}`;
+                        })()}
                 </button>
               </div>
             </div>
