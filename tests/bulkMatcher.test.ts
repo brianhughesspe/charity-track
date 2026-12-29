@@ -734,5 +734,51 @@ Vintage Synthesizer`);
     expect(sweatshirtRows[1].selectedItem?.rowIndex).toBe(802);
     expect(sweatshirtRows[1].confidence).toBe('matched');
     expect(sweatshirtRows[2].selectedItem?.rowIndex).toBe(802);
+
+    // Review regressions: digit-prefixed specs, plural countable nouns, dozen multipliers, tens+ones, and safe slash splitting
+    const extraParsed = parseBulkLines(
+      [
+        'two 42-inch TVs',
+        'two 3-piece suits',
+        '3 16oz mugs',
+        'three cups',
+        'two packs of socks',
+        'four shelves',
+        'two dozen mugs',
+        '2 dozen plates',
+        'twenty five shirts',
+      ].join('\n')
+    );
+    expect(extraParsed.map((p) => [p.quantity, p.itemQuery])).toEqual([
+      [2, '42-inch TVs'],
+      [2, '3-piece suits'],
+      [3, '16oz mugs'],
+      [3, 'cups'],
+      [2, 'packs of socks'],
+      [4, 'shelves'],
+      [24, 'mugs'],
+      [24, 'plates'],
+      [25, 'shirts'],
+    ]);
+
+    const slashEdgeCatalog: CatalogItem[] = [
+      {
+        ...SAMPLE_CATALOG[1],
+        rowIndex: 820,
+        displayCategory: 'Toys & Hobbies',
+        item: 'Doll Furniture (Bassinet / Cradle / Highchair)',
+      },
+      {
+        ...SAMPLE_CATALOG[1],
+        rowIndex: 821,
+        displayCategory: 'Small Appliances',
+        item: 'Window A/C',
+      },
+    ];
+    const slashEdgeRows = matchBulkListToCatalog('highchair\nc', slashEdgeCatalog, 'High');
+    expect(slashEdgeRows[0].selectedItem?.rowIndex).toBe(820);
+    expect(slashEdgeRows[0].confidence).toBe('matched');
+    expect(slashEdgeRows[0].candidates[0].score).toBe(0.98);
+    expect(slashEdgeRows[1].candidates[0]?.score ?? 0).toBeLessThan(0.98);
   });
 });

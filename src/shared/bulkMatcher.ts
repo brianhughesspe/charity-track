@@ -193,17 +193,34 @@ function matchTermAgainstSet(
  * - "- 4 hardcover books (medium)"
  * - "Dress Shirt, 3, High"
  */
-const UNIT_WORDS = new Set([
+const MEASUREMENT_UNIT_WORDS = new Set([
   'inch', 'inches', 'in', 'ft', 'foot', 'feet',
   'gb', 'mb', 'tb', 'lb', 'lbs', 'oz', 'qt', 'quart', 'quarts', 'gal', 'gallon', 'gallons',
   'mm', 'cm', 'w', 'watt', 'watts', 'v', 'volt', 'volts',
-  'disc', 'discs', 'piece', 'pieces', 'pc', 'pcs',
-  'slice', 'slices', 'drawer', 'drawers', 'tier', 'tiers', 'burner', 'burners',
-  'person', 'people', 'man', 'seat', 'seats', 'seater', 'speed', 'speeds',
-  'cup', 'cups', 'pack', 'packs', 'poster', 'wheel', 'wheels', 'wheeler',
-  'door', 'doors', 'slot', 'slots', 'port', 'ports', 'channel', 'channels',
-  'shelf', 'shelves', 'story', 'stories', 'way', 'step', 'steps', 'ply', 'band',
+  'person', 'people', 'man',
 ]);
+
+// Singular compound product modifiers ("4 slice toaster", "three piece suit", "five drawer dresser").
+// Plurals like "three cups" or "four shelves" are NOT blocked so real item quantities still parse.
+const COMPOUND_MODIFIER_WORDS = new Set([
+  'piece', 'pc', 'slice', 'drawer', 'tier', 'burner', 'seat', 'seater', 'speed',
+  'cup', 'pack', 'poster', 'wheel', 'wheeler', 'door', 'slot', 'port', 'channel',
+  'shelf', 'story', 'way', 'step', 'ply', 'band', 'disc',
+]);
+
+function isUnitOrCompoundPrefix(rest: string): boolean {
+  const words = rest.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return false;
+  const firstToken = words[0].toLowerCase();
+  const firstWord = /^[a-z]+/.exec(firstToken)?.[0] || '';
+  if (!firstWord) return false;
+  if (MEASUREMENT_UNIT_WORDS.has(firstWord)) return true;
+  if (COMPOUND_MODIFIER_WORDS.has(firstWord)) {
+    const secondWord = words[1]?.toLowerCase().replace(/[^a-z]/g, '') || '';
+    return words.length >= 2 && secondWord !== 'of';
+  }
+  return false;
+}
 
 const NUMBER_WORDS: Record<string, number> = {
   one: 1,
@@ -230,6 +247,9 @@ const NUMBER_WORDS: Record<string, number> = {
   forty: 40,
   fifty: 50,
 };
+
+const TENS_WORDS = new Set(['twenty', 'thirty', 'forty', 'fifty']);
+const ONES_WORDS = new Set(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']);
 
 function splitCsvLine(line: string, delim: string): string[] {
   if (delim === '\t') return line.split('\t').map((p) => p.trim());
@@ -320,38 +340,67 @@ export function parseBulkLines(rawText: string): ParsedBulkLine[] {
       }
     } else if (!hasExplicitQty) {
       // Leading "3 dress shirts" or "3x dress shirts" (skip dimension/compound prefixes like "42 inch TV", "4 slice toaster")
-      const leadQty = /^(\d+)\s*([x×])?\s+(.+)$/i.exec(itemQuery);
-      if (leadQty) {
-        const n = Number(leadQty[1]);
-        const rest = leadQty[3].trim();
-        const firstWord = rest.split(/\s+/)[0]?.toLowerCase().replace(/[^a-z]/g, '') || '';
-        const isDimension = !leadQty[2] && UNIT_WORDS.has(firstWord);
-        if (!isDimension && Number.isInteger(n) && n >= 1 && n <= 10000) {
-          quantity = n;
+      const dozenMatch = /^(?:(a|\d+|[a-z]+)\s+)?dozen(?:\s+of)?\s+(.+)$/i.exec(itemQuery);
+      let dozenMultiplier: number | null = null;
+      if (dozenMatch) {
+        const multRaw = (dozenMatch[1] || '').toLowerCase();
+        if (!multRaw || multRaw === 'a') {
+          dozenMultiplier = 1;
+        } else if (/^\d+$/.test(multRaw)) {
+          const parsedMult = Number(multRaw);
+          if (Number.isInteger(parsedMult) && parsedMult >= 1 && parsedMult * 12 <= 10000) {
+            dozenMultiplier = parsedMult;
+          }
+        } else if (NUMBER_WORDS[multRaw] !== undefined) {
+          dozenMultiplier = NUMBER_WORDS[multRaw];
+        }
+      }
+
+      if (dozenMatch && dozenMultiplier !== null) {
+        const rest = dozenMatch[2].trim();
+        if (rest && !isUnitOrCompoundPrefix(rest)) {
+          quantity = dozenMultiplier * 12;
           hasExplicitQty = true;
           itemQuery = rest;
         }
       } else {
-        // Leading "(a) dozen (of) ..." or spelled-out number word ("three men's hoodies")
-        const dozenMatch = /^(?:a\s+)?dozen(?:\s+of)?\s+(.+)$/i.exec(itemQuery);
-        if (dozenMatch) {
-          const rest = dozenMatch[1].trim();
-          const firstWord = rest.split(/\s+/)[0]?.toLowerCase().replace(/[^a-z]/g, '') || '';
-          if (rest && !UNIT_WORDS.has(firstWord)) {
-            quantity = 12;
+        const leadQty = /^(\d+)\s*([x×])?\s+(.+)$/i.exec(itemQuery);
+        if (leadQty) {
+          const n = Number(leadQty[1]);
+          const rest = leadQty[3].trim();
+          const isDimension = !leadQty[2] && isUnitOrCompoundPrefix(rest);
+          if (!isDimension && Number.isInteger(n) && n >= 1 && n <= 10000) {
+            quantity = n;
             hasExplicitQty = true;
             itemQuery = rest;
           }
         } else {
-          const wordQtyMatch = /^([a-z]+)\s+(.+)$/i.exec(itemQuery);
-          if (wordQtyMatch) {
-            const n = NUMBER_WORDS[wordQtyMatch[1].toLowerCase()];
-            const rest = wordQtyMatch[2].trim();
-            const firstWord = rest.split(/\s+/)[0]?.toLowerCase().replace(/[^a-z]/g, '') || '';
-            if (n !== undefined && rest && !UNIT_WORDS.has(firstWord)) {
-              quantity = n;
+          const tensOnesMatch = /^([a-z]+)[\s-]+([a-z]+)\s+(.+)$/i.exec(itemQuery);
+          const w1 = tensOnesMatch?.[1].toLowerCase() || '';
+          const w2 = tensOnesMatch?.[2].toLowerCase() || '';
+          if (tensOnesMatch && TENS_WORDS.has(w1) && ONES_WORDS.has(w2)) {
+            const rest = tensOnesMatch[3].trim();
+            if (rest && !isUnitOrCompoundPrefix(rest)) {
+              quantity = NUMBER_WORDS[w1] + NUMBER_WORDS[w2];
               hasExplicitQty = true;
               itemQuery = rest;
+            }
+          } else {
+            const wordQtyMatch = /^([a-z]+)\s+(.+)$/i.exec(itemQuery);
+            if (wordQtyMatch) {
+              const n = NUMBER_WORDS[wordQtyMatch[1].toLowerCase()];
+              const rest = wordQtyMatch[2].trim();
+              const nextWord = rest.split(/\s+/)[0]?.toLowerCase() || '';
+              if (
+                n !== undefined &&
+                rest &&
+                NUMBER_WORDS[nextWord] === undefined &&
+                !isUnitOrCompoundPrefix(rest)
+              ) {
+                quantity = n;
+                hasExplicitQty = true;
+                itemQuery = rest;
+              }
             }
           }
         }
@@ -404,6 +453,64 @@ function buildIndexedVariant(rawName: string, isFullItem: boolean): IndexedItemV
   };
 }
 
+function splitSlashVariants(rawName: string): string[] {
+  // Split only on top-level slashes outside parentheses, skipping numeric fractions ("1/2") and 1-char abbreviations ("A/C", "w/")
+  const topParts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < rawName.length; i++) {
+    const ch = rawName[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    else if (ch === '/' && depth === 0) {
+      const left = rawName.slice(start, i);
+      const right = rawName.slice(i + 1);
+      const hasSpaces = /\s$/.test(left) || /^\s/.test(right);
+      const isFraction = /\d\s*$/.test(left) && /^\s*\d/.test(right);
+      const isShortAbbrev =
+        !hasSpaces && (/[a-z]$/i.test(left) && !/[a-z]{2}$/i.test(left) || /^[a-z](?:[^a-z]|$)/i.test(right));
+      if (!isFraction && !isShortAbbrev) {
+        topParts.push(left.trim());
+        start = i + 1;
+      }
+    }
+  }
+  topParts.push(rawName.slice(start).trim());
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const addPart = (part: string) => {
+    const cleaned = part.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    if (cleaned.length < 2 || /^\d+$/.test(cleaned)) return;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(cleaned);
+    }
+  };
+
+  if (topParts.length > 1) {
+    for (const p of topParts) addPart(p);
+  }
+
+  // Also expand parenthesized noun alternatives like "Doll Furniture (Bassinet / Cradle / Highchair)"
+  // while skipping numeric spec lists like "(2-Slice / 4-Slice)"
+  const parenRe = /\(([^()]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = parenRe.exec(rawName)) !== null) {
+    const inner = m[1];
+    if (!inner.includes(' / ')) continue;
+    const innerParts = inner.split(/\s+\/\s+/).map((s) => s.trim()).filter(Boolean);
+    if (innerParts.length < 2) continue;
+    for (const ip of innerParts) {
+      if (/^\d/.test(ip)) continue;
+      addPart(ip);
+    }
+  }
+
+  return out;
+}
+
 export function matchBulkListToCatalog(
   rawText: string,
   catalog: CatalogItem[],
@@ -412,15 +519,12 @@ export function matchBulkListToCatalog(
   const activeCatalog = catalog.filter((c) => c.active !== false);
   const indexed = activeCatalog.map((item) => {
     const fullVariant = buildIndexedVariant(item.item, true);
-    const slashParts = item.item
-      .split(/\s*\/\s*/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const slashParts = splitSlashVariants(item.item);
     const variants: IndexedItemVariant[] = [fullVariant];
-    if (slashParts.length > 1) {
-      for (const part of slashParts) {
-        const v = buildIndexedVariant(part, false);
-        if (v.canonicalItemSet.size > 0) variants.push(v);
+    for (const part of slashParts) {
+      const v = buildIndexedVariant(part, false);
+      if (v.canonicalItemSet.size > 0 && v.itemNorm !== fullVariant.itemNorm) {
+        variants.push(v);
       }
     }
     const pathParts =

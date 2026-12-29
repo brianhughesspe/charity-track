@@ -341,6 +341,10 @@ const SEARCH_TOKEN_ALIASES: Record<string, string> = {
   footies: 'footie',
   nighties: 'nightie',
   brownies: 'brownie',
+  selfies: 'selfie',
+  smoothies: 'smoothie',
+  bowties: 'bowtie',
+  undies: 'undie',
 };
 
 const SEARCH_KEEP_PLURAL = new Set([
@@ -404,6 +408,7 @@ export const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
   tshirt: ['tshirt', 'shirt', 'top'],
   henley: ['henley', 'polo', 'shirt'],
   polo: ['polo', 'henley', 'shirt'],
+  // One-way: "camisole" matches "Tank Top" without making "tank" match fish/propane tanks
   camisole: ['camisole', 'tank'],
   robe: ['robe', 'bathrobe'],
   bathrobe: ['bathrobe', 'robe'],
