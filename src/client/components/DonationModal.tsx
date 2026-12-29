@@ -61,20 +61,18 @@ export function DonationModal({
   onEditFullBasket,
 }: DonationModalProps) {
   useScrollLock(true);
-  const initialMatchedCatalog = useMemo(
-    () =>
-      findCatalogMatchForDonation(buildCatalogMatchIndex(catalog), {
-        itemName: initialForm.itemName,
-        category: initialForm.category,
-        unitFmv: parseCurrencyDraft(initialForm.unitFmv),
-        isCustom: initialForm.isCustomItem,
-      }),
-    []
+  const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(() =>
+    findCatalogMatchForDonation(buildCatalogMatchIndex(catalog), {
+      itemName: initialForm.itemName,
+      category: initialForm.category,
+      unitFmv: parseCurrencyDraft(initialForm.unitFmv),
+      isCustom: initialForm.isCustomItem,
+    })
   );
   const [form, setForm] = useState<DonationFormState>(() => ({
     ...initialForm,
-    category: initialMatchedCatalog
-      ? formatCatalogPath(initialMatchedCatalog)
+    category: selectedCatalogItem
+      ? formatCatalogPath(selectedCatalogItem)
       : initialForm.category,
     unitFmv:
       initialForm.unitFmv !== ''
@@ -85,9 +83,6 @@ export function DonationModal({
         ? formatCurrencyValue(parseCurrencyDraft(initialForm.amount))
         : '',
   }));
-  const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogItem | null>(
-    initialMatchedCatalog
-  );
   const [typeaheadOpen, setTypeaheadOpen] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
   const [pendingReceiptText, setPendingReceiptText] = useState('');

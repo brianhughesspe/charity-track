@@ -144,10 +144,23 @@ export function findCatalogMatchForDonation(
   }
 
   if (rawCatLower) {
-    // Legacy top-level category (or single-segment category): match within that category.
-    return (
-      lookup((l) => l.byPathAndName.get(`${rawCatLower}|${nameKey}`)) ??
-      lookup((l) => l.byCatAndName.get(`${rawCatLower}|${nameKey}`))
+    // Legacy top-level category (or single-segment category): prefer active exact-path or active
+    // category match before falling back to inactive entries.
+    const activeExact = index.active.byPathAndName.get(`${rawCatLower}|${nameKey}`);
+    if (activeExact && activeExact.length > 0) {
+      return pickUnambiguousCandidate(activeExact, query.unitFmv);
+    }
+    const activeCat = index.active.byCatAndName.get(`${rawCatLower}|${nameKey}`);
+    if (activeCat && activeCat.length > 0) {
+      return pickUnambiguousCandidate(activeCat, query.unitFmv);
+    }
+    const inactiveExact = index.inactive.byPathAndName.get(`${rawCatLower}|${nameKey}`);
+    if (inactiveExact && inactiveExact.length > 0) {
+      return pickUnambiguousCandidate(inactiveExact, query.unitFmv);
+    }
+    return pickUnambiguousCandidate(
+      index.inactive.byCatAndName.get(`${rawCatLower}|${nameKey}`),
+      query.unitFmv
     );
   }
 

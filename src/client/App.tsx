@@ -8,6 +8,10 @@ import type {
   DonationRecord,
   DonationType,
 } from '../shared/types';
+import {
+  buildCatalogMatchIndex,
+  findCatalogMatchForDonation,
+} from '../shared/catalogTree';
 import { validateDonationInput } from '../shared/validation';
 import {
   api,
@@ -490,11 +494,17 @@ export function App() {
       showToast('Still syncing this item—try again in a moment.');
       return;
     }
-    const lowerName = d.itemName.trim().toLowerCase();
+    const rawCat = (d.category || '').trim();
+    const looksCustom = rawCat === '' && d.quality === 'Custom' && !d.sourceKey;
     const matchedCatalog =
-      d.type === 'goods' && lowerName
-        ? catalog.some((c) => c.item.trim().toLowerCase() === lowerName)
-        : false;
+      d.type === 'goods'
+        ? findCatalogMatchForDonation(buildCatalogMatchIndex(catalog), {
+            itemName: d.itemName,
+            category: rawCat,
+            unitFmv: d.unitFmv,
+            isCustom: looksCustom,
+          })
+        : null;
     setDonationModal({
       mode: 'edit',
       sourceDonation: d,
@@ -1261,6 +1271,7 @@ export function App() {
 
       {donationModal && (
         <DonationModal
+          key={donationModal.form.donationId || donationModal.mode}
           mode={donationModal.mode}
           token={token}
           initialForm={donationModal.form}
