@@ -1,18 +1,20 @@
 import { useEffect } from 'preact/hooks';
 import { useScrollLock } from '../hooks';
 import { ui } from '../ui';
-import { IconBasket, IconClose, IconDonations } from './Icons';
+import { IconBasket, IconClose, IconDonations, IconList } from './Icons';
 
 interface LogDonationModalProps {
   onClose: () => void;
   onChooseGoods: () => void;
   onChooseCash: () => void;
+  onChooseBulk: () => void;
 }
 
 export function LogDonationModal({
   onClose,
   onChooseGoods,
   onChooseCash,
+  onChooseBulk,
 }: LogDonationModalProps) {
   useScrollLock(true);
 
@@ -84,6 +86,24 @@ export function LogDonationModal({
               </span>
               <span class="block text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                 Cash, check, card, or donor-advised fund contribution
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onChooseBulk}
+            class="w-full flex items-center gap-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/70 hover:border-emerald-400 dark:hover:border-emerald-600 hover:bg-slate-50 dark:hover:bg-slate-800 px-4 py-3.5 text-left transition"
+          >
+            <span class="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-700 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+              <IconList class="w-5 h-5" />
+            </span>
+            <span class="min-w-0">
+              <span class="block text-sm font-bold text-slate-900 dark:text-slate-100">
+                Paste a List
+              </span>
+              <span class="block text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                Add multiple items at once
               </span>
             </span>
           </button>
