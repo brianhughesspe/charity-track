@@ -1444,6 +1444,11 @@ export function App() {
             setLogDonationOpen(false);
             openAddCash();
           }}
+          onChooseBulk={() => {
+            setLogDonationOpen(false);
+            setBulkCharityId('');
+            setBulkOpen(true);
+          }}
         />
       )}
 
