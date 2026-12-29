@@ -43,23 +43,25 @@ export function parseReceiptRef(raw: string | undefined | null): ParsedReceiptRe
 }
 
 export function extractDriveFileIdFromUrl(url: string): string | null {
-  try {
-    const parsed = new URL(String(url || '').trim());
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    const host = parsed.hostname.toLowerCase();
-    if (host !== 'drive.google.com' && host !== 'www.drive.google.com') return null;
+  const trimmed = String(url || '').trim();
+  // Pure anchored regex (Google Apps Script V8 has no global WHATWG URL constructor)
+  const m1 = /^https?:\/\/(?:www\.)?drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)(?:[/?#]|$)/i.exec(
+    trimmed
+  );
+  if (m1) return m1[1];
 
-    const m1 = /^\/file\/d\/([a-zA-Z0-9_-]+)/.exec(parsed.pathname);
-    if (m1) return m1[1];
-
-    if (parsed.pathname === '/open' || parsed.pathname === '/uc') {
-      const id = parsed.searchParams.get('id');
-      if (id && /^[a-zA-Z0-9_-]+$/.test(id)) return id;
+  const m2 = /^https?:\/\/(?:www\.)?drive\.google\.com\/(?:open|uc)\?([^#]+)/i.exec(trimmed);
+  if (m2) {
+    const parts = m2[1].split('&');
+    for (const part of parts) {
+      const eq = part.indexOf('=');
+      if (eq < 0) continue;
+      const k = part.slice(0, eq);
+      const v = part.slice(eq + 1);
+      if (k === 'id' && /^[a-zA-Z0-9_-]+$/.test(v)) return v;
     }
-    return null;
-  } catch {
-    return null;
   }
+  return null;
 }
 
 export function toDriveEmbedUrl(url: string): string | null {
