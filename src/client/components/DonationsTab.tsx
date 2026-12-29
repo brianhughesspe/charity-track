@@ -263,8 +263,10 @@ export function DonationsTab({
                   )}
                 </div>
                 <div class="mt-0.5 text-xs text-slate-600 dark:text-slate-300 truncate">
-                  {formatBasketPreview(entry.items, (item) =>
-                    resolveDonationCategoryPath(item, catalogLookup)
+                  {formatBasketPreview(
+                    entry.items,
+                    (item) => resolveDonationCategoryPath(item, catalogLookup),
+                    catalogLookup.ambiguousItemNames
                   )}
                 </div>
               </div>

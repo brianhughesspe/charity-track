@@ -458,4 +458,67 @@ describe('guideBasket state logic', () => {
       totalValue: 24,
     });
   });
+
+  it('stores concise displayCategory when stepping catalog items and matches back on reopen', () => {
+    const mensFlannel: CatalogItem = {
+      rowIndex: 51,
+      category: 'Clothing & Accessories',
+      sub1: "Men's",
+      sub2: 'Shirts & Tops',
+      sub3: '',
+      path: ['Clothing & Accessories', "Men's", 'Shirts & Tops'],
+      displayCategory: "Men's Clothing",
+      item: 'Flannel Shirt',
+      highValue: 18,
+      mediumValue: 12,
+      high2025: 18,
+      medium2025: 12,
+      effectiveHigh: 18,
+      effectiveMedium: 12,
+      active: true,
+      lastUpdated: 'audit-2026-12',
+    };
+    const boysFlannel: CatalogItem = {
+      ...mensFlannel,
+      rowIndex: 52,
+      sub1: "Boys'",
+      path: ['Clothing & Accessories', "Boys'", 'Shirts & Tops'],
+      displayCategory: "Boys' Clothing",
+      effectiveHigh: 10,
+      effectiveMedium: 6,
+    };
+
+    const stepped = stepGuideCatalogTier(createEmptyBasket('2026-12-29'), mensFlannel, 'High', 1);
+    expect(stepped.items[0].category).toBe("Men's Clothing");
+
+    const savedRow: DonationRecord = {
+      donationId: 'don-flannel-1',
+      userId: 'u1',
+      taxYear: 2026,
+      charityId: 'c1',
+      donationDate: '2026-12-29',
+      type: 'goods',
+      itemName: 'Flannel Shirt',
+      category: "Men's Clothing",
+      quality: 'High',
+      quantity: 1,
+      unitFmv: 18,
+      paymentType: '',
+      receiptRef: '',
+      totalValue: 18,
+      notes: '',
+      sourceKey: '',
+      batchId: 'batch-flannel',
+      createdAt: '2026-12-29T00:00:00Z',
+      updatedAt: '2026-12-29T00:00:00Z',
+    };
+
+    const reopened = loadBasketFromExistingDropOff(
+      [savedRow],
+      [mensFlannel, boysFlannel],
+      'fallback'
+    );
+    expect(reopened.items[0].catalogItem?.rowIndex).toBe(51);
+    expect(reopened.items[0].category).toBe("Men's Clothing");
+  });
 });

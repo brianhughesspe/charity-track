@@ -212,4 +212,87 @@ describe('donationGroups 3-layer grouping', () => {
       formatBasketPreview(fanRows, (d) => resolveDonationCategoryPath(d, lookup))
     ).toBe('3 items · Ceiling (Fans), Oscillating (Fans) +1');
   });
+
+  it('uses concise displayCategory and smart-disambiguates Layer 2 previews only for ambiguous item names', () => {
+    const modernCatalog: CatalogItem[] = [
+      {
+        rowIndex: 10,
+        category: 'Clothing & Accessories',
+        sub1: "Men's",
+        sub2: 'Shirts & Tops',
+        sub3: '',
+        path: ['Clothing & Accessories', "Men's", 'Shirts & Tops'],
+        displayCategory: "Men's Clothing",
+        item: 'Dress Shirt',
+        highValue: 18,
+        mediumValue: 12,
+        high2025: 18,
+        medium2025: 12,
+        effectiveHigh: 18,
+        effectiveMedium: 12,
+        active: true,
+        lastUpdated: 'audit-2026-12',
+      },
+      {
+        rowIndex: 11,
+        category: 'Clothing & Accessories',
+        sub1: "Boys'",
+        sub2: 'Shirts & Tops',
+        sub3: '',
+        path: ['Clothing & Accessories', "Boys'", 'Shirts & Tops'],
+        displayCategory: "Boys' Clothing",
+        item: 'Dress Shirt',
+        highValue: 10,
+        mediumValue: 6,
+        high2025: 10,
+        medium2025: 6,
+        effectiveHigh: 10,
+        effectiveMedium: 6,
+        active: true,
+        lastUpdated: 'audit-2026-12',
+      },
+      {
+        rowIndex: 12,
+        category: 'Bedding & Linens',
+        sub1: 'Sheets & Pillowcases',
+        sub2: '',
+        sub3: '',
+        path: ['Bedding & Linens', 'Sheets & Pillowcases'],
+        displayCategory: 'Bedding & Linens',
+        item: 'Fitted Sheet (Queen)',
+        highValue: 20,
+        mediumValue: 12,
+        high2025: 20,
+        medium2025: 12,
+        effectiveHigh: 20,
+        effectiveMedium: 12,
+        active: true,
+        lastUpdated: 'audit-2026-12',
+      },
+    ];
+
+    const lookup = buildDonationCatalogLookup(modernCatalog);
+    expect(lookup.ambiguousItemNames.has('dress shirt')).toBe(true);
+    expect(lookup.ambiguousItemNames.has('fitted sheet (queen)')).toBe(false);
+
+    // Ambiguous item gets concise Display Category parenthetical; unique item stays clean
+    expect(
+      formatDonationPreviewLabel('Dress Shirt', "Men's Clothing", lookup.ambiguousItemNames)
+    ).toBe("Dress Shirt (Men's Clothing)");
+    expect(
+      formatDonationPreviewLabel('Fitted Sheet (Queen)', 'Bedding & Linens', lookup.ambiguousItemNames)
+    ).toBe('Fitted Sheet (Queen)');
+
+    const basketRows = [
+      makeDon({ donationId: 'm1', itemName: 'Dress Shirt', category: "Men's Clothing" }),
+      makeDon({ donationId: 'm2', itemName: 'Fitted Sheet (Queen)', category: 'Bedding & Linens' }),
+    ];
+    expect(
+      formatBasketPreview(
+        basketRows,
+        (d) => resolveDonationCategoryPath(d, lookup),
+        lookup.ambiguousItemNames
+      )
+    ).toBe("2 items · Dress Shirt (Men's Clothing), Fitted Sheet (Queen)");
+  });
 });

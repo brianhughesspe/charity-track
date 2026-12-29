@@ -1,5 +1,5 @@
 import type { CatalogItem, GoodsQuality } from './types';
-import { formatCatalogPath } from './catalogTree';
+import { formatCatalogDisplayCategory } from './catalogTree';
 
 export interface ParsedBulkLine {
   rawLine: string;
@@ -241,7 +241,7 @@ export function matchBulkListToCatalog(
         selectedItem: best.item,
         candidates: top,
         itemName: best.item.item,
-        category: formatCatalogPath(best.item),
+        category: formatCatalogDisplayCategory(best.item),
         unitFmv: fmv,
         included: true,
       };
@@ -259,7 +259,7 @@ export function matchBulkListToCatalog(
         selectedItem: best.item,
         candidates: top,
         itemName: best.item.item,
-        category: formatCatalogPath(best.item),
+        category: formatCatalogDisplayCategory(best.item),
         unitFmv: fmv,
         included: true,
       };

@@ -101,4 +101,13 @@ Vintage Synthesizer`);
     expect(rows[3].selectedItem).toBeNull();
     expect(rows[3].itemName).toBe('Vintage Synthesizer');
   });
+
+  it('populates matched category with concise displayCategory when available', () => {
+    const withDisplay = SAMPLE_CATALOG.map((item) =>
+      item.rowIndex === 2 ? { ...item, displayCategory: "Men's Clothing" } : item
+    );
+    const rows = matchBulkListToCatalog('Dress Shirt', withDisplay, 'High');
+    expect(rows[0].selectedItem?.rowIndex).toBe(2);
+    expect(rows[0].category).toBe("Men's Clothing");
+  });
 });

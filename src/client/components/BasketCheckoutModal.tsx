@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { CharityRecord, DonationInput } from '../../shared/types';
-import { formatCatalogPath } from '../../shared/catalogTree';
+import { formatCatalogDisplayCategory } from '../../shared/catalogTree';
 import { formatReceiptRefs, MAX_RECEIPTS_PER_DONATION, parseReceiptRefs } from '../../shared/receiptRef';
 import { round2, validateDonationInput } from '../../shared/validation';
 import { formatCurrencyValue, parseCurrencyDraft } from '../currency';
@@ -342,7 +342,7 @@ export function BasketCheckoutModal({
                     ? deriveQualityForCatalogFmv(cat, item.unitFmv)
                     : 'Custom';
                   const lineTotal = round2(item.quantity * (item.unitFmv || 0));
-                  const displayPath = cat ? formatCatalogPath(cat) : item.category;
+                  const displayPath = cat ? formatCatalogDisplayCategory(cat) : item.category;
 
                   return (
                     <div

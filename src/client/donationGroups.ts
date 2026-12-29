@@ -1,5 +1,5 @@
 import type { CatalogItem, DonationRecord } from '../shared/types';
-import { formatCatalogPath, stripFormulaEscape } from '../shared/catalogTree';
+import { formatCatalogDisplayCategory, stripFormulaEscape } from '../shared/catalogTree';
 import { round2 } from '../shared/validation';
 import { normalizeYmdDate } from './state';
 
@@ -9,23 +9,26 @@ export interface DonationCatalogLookup {
   activeByName: Map<string, string | null>;
   inactiveByCatAndName: Map<string, string | null>;
   inactiveByName: Map<string, string | null>;
+  /** Lowercased active item names that appear under 2+ distinct Display Categories. */
+  ambiguousItemNames: Set<string>;
 }
 
 /**
  * Builds an active-first, ambiguity-safe lookup from catalog items so older donation rows that only
- * stored a top-level category (e.g. "Housekeeping") can display their full path
- * ("Housekeeping › Fans") whenever the match is unambiguous.
+ * stored a top-level category (e.g. "Housekeeping") can display their concise display category or
+ * full path whenever the match is unambiguous.
  */
 export function buildDonationCatalogLookup(catalog: CatalogItem[]): DonationCatalogLookup {
   const activeByCatAndName = new Map<string, string | null>();
   const activeByName = new Map<string, string | null>();
   const inactiveByCatAndName = new Map<string, string | null>();
   const inactiveByName = new Map<string, string | null>();
+  const activeDisplayCatsByName = new Map<string, Set<string>>();
 
-  const setUnique = (map: Map<string, string | null>, key: string, fullPath: string) => {
+  const setUnique = (map: Map<string, string | null>, key: string, displayLabel: string) => {
     if (!map.has(key)) {
-      map.set(key, fullPath);
-    } else if (map.get(key) !== fullPath) {
+      map.set(key, displayLabel);
+    } else if (map.get(key) !== displayLabel) {
       map.set(key, null);
     }
   };
@@ -33,19 +36,36 @@ export function buildDonationCatalogLookup(catalog: CatalogItem[]): DonationCata
   for (const c of catalog) {
     const nameKey = c.item.trim().toLowerCase();
     if (!nameKey) continue;
-    const fullPath = formatCatalogPath(c);
-    if (!fullPath) continue;
+    const displayLabel = formatCatalogDisplayCategory(c);
+    if (!displayLabel) continue;
     const catKey = `${c.category.trim().toLowerCase()}|${nameKey}`;
     if (c.active === false) {
-      setUnique(inactiveByCatAndName, catKey, fullPath);
-      setUnique(inactiveByName, nameKey, fullPath);
+      setUnique(inactiveByCatAndName, catKey, displayLabel);
+      setUnique(inactiveByName, nameKey, displayLabel);
     } else {
-      setUnique(activeByCatAndName, catKey, fullPath);
-      setUnique(activeByName, nameKey, fullPath);
+      setUnique(activeByCatAndName, catKey, displayLabel);
+      setUnique(activeByName, nameKey, displayLabel);
+      let cats = activeDisplayCatsByName.get(nameKey);
+      if (!cats) {
+        cats = new Set();
+        activeDisplayCatsByName.set(nameKey, cats);
+      }
+      cats.add(displayLabel.toLowerCase());
     }
   }
 
-  return { activeByCatAndName, activeByName, inactiveByCatAndName, inactiveByName };
+  const ambiguousItemNames = new Set<string>();
+  for (const [nameKey, cats] of activeDisplayCatsByName) {
+    if (cats.size > 1) ambiguousItemNames.add(nameKey);
+  }
+
+  return {
+    activeByCatAndName,
+    activeByName,
+    inactiveByCatAndName,
+    inactiveByName,
+    ambiguousItemNames,
+  };
 }
 
 /**
@@ -110,21 +130,38 @@ function tokenizePreviewWords(text: string): string[] {
     .filter((w) => w.length >= 2 && !PREVIEW_STOP_WORDS.has(w));
 }
 
-export function formatDonationPreviewLabel(itemName: string, categoryPath: string): string {
+export function formatDonationPreviewLabel(
+  itemName: string,
+  categoryPath: string,
+  ambiguousItemNames?: Set<string>
+): string {
   const name = (itemName || '').trim();
   if (!name) return '';
-  const segments = (categoryPath || '')
+  const rawCategory = (categoryPath || '').trim();
+  if (!rawCategory) return name;
+
+  const segments = rawCategory
     .split('›')
     .map((s) => s.trim())
     .filter(Boolean);
-  if (segments.length < 2) return name;
 
-  const deepestSub = segments[segments.length - 1];
-  const nameTokens = new Set(tokenizePreviewWords(name));
-  const subTokens = tokenizePreviewWords(deepestSub);
+  if (segments.length >= 2) {
+    const deepestSub = segments[segments.length - 1];
+    const nameTokens = new Set(tokenizePreviewWords(name));
+    const subTokens = tokenizePreviewWords(deepestSub);
+    const alreadyMentioned = subTokens.length > 0 && subTokens.some((tok) => nameTokens.has(tok));
+    return alreadyMentioned ? name : `${name} (${deepestSub})`;
+  }
 
-  const alreadyMentioned = subTokens.length > 0 && subTokens.some((tok) => nameTokens.has(tok));
-  return alreadyMentioned ? name : `${name} (${deepestSub})`;
+  // Concise single-segment Display Category: append context only when itemName exists in 2+ display categories
+  const nameKey = stripFormulaEscape(name).toLowerCase();
+  if (ambiguousItemNames && ambiguousItemNames.has(nameKey)) {
+    const nameTokens = new Set(tokenizePreviewWords(name));
+    const catTokens = tokenizePreviewWords(rawCategory);
+    const alreadyMentioned = catTokens.length > 0 && catTokens.every((tok) => nameTokens.has(tok));
+    return alreadyMentioned ? name : `${name} (${rawCategory})`;
+  }
+  return name;
 }
 
 export interface GoodsBasketEntry {
@@ -221,12 +258,13 @@ export function groupDonationsForView(donations: DonationRecord[]): DonationTime
 
 export function formatBasketPreview(
   items: DonationRecord[],
-  resolveCategoryPath?: (d: DonationRecord) => string
+  resolveCategoryPath?: (d: DonationRecord) => string,
+  ambiguousItemNames?: Set<string>
 ): string {
   if (items.length === 0) return '0 items';
   const labelFor = (d: DonationRecord) => {
     const path = resolveCategoryPath ? resolveCategoryPath(d) : d.category || '';
-    return formatDonationPreviewLabel(d.itemName, path);
+    return formatDonationPreviewLabel(d.itemName, path, ambiguousItemNames);
   };
   if (items.length === 1) {
     const first = items[0];
